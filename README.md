@@ -15,27 +15,30 @@ Building needs only Go. The kernel object is committed, so no C compiler is invo
 ```console
 $ make build
 $ sudo bin/shellwatch run
-08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"] lineage=["init" "capture.sh" "ls"]
-08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"] lineage=["init" "capture.sh" "sh"]
-08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] lineage=["init" "capture.sh" "sh" "uname"]
+09:32:07.016251 exec pid=74 ppid=73 uid=0 euid=0 comm="sh" file="/bin/sh" args=["sh" "-c" "ls / >/dev/null; uname -r"] stdio=[pts/0 pts/0 pts/0] lineage=["init" "demo.sh" "script" "sh"]
+09:32:07.023860 exec pid=75 ppid=74 uid=0 euid=0 comm="ls" file="/usr/bin/ls" args=["ls" "/"] stdio=[pts/0 null pts/0] lineage=["init" "demo.sh" "script" "sh" "ls"]
+09:32:07.030981 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] stdio=[pts/0 pts/0 pts/0] lineage=["init" "demo.sh" "script" "uname"]
 ```
 
 `lineage` is where the process came from, the oldest ancestor first. It reaches back through processes that were already running when the sensor started, and through ancestors that have since exited. A process in a container also gets `container=` with the short id of the container. A chain with a missing ancestor starts with `...` instead of looking complete.
 
+`stdio` is what descriptors 0, 1 and 2 of the process were at that instant: a terminal (`pts/0`), `null`, a `file`, a `pipe`, a local socket (`unix`), a network connection with its two ends (`tcp:LOCAL->REMOTE`), or `-` for one that is closed. The names are made from numbers the kernel reported about the open file (its type, its device, its filesystem, the family and the addresses of a socket), never from a path or from what the program is called.
+
 Every string that comes from the monitored system is quoted and escaped before it reaches the terminal: a file name, an argument or the name of an ancestor cannot repaint the screen or forge a line.
 
-Text output shows executions unless `-show` asks for more. The sensor reports the whole life of a process:
+Text output shows executions unless `-show` asks for more. The sensor reports the whole life of a process. Here a shell starts a program with a TCP connection as its standard input, output and error, which is the shape of a reverse shell:
 
 ```console
 $ sudo bin/shellwatch run -show fork,exec,exit
-08:59:00.556665 fork pid=77 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"] lineage=["init" "capture.sh" "sh"]
-08:59:00.566546 exit pid=77 status=3
+09:32:07.057914 fork pid=78 ppid=77 uid=0 euid=0 comm="bash" stdio=[pts/0 pts/0 pts/0]
+09:32:07.059315 exec pid=78 ppid=77 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["env" "true"] stdio=[tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444] lineage=["init" "demo.sh" "script" "bash" "env"]
+09:32:07.061897 exec pid=78 ppid=77 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] stdio=[tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444] lineage=["init" "demo.sh" "script" "bash" "true"]
+09:32:07.063017 exit pid=78 status=0
 ```
 
 | Event | When | What it carries |
 | --- | --- | --- |
-| `exec` | A process replaces its image | Who it is and who created it, its real and effective uid, the file that runs (device and inode, owner and mode), the path given to `execve`, the arguments, its control group and its mount and pid namespaces |
+| `exec` | A process replaces its image | Who it is and who created it, its real and effective uid, the file that runs (device and inode, owner and mode), the path given to `execve`, the arguments, its control group, its mount and pid namespaces, and what its descriptors 0, 1 and 2 are: the kind of file and its identity and, for a socket, its family, protocol, state and both ends |
 | `fork` | A process is created. Threads are not processes and are not reported | The same facts about the new process |
 | `exit` | The last thread of a process ends | Its exit status, or the signal that killed it |
 | `snapshot` | Once for every process that was already running when the sensor started | The same facts as `fork`, plus the path of its image |
@@ -100,7 +103,7 @@ They are the upstream stable kernels published by [cilium/ci-kernels](https://gi
 
 | Detection | What is checked | State |
 | --- | --- | --- |
-| Direct shell | At every exec and fork: is standard input, output or error a network socket, whatever the binary is called | planned |
+| Direct shell | At every exec and fork: is standard input, output or error a network socket, whatever the binary is called | in progress: the descriptors are captured, no alert is raised yet |
 | Relayed shell | An interpreter reading commands from a pipe, FIFO, socket pair or pty whose other end is held by a process with a network connection | planned |
 | Root without a legitimate path | A transition to uid 0 that is neither the exec of a setuid binary nor a change the old credentials allowed | planned |
 | Credential integrity | Credentials that changed without going through the kernel's own commit path | planned |
@@ -113,6 +116,8 @@ Alongside the detections: an evasion matrix that records, technique by technique
 - Events are reported; nothing is detected yet.
 - The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.
 - The arguments of processes that were already running when the sensor started are not known.
+- Descriptors 0, 1 and 2 are read when a process is created, when it executes and when the sensor starts. One that changes in between is not seen until the next of those moments.
+- The two ends of a socket are reported for IPv4 and IPv6 only. Any other socket is reported by its family.
 - Container context comes from the unified control group hierarchy (cgroup v2). On a machine that only uses the old hierarchies a process is not tied to its container.
 - A process is tied to its container by the name of its control group, which is chosen by whoever may create groups, and the names in a lineage are chosen by the processes themselves. Both say where to look; neither is proof.
 - A process that is moved to another control group and executes nothing afterwards keeps its old group in the table.

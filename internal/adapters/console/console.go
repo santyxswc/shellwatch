@@ -97,10 +97,10 @@ func describe(ev domain.Event) (string, error) {
 	switch {
 	case ev.Kind == domain.KindExec && ev.Exec != nil:
 		e := ev.Exec
-		return fmt.Sprintf("%s file=%s%s args=%s%s",
-			process(e.Process), quote(e.Filename), cut(e.FilenameTruncated), quoteAll(e.Args), cut(e.ArgsTruncated)), nil
+		return fmt.Sprintf("%s file=%s%s args=%s%s stdio=%s",
+			process(e.Process), quote(e.Filename), cut(e.FilenameTruncated), quoteAll(e.Args), cut(e.ArgsTruncated), stdio(&e.Process)), nil
 	case ev.Kind == domain.KindFork && ev.Fork != nil:
-		return process(ev.Fork.Process), nil
+		return process(ev.Fork.Process) + " stdio=" + stdio(&ev.Fork.Process), nil
 	case ev.Kind == domain.KindExit && ev.Exit != nil:
 		e := ev.Exit
 		if sig := e.Signal(); sig != 0 {
@@ -112,7 +112,7 @@ func describe(ev domain.Event) (string, error) {
 		if s.KernelThread {
 			return process(s.Process) + " kernel-thread", nil
 		}
-		return fmt.Sprintf("%s exe=%s", process(s.Process), quote(s.ExePath)), nil
+		return fmt.Sprintf("%s exe=%s stdio=%s", process(s.Process), quote(s.ExePath), stdio(&s.Process)), nil
 	case ev.Kind == domain.KindCgroup && ev.Cgroup != nil:
 		g := ev.Cgroup
 		existing := ""

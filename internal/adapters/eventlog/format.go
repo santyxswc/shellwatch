@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -26,7 +27,7 @@ import (
 // Version is the format version written to every line. A reader refuses lines
 // of a version it does not know instead of guessing. The format may still
 // change between releases before 1.0, and the number changes with it.
-const Version = 2
+const Version = 3
 
 // record is one line of a recording. Exactly one payload is present: the one
 // named by Kind.
@@ -68,6 +69,30 @@ type processRec struct {
 	CgroupID     uint64  `json:"cgroup_id"`
 	MntNS        uint32  `json:"mnt_ns"`
 	PidNS        uint32  `json:"pid_ns"`
+	// Stdio holds descriptors 0, 1 and 2; a closed one is null.
+	Stdio [domain.StdioFDs]*fdRec `json:"stdio"`
+}
+
+// fdRec is the recorded form of domain.Descriptor.
+type fdRec struct {
+	Dev   uint32   `json:"dev"`
+	Ino   uint64   `json:"ino"`
+	Mode  uint32   `json:"mode"`
+	Rdev  uint32   `json:"rdev,omitempty"`
+	FS    uint32   `json:"fs"`
+	Flags uint32   `json:"flags"`
+	Sock  *sockRec `json:"sock,omitempty"`
+}
+
+// sockRec is the recorded form of domain.Socket. The two ends are written as
+// address and port, and only for the internet families.
+type sockRec struct {
+	Family   uint16 `json:"family"`
+	Type     uint16 `json:"type"`
+	Protocol uint16 `json:"protocol,omitempty"`
+	State    uint8  `json:"state"`
+	Local    string `json:"local,omitempty"`
+	Remote   string `json:"remote,omitempty"`
 }
 
 // execRec is the recorded form of domain.Exec.
@@ -205,6 +230,11 @@ var errNoPayload = errors.New("event without the payload of its kind")
 // toRecord converts an event to its recorded form.
 func toRecord(ev domain.Event) (record, error) {
 	rec := record{V: Version, Kind: ev.Kind.String(), BootNs: ev.BootNs, Time: ev.Time.UTC()}
+	if p := processOf(ev); p != nil {
+		if err := checkStdio(p); err != nil {
+			return record{}, err
+		}
+	}
 	missing := false
 	switch ev.Kind {
 	case domain.KindExec:
@@ -282,8 +312,12 @@ func (rec record) toEvent() (domain.Event, error) {
 	switch kind {
 	case domain.KindExec:
 		if missing = rec.Exec == nil; !missing {
+			p, err := rec.Exec.toProcess()
+			if err != nil {
+				return domain.Event{}, err
+			}
 			ev.Exec = &domain.Exec{
-				Process:           rec.Exec.toProcess(),
+				Process:           p,
 				Filename:          string(rec.Exec.Filename),
 				FilenameTruncated: rec.Exec.FilenameTruncated,
 				Args:              fromTexts(rec.Exec.Args),
@@ -294,7 +328,11 @@ func (rec record) toEvent() (domain.Event, error) {
 		}
 	case domain.KindFork:
 		if missing = rec.Fork == nil; !missing {
-			ev.Fork = &domain.Fork{Process: rec.Fork.toProcess()}
+			p, err := rec.Fork.toProcess()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Fork = &domain.Fork{Process: p}
 		}
 	case domain.KindExit:
 		if missing = rec.Exit == nil; !missing {
@@ -302,7 +340,11 @@ func (rec record) toEvent() (domain.Event, error) {
 		}
 	case domain.KindSnapshot:
 		if missing = rec.Snapshot == nil; !missing {
-			ev.Snapshot = &domain.Snapshot{Process: rec.Snapshot.toProcess(), ExePath: string(rec.Snapshot.ExePath)}
+			p, err := rec.Snapshot.toProcess()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Snapshot = &domain.Snapshot{Process: p, ExePath: string(rec.Snapshot.ExePath)}
 		}
 	case domain.KindCgroup:
 		if missing = rec.Cgroup == nil; !missing {
@@ -333,7 +375,63 @@ func (rec record) toEvent() (domain.Event, error) {
 	if missing {
 		return domain.Event{}, fmt.Errorf("%s event without its %q object", kind, rec.Kind)
 	}
+	if p := processOf(ev); p != nil {
+		if err := checkStdio(p); err != nil {
+			return domain.Event{}, err
+		}
+	}
 	return ev, nil
+}
+
+// processOf returns the facts about a process that an event carries, or nil.
+func processOf(ev domain.Event) *domain.Process {
+	switch {
+	case ev.Exec != nil:
+		return &ev.Exec.Process
+	case ev.Fork != nil:
+		return &ev.Fork.Process
+	case ev.Snapshot != nil:
+		return &ev.Snapshot.Process
+	default:
+		return nil
+	}
+}
+
+// checkStdio refuses descriptors that the kernel side never produces. It is
+// applied to what is written and to what is read, so that neither end can be
+// made to carry them.
+//
+// A closed descriptor says nothing else, and only a socket has a socket
+// described. An address has the family of its socket, and only an internet
+// socket has addresses. A zone is refused outright: it is free text inside an
+// address, the one place a recording could hide bytes that are later shown as
+// part of a number.
+func checkStdio(p *domain.Process) error {
+	for fd := range p.Stdio {
+		d := &p.Stdio[fd]
+		if !d.Open() && *d != (domain.Descriptor{}) {
+			return fmt.Errorf("descriptor %d: a closed descriptor that describes a file", fd)
+		}
+		if !d.Sock.IsZero() && d.Type() != domain.FileSocket {
+			return fmt.Errorf("descriptor %d: a socket described on a file that is not one", fd)
+		}
+		s := &d.Sock
+		for _, end := range [...]netip.AddrPort{s.Local, s.Remote} {
+			if !end.IsValid() {
+				continue
+			}
+			addr := end.Addr()
+			switch {
+			case addr.Zone() != "":
+				return fmt.Errorf("descriptor %d: a socket address with a zone", fd)
+			case s.Family == domain.AFInet && addr.Is4():
+			case s.Family == domain.AFInet6 && addr.Is6():
+			default:
+				return fmt.Errorf("descriptor %d: the address %s does not belong to a socket of family %d", fd, end, s.Family)
+			}
+		}
+	}
+	return nil
 }
 
 // fromProcess converts the facts about a process to their recorded form.
@@ -349,12 +447,80 @@ func fromProcess(p domain.Process) processRec {
 		CgroupID:     p.CgroupID,
 		MntNS:        p.MntNS,
 		PidNS:        p.PidNS,
+		Stdio:        [domain.StdioFDs]*fdRec{fromDescriptor(p.Stdio[0]), fromDescriptor(p.Stdio[1]), fromDescriptor(p.Stdio[2])},
 	}
 }
 
+// fromDescriptor converts a descriptor to its recorded form: nil when it is
+// closed.
+func fromDescriptor(d domain.Descriptor) *fdRec {
+	if d == (domain.Descriptor{}) {
+		return nil
+	}
+	rec := &fdRec{Dev: d.File.Dev, Ino: d.File.Ino, Mode: d.Mode, Rdev: d.Rdev, FS: d.FSMagic, Flags: d.Flags}
+	if s := d.Sock; !s.IsZero() {
+		rec.Sock = &sockRec{Family: s.Family, Type: s.Type, Protocol: s.Protocol, State: s.State, Local: endText(s.Local), Remote: endText(s.Remote)}
+	}
+	return rec
+}
+
+// endText writes one end of a socket, or nothing when it is not known.
+func endText(end netip.AddrPort) string {
+	if !end.IsValid() {
+		return ""
+	}
+	return end.String()
+}
+
+// toDescriptor converts a recorded descriptor back.
+func (rec *fdRec) toDescriptor() (domain.Descriptor, error) {
+	if rec == nil {
+		return domain.Descriptor{}, nil
+	}
+	d := domain.Descriptor{
+		File:    domain.FileID{Dev: rec.Dev, Ino: rec.Ino},
+		Mode:    rec.Mode,
+		Rdev:    rec.Rdev,
+		FSMagic: rec.FS,
+		Flags:   rec.Flags,
+	}
+	if s := rec.Sock; s != nil {
+		d.Sock = domain.Socket{Family: s.Family, Type: s.Type, Protocol: s.Protocol, State: s.State}
+		var err error
+		if d.Sock.Local, err = parseEnd(s.Local); err != nil {
+			return domain.Descriptor{}, err
+		}
+		if d.Sock.Remote, err = parseEnd(s.Remote); err != nil {
+			return domain.Descriptor{}, err
+		}
+	}
+	return d, nil
+}
+
+// parseEnd is the inverse of endText.
+func parseEnd(s string) (netip.AddrPort, error) {
+	if s == "" {
+		return netip.AddrPort{}, nil
+	}
+	end, err := netip.ParseAddrPort(s)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("socket address: %w", err)
+	}
+	return end, nil
+}
+
 // toProcess converts recorded facts about a process back.
-func (p processRec) toProcess() domain.Process {
+func (p processRec) toProcess() (domain.Process, error) {
+	var stdio [domain.StdioFDs]domain.Descriptor
+	for fd, rec := range p.Stdio {
+		d, err := rec.toDescriptor()
+		if err != nil {
+			return domain.Process{}, fmt.Errorf("descriptor %d: %w", fd, err)
+		}
+		stdio[fd] = d
+	}
 	return domain.Process{
+		Stdio:        stdio,
 		Key:          domain.ProcKey(p.Proc),
 		Parent:       domain.ProcKey(p.Parent),
 		UID:          p.UID,
@@ -365,7 +531,7 @@ func (p processRec) toProcess() domain.Process {
 		CgroupID:     p.CgroupID,
 		MntNS:        p.MntNS,
 		PidNS:        p.PidNS,
-	}
+	}, nil
 }
 
 // toTexts converts a list of byte strings to its recorded form. An empty list

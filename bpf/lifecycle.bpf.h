@@ -31,8 +31,12 @@ int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binp
 		sw_count_lost(SW_EVENT_EXEC);
 		return 0;
 	}
-	/* Ring memory is reused: never let stale bytes of an older record reach user space. */
-	__builtin_memset(e, 0, sizeof(*e));
+	/*
+	 * Ring memory is reused: never let stale bytes of an older record reach user space. The
+	 * argument area is cleared further down, apart from the rest: the compiler turns a clear
+	 * into plain stores only up to a size, and a BPF program has no memset to call.
+	 */
+	__builtin_memset(e, 0, offsetof(struct sw_exec_event, args));
 
 	e->hdr.ts_ns = bpf_ktime_get_boot_ns();
 	e->hdr.kind = SW_EVENT_EXEC;
@@ -57,6 +61,7 @@ int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binp
 	 * The kernel has just written the arguments on the stack of the new image and no
 	 * instruction of that image has run yet, so this is the vector the program starts with.
 	 */
+	__builtin_memset(e->args, 0, sizeof(e->args));
 	arg_start = BPF_CORE_READ(task, mm, arg_start);
 	arg_end = BPF_CORE_READ(task, mm, arg_end);
 	if (arg_end > arg_start) {

@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -72,7 +73,74 @@ func wireTask(comm string, flags uint32) shellwatchSwTask {
 		Flags:    flags,
 	}
 	fill(task.Comm[:], comm)
+	// Standard input is a terminal, standard output is closed and standard
+	// error is a connection.
+	task.Stdio[0] = wireTerminal()
+	task.Stdio[2] = wireSocket(wireTCP4())
 	return task
+}
+
+// wireTerminal returns what the kernel would read from a pseudo-terminal.
+func wireTerminal() shellwatchSwFd {
+	return shellwatchSwFd{
+		File:    shellwatchSwFileId{Dev: 24, Ino: 6},
+		Mode:    0o020620,
+		Rdev:    136<<20 | 300,
+		FsMagic: 0x1cd1,
+		Flags:   0o100002,
+	}
+}
+
+// wireSocket returns a descriptor holding the given socket.
+func wireSocket(sock shellwatchSwSock) shellwatchSwFd {
+	return shellwatchSwFd{
+		File:    shellwatchSwFileId{Dev: 9, Ino: 5000},
+		Mode:    0o140777,
+		FsMagic: 0x534f434b,
+		Flags:   2,
+		Sock:    sock,
+	}
+}
+
+// wireTCP4 returns an IPv4 TCP connection. The bytes past the four of an
+// address are junk.
+func wireTCP4() shellwatchSwSock {
+	return shellwatchSwSock{
+		Family: 2, Type: 1, Protocol: 6, State: 1, Lport: 51000, Rport: 4444,
+		Laddr: [16]uint8{10, 0, 0, 5, 0xde, 0xad},
+		Raddr: [16]uint8{192, 0, 2, 1, 0xbe, 0xef},
+	}
+}
+
+// wantTerminal is what wireTerminal should decode to.
+func wantTerminal() domain.Descriptor {
+	return domain.Descriptor{
+		File:    domain.FileID{Dev: 24, Ino: 6},
+		Mode:    0o020620,
+		Rdev:    136<<20 | 300,
+		FSMagic: 0x1cd1,
+		Flags:   0o100002,
+	}
+}
+
+// wantSocket is what wireSocket should decode to, given its socket.
+func wantSocket(sock domain.Socket) domain.Descriptor {
+	return domain.Descriptor{
+		File:    domain.FileID{Dev: 9, Ino: 5000},
+		Mode:    0o140777,
+		FSMagic: 0x534f434b,
+		Flags:   2,
+		Sock:    sock,
+	}
+}
+
+// wantTCP4 is what wireTCP4 should decode to.
+func wantTCP4() domain.Socket {
+	return domain.Socket{
+		Family: domain.AFInet, Type: domain.SockStream, Protocol: 6, State: 1,
+		Local:  netip.MustParseAddrPort("10.0.0.5:51000"),
+		Remote: netip.MustParseAddrPort("192.0.2.1:4444"),
+	}
 }
 
 // wantProcess is what wireTask should decode to.
@@ -88,6 +156,7 @@ func wantProcess(comm string, kernelThread bool) domain.Process {
 		CgroupID:     77,
 		MntNS:        4026531841,
 		PidNS:        4026531836,
+		Stdio:        [domain.StdioFDs]domain.Descriptor{wantTerminal(), {}, wantSocket(wantTCP4())},
 	}
 }
 
@@ -443,6 +512,116 @@ func TestDecodeSnapshotRejectsAShortRecord(t *testing.T) {
 	}
 }
 
+func TestDecodeDescriptors(t *testing.T) {
+	junk := [16]uint8{0xff, 0xfe, 0x1b, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	v6 := netip.MustParseAddr("2001:db8::1").As16()
+	loopback := netip.IPv6Loopback().As16()
+
+	tests := []struct {
+		name string
+		wire shellwatchSwFd
+		want domain.Descriptor
+	}{
+		{name: "closed"},
+		{
+			name: "regular file",
+			wire: shellwatchSwFd{
+				File: shellwatchSwFileId{Dev: 8, Ino: ^uint64(0)}, Mode: 0o100644, FsMagic: 0xef53, Flags: 0o2001,
+			},
+			want: domain.Descriptor{
+				File: domain.FileID{Dev: 8, Ino: ^uint64(0)}, Mode: 0o100644, FSMagic: 0xef53, Flags: 0o2001,
+			},
+		},
+		{name: "character device", wire: wireTerminal(), want: wantTerminal()},
+		{
+			name: "pipe",
+			wire: shellwatchSwFd{File: shellwatchSwFileId{Dev: 13, Ino: 70}, Mode: 0o010600, FsMagic: 0x50495045, Flags: 1},
+			want: domain.Descriptor{File: domain.FileID{Dev: 13, Ino: 70}, Mode: 0o010600, FSMagic: 0x50495045, Flags: 1},
+		},
+		{name: "IPv4 TCP socket", wire: wireSocket(wireTCP4()), want: wantSocket(wantTCP4())},
+		{
+			name: "IPv6 socket",
+			wire: wireSocket(shellwatchSwSock{
+				Family: 10, Type: 2, Protocol: 17, State: 7, Lport: 53, Rport: 65535, Laddr: v6, Raddr: loopback,
+			}),
+			want: wantSocket(domain.Socket{
+				Family: domain.AFInet6, Type: domain.SockDgram, Protocol: 17, State: 7,
+				Local:  netip.MustParseAddrPort("[2001:db8::1]:53"),
+				Remote: netip.MustParseAddrPort("[::1]:65535"),
+			}),
+		},
+		// The ports arrive in host byte order and are not swapped.
+		{
+			name: "ports are taken as they are",
+			wire: wireSocket(shellwatchSwSock{Family: 2, Lport: 0x1234, Rport: 0x0100}),
+			want: wantSocket(domain.Socket{
+				Family: domain.AFInet,
+				Local:  netip.MustParseAddrPort("0.0.0.0:4660"),
+				Remote: netip.MustParseAddrPort("0.0.0.0:256"),
+			}),
+		},
+		{
+			name: "local socket with junk for addresses",
+			wire: wireSocket(shellwatchSwSock{
+				Family: 1, Type: 1, State: 1, Lport: 7, Rport: 8, Laddr: junk, Raddr: junk,
+			}),
+			want: wantSocket(domain.Socket{Family: domain.AFUnix, Type: domain.SockStream, State: 1}),
+		},
+	}
+	decoders := []struct {
+		name    string
+		process func(t *testing.T, task shellwatchSwTask) domain.Process
+	}{
+		{name: "exec", process: func(t *testing.T, task shellwatchSwTask) domain.Process {
+			t.Helper()
+			rec := wireExec("/bin/ls", "", 0)
+			rec.Task = task
+			ev, err := decode(serialise(t, rec), testClock)
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			return ev.Exec.Process
+		}},
+		{name: "fork", process: func(t *testing.T, task shellwatchSwTask) domain.Process {
+			t.Helper()
+			rec := wireFork("sh", 0)
+			rec.Task = task
+			ev, err := decode(serialise(t, rec), testClock)
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			return ev.Fork.Process
+		}},
+		{name: "snapshot", process: func(t *testing.T, task shellwatchSwTask) domain.Process {
+			t.Helper()
+			rec := wireSnapshot("sh", 0)
+			rec.Task = task
+			ev, err := decodeSnapshot(serialise(t, rec), testClock)
+			if err != nil {
+				t.Fatalf("decodeSnapshot: %v", err)
+			}
+			return ev.Snapshot.Process
+		}},
+	}
+	for _, tt := range tests {
+		for _, dec := range decoders {
+			t.Run(tt.name+" in a "+dec.name+" record", func(t *testing.T) {
+				// In every position in turn, the other two closed.
+				for fd := range domain.StdioFDs {
+					task := wireTask("sh", 0)
+					task.Stdio = [3]shellwatchSwFd{}
+					task.Stdio[fd] = tt.wire
+					var want [domain.StdioFDs]domain.Descriptor
+					want[fd] = tt.want
+					if got := dec.process(t, task).Stdio; got != want {
+						t.Errorf("descriptor %d: stdio = %+v, want %+v", fd, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestBootClockWall(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -512,6 +691,18 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		exec   shellwatchSwExecEvent
 		cgroup shellwatchSwCgroupEvent
 	)
+	var p *domain.Process
+	switch ev.Kind {
+	case domain.KindExec:
+		p = &ev.Exec.Process
+	case domain.KindFork:
+		p = &ev.Fork.Process
+	case domain.KindSnapshot:
+		p = &ev.Snapshot.Process
+	}
+	if p != nil {
+		checkAddresses(t, p)
+	}
 	switch ev.Kind {
 	case domain.KindExec:
 		field("Comm", ev.Exec.Comm, len(task.Comm))
@@ -534,6 +725,28 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 	}
 }
 
+// checkAddresses fails the test when a socket carries an address its family
+// cannot have.
+func checkAddresses(t *testing.T, p *domain.Process) {
+	t.Helper()
+	for fd, d := range p.Stdio {
+		for _, end := range []netip.AddrPort{d.Sock.Local, d.Sock.Remote} {
+			var ok bool
+			switch d.Sock.Family {
+			case domain.AFInet:
+				ok = end.Addr().Is4()
+			case domain.AFInet6:
+				ok = end.Addr().Is6() && end.Addr().Zone() == ""
+			default:
+				ok = end == netip.AddrPort{}
+			}
+			if !ok {
+				t.Errorf("descriptor %d: a socket of family %d with the address %s", fd, d.Sock.Family, end)
+			}
+		}
+	}
+}
+
 func FuzzDecode(f *testing.F) {
 	f.Add([]byte(nil))
 	for _, raw := range ringRecords(f) {
@@ -545,6 +758,13 @@ func FuzzDecode(f *testing.F) {
 	full := wireExec(strings.Repeat("\xff", 256), strings.Repeat("a\x00", 256), execFilenameTruncated|execArgsTruncated)
 	full.ArgsLen = ^uint32(0)
 	f.Add(serialise(f, full))
+	descriptors := wireFork("sh", 0)
+	descriptors.Task.Stdio = [3]shellwatchSwFd{
+		wireSocket(shellwatchSwSock{Family: 10, Type: 1, Protocol: 6, Lport: 22, Laddr: netip.IPv6Loopback().As16()}),
+		wireSocket(shellwatchSwSock{Family: 1, Type: 1, Laddr: [16]uint8{0xff}, Raddr: [16]uint8{0x1b}}),
+		{Mode: 0o010600, FsMagic: 0x50495045},
+	}
+	f.Add(serialise(f, descriptors))
 
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		if ev, err := decode(raw, testClock); err == nil {

@@ -15,6 +15,17 @@
 /* PF_KTHREAD from linux/sched.h. Macros are not part of BTF, so it is repeated here. */
 #define SW_PF_KTHREAD 0x00200000
 
+/* File type bits of an inode mode, from include/uapi/linux/stat.h. */
+#define SW_S_IFMT   0170000
+#define SW_S_IFSOCK 0140000
+
+/* Magic number of sockfs, the filesystem every socket lives in (include/uapi/linux/magic.h). */
+#define SW_SOCKFS_MAGIC 0x534F434B
+
+/* Address families, from include/linux/socket.h. */
+#define SW_AF_INET  2
+#define SW_AF_INET6 10
+
 /*
  * Ring shared by all CPUs. Unlike a perf buffer it keeps one global order of records, which the
  * user-space correlation relies on. User space may resize it before loading.
@@ -57,6 +68,90 @@ static __always_inline void sw_fill_proc_key(struct sw_proc_key *key, struct tas
  * but what the verifier allows for pointers reached through RCU changed between kernel versions;
  * this form is accepted unchanged from 5.15 on.
  */
+/*
+ * sw_fill_sock describes the socket behind file. The caller has checked that the inode is a socket
+ * of sockfs, where private_data is the socket; comparing its back pointer makes sure of it before
+ * anything is read through it.
+ */
+static __always_inline void sw_fill_sock(struct sw_sock *s, struct file *file)
+{
+	struct socket *sock = BPF_CORE_READ(file, private_data);
+	struct sock *sk;
+
+	if (!sock || BPF_CORE_READ(sock, file) != file)
+		return;
+	sk = BPF_CORE_READ(sock, sk);
+	if (!sk)
+		return;
+
+	s->family = BPF_CORE_READ(sk, __sk_common.skc_family);
+	s->type = BPF_CORE_READ(sk, sk_type);
+	s->state = BPF_CORE_READ(sk, __sk_common.skc_state);
+
+	if (s->family == SW_AF_INET) {
+		bpf_core_read(&s->laddr, 4, &sk->__sk_common.skc_rcv_saddr);
+		bpf_core_read(&s->raddr, 4, &sk->__sk_common.skc_daddr);
+	} else if (s->family == SW_AF_INET6) {
+		bpf_core_read(&s->laddr, SW_ADDR_LEN, &sk->__sk_common.skc_v6_rcv_saddr);
+		bpf_core_read(&s->raddr, SW_ADDR_LEN, &sk->__sk_common.skc_v6_daddr);
+	} else {
+		return;
+	}
+	s->protocol = BPF_CORE_READ(sk, sk_protocol);
+	s->lport = BPF_CORE_READ(sk, __sk_common.skc_num);
+	s->rport = bpf_ntohs(BPF_CORE_READ(sk, __sk_common.skc_dport));
+}
+
+/* sw_fill_fd describes what an open file is. The caller must have zeroed d. */
+static __always_inline void sw_fill_fd(struct sw_fd *d, struct file *file)
+{
+	struct inode *inode;
+	struct super_block *sb;
+
+	if (!file)
+		return;
+	inode = BPF_CORE_READ(file, f_inode);
+	if (!inode)
+		return;
+	sb = BPF_CORE_READ(inode, i_sb);
+
+	d->file.ino = BPF_CORE_READ(inode, i_ino);
+	d->file.dev = BPF_CORE_READ(sb, s_dev);
+	d->mode = BPF_CORE_READ(inode, i_mode);
+	d->rdev = BPF_CORE_READ(inode, i_rdev);
+	d->fs_magic = BPF_CORE_READ(sb, s_magic);
+	d->flags = BPF_CORE_READ(file, f_flags);
+
+	if ((d->mode & SW_S_IFMT) == SW_S_IFSOCK && d->fs_magic == SW_SOCKFS_MAGIC)
+		sw_fill_sock(&d->sock, file);
+}
+
+/*
+ * sw_fill_stdio describes descriptors 0, 1 and 2 of a task. They are read from the table of open
+ * files itself, so it does not matter how they got there: dup2, dup3, fcntl, inherited, or passed
+ * over a socket. The caller must have zeroed out.
+ */
+static __always_inline void sw_fill_stdio(struct sw_fd *out, struct task_struct *task)
+{
+	struct fdtable *fdt = BPF_CORE_READ(task, files, fdt);
+	struct file *files[SW_STDIO_FDS] = {};
+	struct file **table;
+
+	/* A task on its way out has already let go of its files. */
+	if (!fdt)
+		return;
+	/* The smallest table the kernel makes has room for a machine word of descriptors. */
+	if (BPF_CORE_READ(fdt, max_fds) < SW_STDIO_FDS)
+		return;
+	table = BPF_CORE_READ(fdt, fd);
+	if (bpf_probe_read_kernel(&files, sizeof(files), table))
+		return;
+
+	sw_fill_fd(&out[0], files[0]);
+	sw_fill_fd(&out[1], files[1]);
+	sw_fill_fd(&out[2], files[2]);
+}
+
 static __always_inline void sw_fill_task(struct sw_task *t, struct task_struct *task)
 {
 	struct task_struct *parent = BPF_CORE_READ(task, real_parent);
@@ -82,6 +177,7 @@ static __always_inline void sw_fill_task(struct sw_task *t, struct task_struct *
 		t->flags |= SW_TASK_KTHREAD;
 
 	BPF_CORE_READ_STR_INTO(&t->comm, task, comm);
+	sw_fill_stdio(t->stdio, task);
 }
 
 /* sw_is_process reports whether task is the leader of its thread group, that is, a process. */
