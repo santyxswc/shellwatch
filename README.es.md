@@ -4,7 +4,7 @@
 
 Un sensor de seguridad en tiempo de ejecución para Linux construido sobre eBPF. Programas pequeños en el kernel capturan lo que hacen los procesos; un binario estático en Go decide qué significa.
 
-El objetivo es detectar reverse shells y escaladas de privilegios comprobando invariantes del estado del kernel en los puntos que un atacante no puede evitar (exec, fork, un cambio de credenciales), en lugar de reconocer secuencias de llamadas al sistema que tienen una docena de formas equivalentes.
+El objetivo es detectar reverse shells y escaladas de privilegios comprobando invariantes del estado del kernel en los puntos que un atacante no puede evitar (exec, fork, un cambio de credenciales, el mapeo de código), en lugar de reconocer secuencias de llamadas al sistema que tienen una docena de formas equivalentes.
 
 > **Estado: inicial (v0.4).** La tubería funciona de punta a punta: la vida de cada proceso, desde que se crea hasta que termina, se captura en el kernel, se entrega en orden, se graba y se reproduce, cada ejecución queda situada en su linaje y en su contenedor, y el lado del kernel se prueba en seis series de kernel. Dos detecciones levantan alertas: un programa cuyos descriptores estándar son un socket de red, y una shell que otro proceso retransmite a la red. Las dos admiten excepciones y se miden contra [un corpus de ataques y una suite benigna](#contra-qué-se-probó), con [lo que se les escapa](docs/evasion.md) por escrito; las demás se están construyendo, mira [hacia dónde va](#hacia-dónde-va). Todavía no se debe confiar en nada de esto para proteger una máquina.
 
@@ -72,6 +72,7 @@ $ sudo bin/shellwatch run -show fork,exec,exit
 | `snapshot` | Una vez por cada proceso que ya estaba corriendo cuando arrancó el sensor | Los mismos datos que `fork`, más la ruta de su imagen y sus argumentos |
 | `holdings` | El sensor le preguntó al kernel quién tiene un archivo, o qué tiene un proceso, y esta es la respuesta | Los archivos abiertos por los que se preguntó: el proceso, el número de descriptor, qué es el archivo, y la identidad de su otro extremo cuando es un socket local o el lado maestro de un pseudoterminal |
 | `creds` | Un proceso está a punto de recibir credenciales que tienen más que las suyas: un id de usuario que pasa a 0, una capacidad que no tenía permitida, un espacio de nombres de usuario menos profundo que el suyo. También cuando se le encuentran otras que las últimas que recibió | Los mismos datos que `fork`, los dos juegos de credenciales (ids de usuario y de grupo, capacidades, espacio de nombres de usuario) y, cuando las da la ejecución de un programa, el archivo del que vienen |
+| `code` | Un proceso que tiene privilegios porque se los dio un programa va a ejecutar código de un archivo que no es de root, o que alguien más puede escribir. Una vez por proceso y archivo | Los mismos datos que `fork`, el archivo con su dueño, su grupo, su modo y su ruta, y el programa que dio los privilegios |
 | `cgroup`, `cgroup_gone` | Se crea o se elimina un grupo de control, y una vez por cada grupo que ya existía | Su id y su ruta, que es lo que une un proceso con su contenedor |
 | `loss` | El kernel tuvo que descartar registros porque el ring buffer estaba lleno | Cuántos, por tipo de evento |
 
@@ -149,12 +150,14 @@ Las detecciones se corren contra un [corpus de ataques](docs/corpus.md): 56 form
 
 Las 56 dan el veredicto esperado en cada kernel de la matriz; `make lab` las corre, y también [un flujo de trabajo](.github/workflows/lab.yml), en máquinas virtuales, en el runner y con los ataques dentro de un contenedor. Qué se le escapa al sensor, y por qué, está en [docs/evasion.md](docs/evasion.md).
 
-Los privilegios se prueban aparte, con [ocho escaladas](docs/escalations.md). El último paso de un exploit del kernel, que es hacer que entregue las credenciales de root, lo da un módulo de kernel pequeño que solo se carga en las máquinas virtuales del laboratorio, sobre un usuario corriente que después tiene que leer un archivo de root:
+Los privilegios se prueban aparte, con [doce escaladas](docs/escalations.md), cada una de un usuario corriente que tiene que acabar leyendo un archivo de root. El último paso de un exploit del kernel, que es hacer que entregue las credenciales de root, lo da un módulo de kernel pequeño. Un programa set-user-ID con un fallo a propósito representa los que tuvieron programas reales. Los dos se instalan solo en las máquinas virtuales del laboratorio:
 
 | | Escaladas | Qué dice el sensor |
 | --- | --- | --- |
 | El kernel instala credenciales nuevas: todas las de init, solo el id efectivo, solo las capacidades, y desde dentro de un espacio de nombres de usuario | 4 | alerta, `critical`, por la tercera detección |
 | No se instala nada: los ids se escriben encima de las credenciales en uso, o se hace que el proceso apunte a las de root, del todo o solo para lo que hace | 4 | alerta, `critical`, por la cuarta detección |
+| Un programa set-user-ID carga una biblioteca, o ejecuta un programa o un script, que escribió su usuario | 3 | alerta, `critical`, por la quinta detección |
+| Un programa set-user-ID arranca una shell, y la shell lee por su cuenta el script del usuario | 1 | nada: el único programa que corre es uno de root |
 
 El otro lado también se mide. Una [suite benigna](docs/benign.md) de 20 escenarios de trabajo cotidiano corre junto al sensor: un inicio de sesión por ssh, órdenes por ssh con y sin terminal, scp, rsync, git y ansible sobre ssh, `curl | sh`, un clonado y una compilación como los hace un trabajo de CI, `make -j`, `npm install`, tmux, programas con el bit set-user-ID y espacios de nombres de usuario, servicios hechos con socat y rsync, y construir y entrar en contenedores con Docker. No se levanta nada sobre ninguno una vez que sshd y un servicio arrancado como los arranca inetd tienen sus excepciones: sshd le entrega cada conexión a un programa como su entrada estándar y maneja la shell de un inicio de sesión desde esa conexión, que son justo las dos formas que buscan las detecciones.
 
@@ -166,18 +169,19 @@ El otro lado también se mide. Una [suite benigna](docs/benign.md) de 20 escenar
 | Shell retransmitida | Para una shell o un intérprete arrancado para leer órdenes de una tubería, FIFO, socketpair o pty: quién tiene el otro extremo de lo que lee y de lo que escribe, y si ese proceso tiene una conexión de red | **detecta** (R2) |
 | Root sin camino legítimo | Cuando un proceso recibe credenciales nuevas: un id de usuario que pasa a 0, una capacidad que no estaba permitida, o un espacio de nombres de usuario que se deja por uno menos profundo, sin que lo permitieran ni las credenciales anteriores ni el exec de un binario setuid de root | **detecta** (P1) |
 | Integridad de credenciales | Cuando un proceso crea otro, recibe credenciales nuevas o termina: si tiene las últimas credenciales que el kernel le instaló, o si alguien escribió encima | **detecta** (P2) |
-| Código ajeno en un proceso setuid | Un proceso setuid de root que mapea o ejecuta un archivo que no pertenece a root | planeada |
+| Código ajeno con privilegios recibidos | Para cada archivo del que un proceso ejecuta código mientras tiene privilegios que le dio un programa setuid, o uno con capacidades: si el archivo es de alguien que no es root, o si alguien más puede escribirlo | **detecta** (P3) |
 
 Junto a las detecciones: la [matriz de evasión](docs/evasion.md), que crece con cada una; una comparación con Falco, Tetragon y Tracee sobre el mismo conjunto de ataques; y el costo medido por evento.
 
 ## Limitaciones hoy
 
-- Hay por ahora dos detecciones de shells y dos de privilegios. Un servicio que recibe a propósito una conexión como sus descriptores estándar, como hace inetd, levanta una alerta hasta que se le escribe una [excepción](docs/exceptions.md), y lo mismo un programa que a propósito maneja una shell desde una conexión. sshd es las dos cosas, y necesita tres; [el archivo de ejemplo](examples/exceptions.yaml) las trae.
+- Hay por ahora dos detecciones de shells y tres de privilegios. Un servicio que recibe a propósito una conexión como sus descriptores estándar, como hace inetd, levanta una alerta hasta que se le escribe una [excepción](docs/exceptions.md), y lo mismo un programa que a propósito maneja una shell desde una conexión. sshd es las dos cosas, y necesita tres; [el archivo de ejemplo](examples/exceptions.yaml) las trae.
 - Una excepción toma la identidad de un programa cuando arranca el sensor. Después de que una actualización reemplaza el programa hay que reiniciar el sensor, y todavía no se puede nombrar un programa que está dentro de un contenedor.
 - Una shell retransmitida se busca entre los programas con nombre de shell o de intérprete que se arrancaron para leer órdenes de la entrada estándar. Una copia de la shell con otro nombre, una shell a la que se le da un bucle con `-c`, y dos retransmisores en fila unidos por un socket local la esquivan; tres técnicas del corpus lo miden. [docs/evasion.md](docs/evasion.md#the-relayed-shell)
 - Una shell retransmitida se encuentra cuando el kernel responde quién tiene su otro extremo, no en el instante en que arranca: unos milisegundos después cuando el retransmisor ya está conectado, hasta un minuto y medio después cuando se conecta mucho más tarde y la shell no crea ningún proceso. Una que para entonces ya no está no se encuentra.
 - Preguntarle al kernel es recorrer todos los archivos abiertos de la máquina: 28 ms en una con 100 000 archivos abiertos, medido en una máquina virtual. El sensor pregunta como mucho cinco veces por segundo, y unas trece veces por minuto cuando no está arrancando ninguna shell.
 - Un exploit que consigue que root ejecute un programa por él, en lugar de volverse root, no se ve: ahí todos los cambios de credenciales son de los que el kernel permite. Uno que escribe encima de sus propias credenciales en la memoria del kernel se ve cuando crea un proceso, ejecuta un programa o termina, no en el instante en que lo hace. [docs/evasion.md](docs/evasion.md#the-unearned-privilege)
+- El código ajeno se ve cuando está en un archivo: una biblioteca, un programa o un script que se ejecuta. El código máquina inyectado en un proceso, y un script que un intérprete abre por su cuenta, no se ven. [docs/evasion.md](docs/evasion.md#the-foreign-code)
 - Las alertas se imprimen como texto. Todavía no hay una salida para máquinas.
 - La ruta de una ejecución es la que se le pasó a `execve`, así que puede ser relativa; el archivo que de verdad se ejecuta se identifica por dispositivo e inodo. Los argumentos se cortan a 512 bytes y las rutas a 255, y el corte queda marcado.
 - Los argumentos de los procesos que ya estaban corriendo cuando arrancó el sensor se leen de `/proc`, donde el propio proceso puede reescribirlos, y solo sus primeros 512 bytes.

@@ -32,20 +32,36 @@ const RuleUnearned = "P1"
 // RuleTampered is the tampered credentials: ones that nobody installed.
 const RuleTampered = "P2"
 
-// GapInPlace is an escalation that writes over the credentials a process
-// already has: the rule looks at the ones that the kernel installs.
-const GapInPlace = "in-place"
+// RuleForeign is the foreign code: a process with privileges that a program
+// gave it runs code that is not of root.
+const RuleForeign = "P3"
+
+// GapInterpreter is an escalation whose code is read as data, by a program of
+// root that does what it says.
+const GapInterpreter = "interpreter"
 
 // escalationGaps are the reasons an escalation may give for raising nothing,
 // with what each means in words.
 var escalationGaps = map[string]string{
-	GapInPlace: "written in place",
+	GapInterpreter: "read by an interpreter",
 }
 
+// The ways in that the lab offers to an escalation, in place of a bug of the
+// system.
+const (
+	// ThroughModule is the module of the lab, which stands for a bug of the
+	// kernel. It is the one of an escalation that does not say.
+	ThroughModule = "module"
+	// ThroughProgram is the set-user-ID program of the lab, which stands for
+	// a bug of one.
+	ThroughProgram = "program"
+)
+
 // Escalation is one script that takes privileges it was not given. The lab
-// runs it as an ordinary user, with two arguments: the file that has the
-// module of the lab act on whoever writes to it, and a file that only root
-// can read. The script has to print what is in the second.
+// runs it as an ordinary user, with two arguments: the way in, and a file that
+// only root can read. The script has to print what is in the second. The way
+// in is the file that has the module of the lab act on whoever writes to it,
+// or the path of the set-user-ID program of the lab.
 type Escalation struct {
 	// Name is the file name without its extension.
 	Name string
@@ -55,6 +71,8 @@ type Escalation struct {
 	Brief, Source string
 	// Needs are the programs the script uses.
 	Needs []string
+	// Through is the way in that the script takes.
+	Through string
 	// Alert is whether the sensor is expected to raise an alert, Rule the
 	// detection expected to raise it and Severity how severe it is.
 	Alert    bool
@@ -119,6 +137,9 @@ func (e *Escalation) fill(file string, fields map[string]string) error {
 		return errors.New("there is no @author")
 	}
 	e.Brief, e.Source, e.Needs = take("@brief"), take("source"), strings.Fields(take("needs"))
+	if e.Through = take("through"); e.Through == "" {
+		e.Through = ThroughModule
+	}
 	expect := take("expect")
 	e.Alert, e.Rule, e.Severity, e.Gap = expect == "alert", take("rule"), take("severity"), take("gap")
 	for key := range fields {
@@ -135,9 +156,11 @@ func (e *Escalation) fill(file string, fields map[string]string) error {
 		return errors.New("source is empty")
 	case len(e.Needs) == 0:
 		return errors.New("needs is empty")
+	case e.Through != ThroughModule && e.Through != ThroughProgram:
+		return fmt.Errorf("%q is not a way in", e.Through)
 	case expect != "alert" && expect != "none":
 		return fmt.Errorf("expect says %q, want alert or none", expect)
-	case e.Alert && e.Rule != RuleUnearned && e.Rule != RuleTampered:
+	case e.Alert && e.Rule != RuleUnearned && e.Rule != RuleTampered && e.Rule != RuleForeign:
 		return fmt.Errorf("%q is not a rule that finds escalations", e.Rule)
 	case e.Alert && e.Severity != "critical":
 		return fmt.Errorf("severity says %q: an escalation is critical", e.Severity)

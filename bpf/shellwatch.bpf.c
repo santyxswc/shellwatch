@@ -16,6 +16,7 @@
 #include "cgroup.bpf.h"
 
 #include "creds.bpf.h"
+#include "code.bpf.h"
 
 #include "snapshot.bpf.h"
 #include "holders.bpf.h"

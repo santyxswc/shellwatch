@@ -22,6 +22,19 @@ type shellwatchSwCgroupEvent struct {
 	Path  [256]int8
 }
 
+type shellwatchSwCodeEvent struct {
+	_     structs.HostLayout
+	Hdr   shellwatchSwEventHdr
+	Task  shellwatchSwTask
+	File  shellwatchSwFileId
+	Owner uint32
+	Group uint32
+	Mode  uint32
+	Flags uint32
+	Giver shellwatchSwProgram
+	Path  [8][64]int8
+}
+
 type shellwatchSwCred struct {
 	_              structs.HostLayout
 	Uid            uint32
@@ -71,7 +84,8 @@ const (
 	shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR shellwatchSwEventKind = 4
 	shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR shellwatchSwEventKind = 5
 	shellwatchSwEventKindSW_EVENT_CREDS        shellwatchSwEventKind = 6
-	shellwatchSwEventKindSW_EVENT_KIND_MAX     shellwatchSwEventKind = 7
+	shellwatchSwEventKindSW_EVENT_CODE         shellwatchSwEventKind = 7
+	shellwatchSwEventKindSW_EVENT_KIND_MAX     shellwatchSwEventKind = 8
 )
 
 type shellwatchSwExecEvent struct {
@@ -193,8 +207,10 @@ type shellwatchSwTaskNote struct {
 	Known        shellwatchSwCred
 	ExecCred     uint64
 	Program      shellwatchSwProgram
+	Giver        shellwatchSwProgram
 	ProgramKnown uint8
-	Pad          [7]uint8
+	Given        uint8
+	Pad          [6]uint8
 }
 
 // Names of all BPF objects in the ELF.
@@ -209,6 +225,9 @@ const (
 	shellwatchMapSwWantedProcs          = "sw_wanted_procs"
 	shellwatchProgSwCgroupMkdir         = "sw_cgroup_mkdir"
 	shellwatchProgSwCgroupRmdir         = "sw_cgroup_rmdir"
+	shellwatchProgSwCode                = "sw_code"
+	shellwatchProgSwCodeExec            = "sw_code_exec"
+	shellwatchProgSwCodeSpare           = "sw_code_spare"
 	shellwatchProgSwCreds               = "sw_creds"
 	shellwatchProgSwCredsSpare          = "sw_creds_spare"
 	shellwatchProgSwExec                = "sw_exec"
@@ -284,6 +303,9 @@ type shellwatchSpecs struct {
 type shellwatchProgramSpecs struct {
 	SwCgroupMkdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_mkdir"`
 	SwCgroupRmdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_rmdir"`
+	SwCode         *ebpf.ProgramSpec `ebpf:"sw_code"`
+	SwCodeExec     *ebpf.ProgramSpec `ebpf:"sw_code_exec"`
+	SwCodeSpare    *ebpf.ProgramSpec `ebpf:"sw_code_spare"`
 	SwCreds        *ebpf.ProgramSpec `ebpf:"sw_creds"`
 	SwCredsSpare   *ebpf.ProgramSpec `ebpf:"sw_creds_spare"`
 	SwExec         *ebpf.ProgramSpec `ebpf:"sw_exec"`
@@ -398,6 +420,9 @@ type shellwatchVariables struct {
 type shellwatchPrograms struct {
 	SwCgroupMkdir  *ebpf.Program `ebpf:"sw_cgroup_mkdir"`
 	SwCgroupRmdir  *ebpf.Program `ebpf:"sw_cgroup_rmdir"`
+	SwCode         *ebpf.Program `ebpf:"sw_code"`
+	SwCodeExec     *ebpf.Program `ebpf:"sw_code_exec"`
+	SwCodeSpare    *ebpf.Program `ebpf:"sw_code_spare"`
 	SwCreds        *ebpf.Program `ebpf:"sw_creds"`
 	SwCredsSpare   *ebpf.Program `ebpf:"sw_creds_spare"`
 	SwExec         *ebpf.Program `ebpf:"sw_exec"`
@@ -419,6 +444,9 @@ func (p *shellwatchPrograms) Close() error {
 	return _ShellwatchClose(
 		p.SwCgroupMkdir,
 		p.SwCgroupRmdir,
+		p.SwCode,
+		p.SwCodeExec,
+		p.SwCodeSpare,
 		p.SwCreds,
 		p.SwCredsSpare,
 		p.SwExec,

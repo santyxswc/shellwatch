@@ -45,6 +45,7 @@ type record struct {
 	Loss       map[string]uint64 `json:"loss,omitempty"`
 	Holdings   *holdingsRec      `json:"holdings,omitempty"`
 	Creds      *credsRec         `json:"creds,omitempty"`
+	Code       *codeRec          `json:"code,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -165,6 +166,23 @@ type credsRec struct {
 	ProgramUnknown bool `json:"program_unknown,omitempty"`
 	Found          bool `json:"found,omitempty"`
 	InPlace        bool `json:"in_place,omitempty"`
+}
+
+// codeFileRec is a file with the user and the group it belongs to.
+type codeFileRec struct {
+	exeRec
+	Group uint32 `json:"group"`
+}
+
+// codeRec is the recorded form of domain.Code.
+type codeRec struct {
+	processRec
+	File          codeFileRec `json:"file"`
+	Path          text        `json:"path"`
+	PathTruncated bool        `json:"path_truncated,omitempty"`
+	Giver         *programRec `json:"giver,omitempty"`
+	Executed      bool        `json:"executed,omitempty"`
+	InExec        bool        `json:"in_exec,omitempty"`
 }
 
 // programRec is the recorded form of domain.Program.
@@ -432,6 +450,19 @@ func toRecord(ev domain.Event) (record, error) {
 				InPlace:        ev.Creds.InPlace,
 			}
 		}
+	case domain.KindCode:
+		if missing = ev.Code == nil; !missing {
+			c := ev.Code
+			rec.Code = &codeRec{
+				processRec:    fromProcess(c.Process),
+				File:          codeFileRec{exeRec{Dev: c.File.Dev, Ino: c.File.Ino, Owner: c.Owner, Mode: c.Mode}, c.Group},
+				Path:          text(c.Path),
+				PathTruncated: c.PathTruncated,
+				Giver:         fromProgram(c.Giver),
+				Executed:      c.Executed,
+				InExec:        c.InExec,
+			}
+		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
 	}
@@ -600,6 +631,26 @@ func (rec record) toEvent() (domain.Event, error) {
 				InPlace:        rec.Creds.InPlace,
 			}
 		}
+	case domain.KindCode:
+		if missing = rec.Code == nil; !missing {
+			c := rec.Code
+			p, err := c.toProcess()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Code = &domain.Code{
+				Process:       p,
+				File:          domain.FileID{Dev: c.File.Dev, Ino: c.File.Ino},
+				Owner:         c.File.Owner,
+				Group:         c.File.Group,
+				Mode:          c.File.Mode,
+				Path:          string(c.Path),
+				PathTruncated: c.PathTruncated,
+				Giver:         c.Giver.toProgram(),
+				Executed:      c.Executed,
+				InExec:        c.InExec,
+			}
+		}
 	}
 	if missing {
 		return domain.Event{}, fmt.Errorf("%s event without its %q object", kind, rec.Kind)
@@ -623,6 +674,8 @@ func processOf(ev domain.Event) *domain.Process {
 		return &ev.Snapshot.Process
 	case ev.Creds != nil:
 		return &ev.Creds.Process
+	case ev.Code != nil:
+		return &ev.Code.Process
 	default:
 		return nil
 	}

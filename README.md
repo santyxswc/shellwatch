@@ -4,7 +4,7 @@
 
 A runtime security sensor for Linux built on eBPF. Small programs in the kernel capture what processes do; a static Go binary decides what it means.
 
-The goal is to detect reverse shells and privilege escalation by checking invariants of kernel state at the points an attacker cannot avoid (exec, fork, a change of credentials), instead of matching sequences of system calls that have a dozen equivalent spellings.
+The goal is to detect reverse shells and privilege escalation by checking invariants of kernel state at the points an attacker cannot avoid (exec, fork, a change of credentials, the mapping of code), instead of matching sequences of system calls that have a dozen equivalent spellings.
 
 > **Status: early (v0.4).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, every execution is placed in its lineage and its container, and the kernel side is tested on six kernel series. Two detections raise alerts: a program whose standard descriptors are a network socket, and a shell that another process relays to the network. Both take exceptions and are measured against [an attack corpus and a benign suite](#what-it-was-tried-against), with [what gets past them](docs/evasion.md) written down; the rest are being built, see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
 
@@ -72,6 +72,7 @@ $ sudo bin/shellwatch run -show fork,exec,exit
 | `snapshot` | Once for every process that was already running when the sensor started | The same facts as `fork`, plus the path of its image and its arguments |
 | `holdings` | The sensor asked the kernel who holds a file, or what a process holds, and this is the answer | The open files that were asked about: the process, the descriptor number, what the file is, and the identity of its other end when it is a local socket or the master of a pseudo-terminal |
 | `creds` | A process is about to get credentials that hold more than the ones it had: a user id that becomes 0, a capability it was not permitted, a user namespace less deep than its own. Also when it is found with others than the last ones it was given | The same facts as `fork`, both sets of credentials (user and group ids, capabilities, user namespace), and, when the execution of a program gives them, the file they come from |
+| `code` | A process that has privileges because a program gave them to it is about to run code from a file that is not of root, or that somebody else can write. Once for each process and file | The same facts as `fork`, the file with its owner, its group, its mode and its path, and the program that gave the privileges |
 | `cgroup`, `cgroup_gone` | A control group is created or removed, and once for every group that already existed | Its id and its path, which is what ties a process to its container |
 | `loss` | The kernel had to drop records because the ring buffer was full | How many, by kind of event |
 
@@ -149,12 +150,14 @@ The detections are run against an [attack corpus](docs/corpus.md): 56 ways of ge
 
 Every one of the 56 gives the expected verdict on each kernel of the matrix; `make lab` runs them, and so does [a workflow](.github/workflows/lab.yml), in virtual machines, on the runner and with the attacks inside a container. What gets past the sensor, and why, is in [docs/evasion.md](docs/evasion.md).
 
-Privileges are tried apart, in [eight escalations](docs/escalations.md). The last step of an exploit of the kernel, which is to have it hand out the credentials of root, is done by a small kernel module that is loaded only in the virtual machines of the lab, on an ordinary user that then has to read a file of root:
+Privileges are tried apart, in [twelve escalations](docs/escalations.md), each by an ordinary user that has to end up reading a file of root. The last step of an exploit of the kernel, which is to have it hand out the credentials of root, is done by a small kernel module. A set-user-ID program with a bug on purpose stands for the ones that real programs had. Both are installed only in the virtual machines of the lab:
 
 | | Escalations | What the sensor says |
 | --- | --- | --- |
 | The kernel installs new credentials: all of those of init, only the effective id, only the capabilities, and from inside a user namespace | 4 | alert, `critical`, by the third detection |
 | Nothing is installed: the ids are written over in the credentials in use, or the process is made to point to those of root, in full or only for what it acts as | 4 | alert, `critical`, by the fourth detection |
+| A set-user-ID program loads a library, or executes a program or a script, that its user wrote | 3 | alert, `critical`, by the fifth detection |
+| A set-user-ID program starts a shell, and the shell reads the script of the user by itself | 1 | nothing: the only program that runs is one of root |
 
 The other side is measured too. A [benign suite](docs/benign.md) of 20 scenarios of ordinary work runs next to the sensor: a login over ssh, commands over ssh with and without a terminal, scp, rsync, git and ansible over ssh, `curl | sh`, a clone and a build as a CI job does them, `make -j`, `npm install`, tmux, set-user-ID programs and user namespaces, services made with socat and rsync, and building and entering containers with Docker. Nothing is raised about any of them once sshd and a service started the way inetd starts one have their exceptions: sshd hands every connection to a program as its standard input and drives the shell of a login from that connection, which are exactly the two shapes the detections look for.
 
@@ -166,18 +169,19 @@ The other side is measured too. A [benign suite](docs/benign.md) of 20 scenarios
 | Relayed shell | For a shell or an interpreter started to read commands from a pipe, FIFO, socket pair or pty: who holds the other end of what it reads and of what it writes, and does that process hold a network connection | **detects** (R2) |
 | Root without a legitimate path | When a process gets new credentials: a user id that becomes 0, a capability that was not permitted, or a user namespace left for a less deep one, when neither the old credentials nor the exec of a setuid binary of root allowed it | **detects** (P1) |
 | Credential integrity | When a process creates another, gets new credentials or ends: does it have the last credentials that the kernel installed on it, or did somebody write over them | **detects** (P2) |
-| Foreign code in a setuid process | A setuid-root process mapping or executing a file that does not belong to root | planned |
+| Foreign code with given privileges | For every file that a process runs code from while it has privileges that a setuid program, or one with capabilities, gave it: does the file belong to somebody other than root, or can somebody else write it | **detects** (P3) |
 
 Alongside the detections: the [evasion matrix](docs/evasion.md), which grows with each of them; a comparison with Falco, Tetragon and Tracee on the same set of attacks; and the measured cost per event.
 
 ## Limitations today
 
-- Two detections of shells and two of privileges so far. A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert until an [exception](docs/exceptions.md) is written for it, and so does a program that drives a shell from a connection by design. sshd is both, and needs three; [the example file](examples/exceptions.yaml) has them.
+- Two detections of shells and three of privileges so far. A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert until an [exception](docs/exceptions.md) is written for it, and so does a program that drives a shell from a connection by design. sshd is both, and needs three; [the example file](examples/exceptions.yaml) has them.
 - An exception takes the identity of a program when the sensor starts. After an upgrade replaces the program the sensor has to be restarted, and a program inside a container cannot be named yet.
 - A relayed shell is looked for among the programs named like a shell or an interpreter that were started to read commands from standard input. A copy of the shell under another name, a shell given a loop with `-c`, and two relays in a row joined by a local socket get past it; three techniques of the corpus measure that. [docs/evasion.md](docs/evasion.md#the-relayed-shell)
 - A relayed shell is found when the kernel answers who holds its other end, not at the instant it starts: a few milliseconds later when the relay is already connected, up to a minute and a half later when the relay connects long after and the shell creates no process. One that is gone by then is not found.
 - Asking the kernel is a walk of every open file of the machine: 28 ms on one with 100,000 files open, as measured in a virtual machine. The sensor asks at most five times a second, and about thirteen times a minute when no shell is starting.
 - An exploit that gets root to run a program for it, instead of becoming root, is not seen: every change of credentials there is one the kernel allows. One that writes over its own credentials in kernel memory is seen when it creates a process, runs a program or ends, not at the instant it does it. [docs/evasion.md](docs/evasion.md#the-unearned-privilege)
+- Foreign code is seen when it is in a file: a library, a program or a script that is executed. Machine code injected into a process, and a script that an interpreter opens by itself, are not seen. [docs/evasion.md](docs/evasion.md#the-foreign-code)
 - Alerts are printed as text. A machine-readable output for them is not there yet.
 - The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.
 - The arguments of processes that were already running when the sensor started are read from `/proc`, where the process itself can rewrite them, and only their first 512 bytes.

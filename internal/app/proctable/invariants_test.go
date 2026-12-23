@@ -128,7 +128,7 @@ func (d *decoder) process() domain.Process {
 
 func (d *decoder) event() domain.Event {
 	paths := []string{"", "/", "/bin/sh", "rel", "/docker/" + strings.Repeat("a", 64)}
-	ev := domain.Event{Kind: domain.Kind(d.next(int(domain.KindCreds) + 1)), BootNs: uint64(d.next(256))}
+	ev := domain.Event{Kind: domain.Kind(d.next(int(domain.KindCode) + 1)), BootNs: uint64(d.next(256))}
 	if d.next(16) == 0 {
 		return ev // no payload
 	}
@@ -156,6 +156,8 @@ func (d *decoder) event() domain.Event {
 			Found:   d.next(2) == 1,
 			InPlace: d.next(2) == 1,
 		}
+	case domain.KindCode:
+		ev.Code = &domain.Code{Process: d.process()}
 	}
 	return ev
 }

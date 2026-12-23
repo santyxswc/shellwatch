@@ -198,6 +198,34 @@ func missedExecEvent() domain.Event {
 	return ev
 }
 
+// codeEvent returns a file of code with every field set.
+func codeEvent() domain.Event {
+	ev := event(domain.KindCode)
+	ev.Code = &domain.Code{
+		Process: process("su"),
+		File:    domain.FileID{Dev: 51, Ino: 52},
+		Owner:   53, Group: 60, Mode: 54,
+		Path: "tmp/evil.so", PathTruncated: true,
+		Giver:    domain.Program{File: domain.FileID{Dev: 55, Ino: 56}, Owner: 57, Mode: 58, RunsAs: 59},
+		Executed: true, InExec: true,
+	}
+	return ev
+}
+
+// plainCodeEvent returns a file of code with nothing that may be left out.
+func plainCodeEvent(path string) domain.Event {
+	ev := event(domain.KindCode)
+	ev.Code = &domain.Code{Process: process("su"), Path: path}
+	return ev
+}
+
+// executedCodeEvent returns a file that a process asks to execute.
+func executedCodeEvent() domain.Event {
+	ev := codeEvent()
+	ev.Code.InExec = false
+	return ev
+}
+
 // readAll reads every event of a recording.
 func readAll(data []byte) ([]domain.Event, error) {
 	r := NewReader(bytes.NewReader(data))
@@ -339,6 +367,18 @@ func TestRoundTrip(t *testing.T) {
 			name: "creds found written over", ev: foundCredsEvent(true),
 			contains: []string{`"maps_root":true},"found":true,"in_place":true}}`},
 		},
+		{
+			name: "code with every field", ev: codeEvent(),
+			contains: []string{`"path_truncated":true`, `"giver":{"dev":55,`, `"executed":true,"in_exec":true`},
+		},
+		{name: "code that is being executed", ev: executedCodeEvent(), contains: []string{`"runs_as":59},"executed":true}}`}},
+		{
+			name: "code with nothing optional", ev: plainCodeEvent(""),
+			contains: []string{`"file":{"dev":0,"ino":0,"owner":0,"mode":0,"group":0},"path":""}}`},
+		},
+		{name: "code with a hostile path", ev: plainCodeEvent(hostile)},
+		{name: "code with a path that is not UTF-8", ev: plainCodeEvent(notUTF8), contains: []string{`"path":{"b64":`}},
+		{name: "code with descriptors", ev: withStdio(codeEvent(), ttyFD, pipeFD, tcp4FD)},
 		{name: "creds with descriptors", ev: withStdio(credsEvent(), ttyFD, pipeFD, tcp4FD)},
 		{
 			name: "loss",
@@ -415,6 +455,7 @@ func TestWriterErrors(t *testing.T) {
 		{name: "exit without payload", ev: event(domain.KindExit), is: errNoPayload},
 		{name: "snapshot without payload", ev: event(domain.KindSnapshot), is: errNoPayload},
 		{name: "creds without payload", ev: event(domain.KindCreds), is: errNoPayload},
+		{name: "code without payload", ev: event(domain.KindCode), is: errNoPayload},
 		{name: "cgroup without payload", ev: event(domain.KindCgroup), is: errNoPayload},
 		{name: "cgroup_gone without payload", ev: event(domain.KindCgroupGone), is: errNoPayload},
 		{name: "loss without payload", ev: event(domain.KindLoss), is: errNoPayload},
@@ -660,6 +701,12 @@ func TestReaderRejects(t *testing.T) {
 			line: line("creds", `,"creds":{"program":{"dev":1,"path":"/bin/su"}}`),
 			want: `unknown field "path"`,
 		},
+		{name: "code without its object", line: line("code", ""), want: `code event without its "code" object`},
+		{
+			name: "unknown field in the file of code",
+			line: line("code", `,"code":{"file":{"dev":1,"name":"x"}}`),
+			want: `unknown field "name"`,
+		},
 		{name: "space between tokens", line: replace(`"v":6`, `"v": 6`), want: "not in canonical form"},
 		{name: "time with an offset", line: replace(`05Z`, `05+00:00`), want: "not in canonical form"},
 		{name: "time with trailing zeros", line: replace(`05Z`, `05.100Z`), want: "not in canonical form"},
@@ -839,6 +886,13 @@ func pinned() []struct {
 				`"cap_effective":18446744073709551615,"cap_permitted":30,"cap_inheritable":31,"cap_bounding":32,` +
 				`"cap_ambient":33,"userns":34,"userns_level":35,"maps_root":true},` +
 				`"found":true,"in_place":true}}`,
+		},
+		{
+			name: "code",
+			ev:   codeEvent(),
+			line: `{"v":6,"kind":"code",` + head + `"code":{` + who + `"comm":"su",` + where + `,` + closedStdio + `,` +
+				`"file":{"dev":51,"ino":52,"owner":53,"mode":54,"group":60},"path":"tmp/evil.so","path_truncated":true,` +
+				`"giver":{"dev":55,"ino":56,"owner":57,"mode":58,"runs_as":59},"executed":true,"in_exec":true}}`,
 		},
 		{
 			name: "loss",

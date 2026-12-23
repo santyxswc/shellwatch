@@ -69,6 +69,9 @@ const (
 	// KindCreds is a process that was given credentials that hold more than
 	// the ones it had.
 	KindCreds
+	// KindCode is a process with privileges that a program gave it, which
+	// runs code that somebody other than root can write.
+	KindCode
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -82,6 +85,7 @@ var kindNames = map[Kind]string{
 	KindLoss:       "loss",
 	KindHoldings:   "holdings",
 	KindCreds:      "creds",
+	KindCode:       "code",
 }
 
 // String returns the name used in logs and recordings.
@@ -121,6 +125,7 @@ type Event struct {
 	Loss       *Loss
 	Holdings   *Holdings
 	Creds      *Creds
+	Code       *Code
 }
 
 // Process is what the kernel knows about a process at the instant of an

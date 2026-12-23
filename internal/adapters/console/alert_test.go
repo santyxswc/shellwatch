@@ -376,3 +376,40 @@ func TestPlainQuotesAnythingButLettersAndDigits(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertLineShowsTheFileOfCode(t *testing.T) {
+	tests := []struct {
+		name string
+		code *domain.Code
+		want string
+	}{
+		{name: "none"},
+		{
+			name: "a file of a user", code: codeEvent("/tmp/evil.so", false, 0o100755).Code,
+			want: ` code="/tmp/evil.so" owner=1000 group=1001 mode=0755`,
+		},
+		{
+			name: "a file being executed", code: during(codeEvent("/tmp/evil", false, 0o100755), true, false).Code,
+			want: ` code="/tmp/evil" owner=1000 group=1001 mode=0755 during=exec`,
+		},
+		{
+			name: "a path that was cut, with control characters", code: codeEvent("a\x1b\r/e.so", true, 0o100777).Code,
+			want: ` code="a\x1b\r/e.so" (truncated) owner=1000 group=1001 mode=0777`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sampleAlert()
+			a.Code = tt.code
+			// The file comes between the peer and the lineage.
+			want := " peer=10.0.0.9:4444" + tt.want + " lineage="
+			got := printed(t, a)
+			if !strings.Contains(got, want) {
+				t.Errorf("line = %q\nwant it to hold %q", got, want)
+			}
+			if strings.ContainsAny(strings.TrimSuffix(got, "\n"), "\x1b\r\n") {
+				t.Errorf("line = %q holds control characters", got)
+			}
+		})
+	}
+}

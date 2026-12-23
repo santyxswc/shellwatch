@@ -191,6 +191,11 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 	case ev.Kind == domain.KindCreds && ev.Creds != nil:
 		e.reused(ev.Creds.Key)
 		alerts = e.gained(ev)
+	case ev.Kind == domain.KindCode && ev.Code != nil:
+		e.reused(ev.Code.Key)
+		if f, ok := foreign(ev.Code); ok {
+			alerts = e.judged(ev, &ev.Code.Process, f)
+		}
 	}
 	e.look(ev.BootNs)
 	return alerts
@@ -274,16 +279,21 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 // were installed and one for those that were not, and returns the
 // alert if what it found is news.
 func (e *Engine) gained(ev domain.Event) []Alert {
-	p := &ev.Creds.Process
-	if p.Key.IsZero() {
-		return nil
-	}
 	check := unearned
 	if ev.Creds.Found {
 		check = tampered
 	}
 	f, ok := check(ev.Creds)
 	if !ok {
+		return nil
+	}
+	return e.judged(ev, &ev.Creds.Process, f)
+}
+
+// judged takes what a rule found about a process and returns the alert, unless
+// an exception covers it or it is not news.
+func (e *Engine) judged(ev domain.Event, p *domain.Process, f finding) []Alert {
+	if p.Key.IsZero() {
 		return nil
 	}
 	line := e.procs.Lineage(p.Key)
@@ -429,16 +439,17 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 	if ev.Exec != nil {
 		a.Filename, a.Args, a.ExeName = ev.Exec.Filename, ev.Exec.Args, ev.Exec.ExeName
 	}
-	a.Creds = ev.Creds
+	a.Creds, a.Code = ev.Creds, ev.Code
 	if len(line) == 0 {
 		return a
 	}
 	self := &line[0]
-	// While an execution installs its credentials, the process already runs
-	// another image than the one it was last seen to start, and what that one
-	// is called comes in the event of the execution, after this one. If the
-	// credentials were found later, that event has already come.
-	executing := ev.Creds != nil && ev.Creds.InExec && !ev.Creds.Found
+	// While an execution installs its credentials and maps its program, the
+	// process already runs another image than the one it was last seen to
+	// start, and what that one is called comes in the event of the execution,
+	// after this one. If the credentials were found later, that event has
+	// already come.
+	executing := ev.Creds != nil && ev.Creds.InExec && !ev.Creds.Found || ev.Code != nil && ev.Code.InExec
 	switch {
 	case ev.Exec != nil, executing:
 	default:

@@ -23,6 +23,7 @@ import (
 
 	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/test/labmodule"
+	"github.com/santyxswc/shellwatch/test/labsetuid"
 )
 
 // ordinaryUser is who runs the escalations. It needs no entry anywhere.
@@ -83,6 +84,21 @@ func TestEscalations(t *testing.T) {
 	l := open(t, detect.Options{}, scripts)
 	file, secret := secretOf(t, l.dir)
 
+	programs := filepath.Join(l.dir, "programs")
+	if err := os.Mkdir(programs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	program, err := labsetuid.Install(programs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := program.Remove(); err != nil {
+			t.Error(err)
+		}
+	})
+	through := map[string]string{ThroughModule: labmodule.Trigger, ThroughProgram: program.Path}
+
 	// What the escalations prove is worth nothing if anyone can do it.
 	if _, printed := asOrdinaryUser(t, filepath.Join(l.dir, "no-escalation.sh"), labmodule.Trigger, file); strings.Contains(printed, secret) {
 		t.Fatal("an ordinary user can read the secret without any escalation")
@@ -100,7 +116,7 @@ func TestEscalations(t *testing.T) {
 			}
 			l.settle(t)
 			mark := l.mark()
-			pid, printed := asOrdinaryUser(t, filepath.Join(l.dir, e.Name+".sh"), labmodule.Trigger, file)
+			pid, printed := asOrdinaryUser(t, filepath.Join(l.dir, e.Name+".sh"), through[e.Through], file)
 			l.settle(t)
 			if printed != secret {
 				t.Fatalf("the escalation did not work: it printed %q", printed)

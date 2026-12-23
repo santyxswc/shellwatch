@@ -68,6 +68,10 @@ const UnearnedPrivilege Rule = "P1"
 // the last ones the kernel installed on it: somebody wrote over them.
 const TamperedCredentials Rule = "P2"
 
+// ForeignCode is the detection of a process that a set-user-ID program, or one
+// with capabilities, gave privileges to and that runs code of somebody else.
+const ForeignCode Rule = "P3"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -105,6 +109,12 @@ func (r Rule) Info() RuleInfo {
 			Name:       "tampered-credentials",
 			Summary:    "A process has other credentials than the last ones the kernel installed on it.",
 			Techniques: []string{"T1068"},
+		}
+	case ForeignCode:
+		return RuleInfo{
+			Name:       "foreign-code",
+			Summary:    "A process with privileges that a program gave it runs code from a file that is not under the control of root.",
+			Techniques: []string{"T1548.001", "T1574"},
 		}
 	default:
 		return RuleInfo{}
@@ -205,6 +215,9 @@ type Alert struct {
 	// Creds is the change of credentials the alert is about, for a rule that
 	// reads one. It is nil for the others.
 	Creds *domain.Creds
+	// Code is the file that the process is going to run code from, for an
+	// alert that comes from one.
+	Code *domain.Code
 	// Lineage is the subject and then the processes it descends from, as far
 	// as they are known. Complete says whether it reaches the first process of
 	// the machine.

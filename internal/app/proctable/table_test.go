@@ -7,6 +7,7 @@
 package proctable
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -589,6 +590,48 @@ func TestWhichEventsOfCredentialsAndHoldingsAreMalformed(t *testing.T) {
 		{name: "credentials without payload", ev: domain.Event{Kind: domain.KindCreds}, want: 1},
 		{name: "credentials with a zero key", ev: credsEv(domain.ProcKey{}, 0, 0), want: 1},
 		{name: "answer without payload", ev: domain.Event{Kind: domain.KindHoldings}, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := run(Options{}, tt.ev)
+			if got := table.Stats().Malformed; got != tt.want || table.Len() != 0 {
+				t.Errorf("Malformed = %d, %d entries, want %d and none", got, table.Len(), tt.want)
+			}
+		})
+	}
+}
+
+// codeEv returns a process that is going to run code from a file. It says other
+// things about the process than the table holds.
+func codeEv(k domain.ProcKey) domain.Event {
+	return domain.Event{Kind: domain.KindCode, Code: &domain.Code{
+		Process: domain.Process{Key: k, Parent: kidKey, UID: 5, EUID: 5, Comm: "other", CgroupID: 9},
+		Path:    "/tmp/evil.so",
+	}}
+}
+
+func TestACodeEventChangesNothingThatIsKnown(t *testing.T) {
+	shell := asUser(execEv(shKey, initKey, "/bin/sh"), 1000)
+	before := run(Options{}, shell)
+
+	table := run(Options{}, shell, codeEv(shKey), codeEv(kidKey))
+	if got, want := must(t, table, shKey), must(t, before, shKey); !reflect.DeepEqual(got, want) {
+		t.Errorf("entry = %+v, want %+v", got, want)
+	}
+	if table.Len() != 1 || table.Stats() != before.Stats() {
+		t.Errorf("%d entries, Stats() = %+v, want 1 and %+v", table.Len(), table.Stats(), before.Stats())
+	}
+}
+
+func TestWhichEventsOfCodeAreMalformed(t *testing.T) {
+	tests := []struct {
+		name string
+		ev   domain.Event
+		want uint64
+	}{
+		{name: "code of an unknown process", ev: codeEv(kidKey)},
+		{name: "code without payload", ev: domain.Event{Kind: domain.KindCode}, want: 1},
+		{name: "code with a zero key", ev: codeEv(domain.ProcKey{}), want: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

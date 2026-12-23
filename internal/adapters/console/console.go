@@ -134,6 +134,8 @@ func describe(ev domain.Event) (string, error) {
 		return holdings(ev.Holdings), nil
 	case ev.Kind == domain.KindCreds && ev.Creds != nil:
 		return process(ev.Creds.Process) + change(ev.Creds), nil
+	case ev.Kind == domain.KindCode && ev.Code != nil:
+		return process(ev.Code.Process) + code(ev.Code), nil
 	default:
 		return "", fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
@@ -287,6 +289,17 @@ func change(c *domain.Creds) string {
 		b.WriteString(" found=replaced")
 	}
 	return b.String()
+}
+
+// code writes which file a process runs code from, who controls it and whether
+// that is because of the execution of a program.
+func code(c *domain.Code) string {
+	during := ""
+	if c.Executed || c.InExec {
+		during = " during=exec"
+	}
+	return fmt.Sprintf(" code=%s%s owner=%d group=%d mode=%04o%s",
+		quote(c.Path), cut(c.PathTruncated), c.Owner, c.Group, c.Mode&0o7777, during)
 }
 
 // image returns the field that names the file a process runs, when the path it
