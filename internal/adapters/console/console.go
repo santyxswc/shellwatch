@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -26,11 +27,25 @@ const timeLayout = "15:04:05.000000"
 // errNoPayload is returned for an event that lacks the payload its kind names.
 var errNoPayload = errors.New("event without the payload of its kind")
 
+// maxShownLineage is how many processes of a lineage a line shows. The nearest
+// ones say the most, and a line must stay readable.
+const maxShownLineage = 16
+
+// shortIDLen is how much of a container id is shown, as container tools do.
+const shortIDLen = 12
+
+// Processes answers where a process came from: the process itself, then the
+// one that created it, and so on.
+type Processes interface {
+	Lineage(key domain.ProcKey) []proctable.Entry
+}
+
 // Writer prints one line per event.
 type Writer struct {
-	w    io.Writer
-	loc  *time.Location
-	only map[domain.Kind]bool
+	w     io.Writer
+	loc   *time.Location
+	only  map[domain.Kind]bool
+	procs Processes
 }
 
 // NewWriter returns a Writer that prints every event to w with timestamps in
@@ -50,6 +65,14 @@ func (c *Writer) Only(kinds ...domain.Kind) *Writer {
 	return c
 }
 
+// WithProcesses makes the Writer say, for every execution, where the process
+// came from and which container it runs in, and returns it. procs is asked
+// while an event is being printed and must by then know that event.
+func (c *Writer) WithProcesses(procs Processes) *Writer {
+	c.procs = procs
+	return c
+}
+
 // Emit prints one event. Process names, paths and arguments are chosen by
 // whoever runs the process, so they are always quoted: an escape sequence or a
 // newline in a file name must not be able to rewrite the screen or forge a
@@ -61,6 +84,9 @@ func (c *Writer) Emit(ev domain.Event) error {
 	body, err := describe(ev)
 	if err != nil {
 		return err
+	}
+	if ev.Kind == domain.KindExec {
+		body += c.origin(ev.Exec.Key)
 	}
 	_, err = fmt.Fprintf(c.w, "%s %s %s\n", ev.Time.In(c.loc).Format(timeLayout), ev.Kind, body)
 	return err
@@ -101,6 +127,46 @@ func describe(ev domain.Event) (string, error) {
 	default:
 		return "", fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
+}
+
+// origin returns the end of the line of an execution: the names of the
+// processes it descends from, the oldest first, and its container. It is empty
+// when nothing is known.
+//
+// A lineage that does not reach the first process of the machine starts with
+// three dots: an ancestor was never seen, or was given up, and the chain must
+// not look complete.
+func (c *Writer) origin(key domain.ProcKey) string {
+	if c.procs == nil {
+		return ""
+	}
+	line := c.procs.Lineage(key)
+	if len(line) == 0 {
+		return ""
+	}
+	incomplete := !line[len(line)-1].Parent.IsZero()
+	shown := line
+	if len(shown) > maxShownLineage {
+		shown, incomplete = shown[:maxShownLineage], true
+	}
+
+	var b strings.Builder
+	b.WriteString(" lineage=[")
+	if incomplete {
+		b.WriteString("... ")
+	}
+	for i, e := range slices.Backward(shown) {
+		b.WriteString(quote(e.Comm))
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+	}
+	b.WriteByte(']')
+	// A container id was checked to be hexadecimal by whoever recognised it.
+	if id := line[0].ContainerID; len(id) >= shortIDLen {
+		b.WriteString(" container=" + id[:shortIDLen])
+	}
+	return b.String()
 }
 
 // process returns the part of a line that every event about a process shares.

@@ -6,7 +6,7 @@ A runtime security sensor for Linux built on eBPF. Small programs in the kernel 
 
 The goal is to detect reverse shells and privilege escalation by checking invariants of kernel state at the points an attacker cannot avoid (exec, fork, a change of credentials), instead of matching sequences of system calls that have a dozen equivalent spellings.
 
-> **Status: early (v0.1).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, and the kernel side is tested on six kernel series. The detections are being built on top of it; see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
+> **Status: early (v0.2).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, every execution is placed in its lineage and its container, and the kernel side is tested on six kernel series. The detections are being built on top of it; see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
 
 ## Try it
 
@@ -15,19 +15,21 @@ Building needs only Go. The kernel object is committed, so no C compiler is invo
 ```console
 $ make build
 $ sudo bin/shellwatch run
-08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"]
-08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"]
-08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"]
+08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"] lineage=["init" "capture.sh" "ls"]
+08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"] lineage=["init" "capture.sh" "sh"]
+08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] lineage=["init" "capture.sh" "sh" "uname"]
 ```
 
-Every string that comes from the monitored system is quoted and escaped before it reaches the terminal: a file name or an argument cannot repaint the screen or forge a line.
+`lineage` is where the process came from, the oldest ancestor first. It reaches back through processes that were already running when the sensor started, and through ancestors that have since exited. A process in a container also gets `container=` with the short id of the container. A chain with a missing ancestor starts with `...` instead of looking complete.
+
+Every string that comes from the monitored system is quoted and escaped before it reaches the terminal: a file name, an argument or the name of an ancestor cannot repaint the screen or forge a line.
 
 Text output shows executions unless `-show` asks for more. The sensor reports the whole life of a process:
 
 ```console
 $ sudo bin/shellwatch run -show fork,exec,exit
 08:59:00.556665 fork pid=77 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"]
+08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"] lineage=["init" "capture.sh" "sh"]
 08:59:00.566546 exit pid=77 status=3
 ```
 
@@ -73,6 +75,7 @@ It exits with status 1 and names the failed check when the sensor cannot run, so
 - **Facts in the kernel, decisions in user space.** The eBPF programs read kernel state at the instant something happens, where there is no window for the process to change it, and send it up. What is legitimate, what is an exception and how things correlate is decided in Go, where it can be tested and changed without fighting the verifier. [ADR 0003](docs/adr/0003-kernel-user-boundary.md)
 - **Invariants at chokepoints, not syscall sequences.** No program hooks a system-call tracepoint. Those do not see 32-bit system calls on x86-64 or operations made through io_uring, and every sequence has equivalents. [ADR 0002](docs/adr/0002-invariants-not-sequences.md)
 - **Identities that cannot be reused or renamed.** A process is its pid plus its start time: the kernel reuses pids, and the pair is unique while the machine is up. A file is its device plus its inode: what runs is identified by what the kernel opened, not by a path that can point somewhere else a moment later.
+- **A process table built from the events alone.** Lineage and container come from a table that never looks at the machine: it is fed the same events that get recorded, so a recording replays to the same answers. It holds a bounded number of processes, remembers one that exited only while something that is still held descends from it, and expects holes: when a pid comes back with another start time, the exit that was missed is inferred.
 - **One ordered ring.** Events travel through a BPF ring buffer shared by all CPUs, which keeps a single global order, and losses are counted per kind of event.
 - **A reproducible kernel object.** The object embedded in the binary is built by a pinned compiler from pinned headers, and CI rebuilds it and fails on any difference. [ADR 0005](docs/adr/0005-reproducible-kernel-object.md), [ADR 0006](docs/adr/0006-kernel-types-from-the-test-matrix.md)
 
@@ -111,6 +114,8 @@ Alongside the detections: an evasion matrix that records, technique by technique
 - The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.
 - The arguments of processes that were already running when the sensor started are not known.
 - Container context comes from the unified control group hierarchy (cgroup v2). On a machine that only uses the old hierarchies a process is not tied to its container.
+- A process is tied to its container by the name of its control group, which is chosen by whoever may create groups, and the names in a lineage are chosen by the processes themselves. Both say where to look; neither is proof.
+- A process that is moved to another control group and executes nothing afterwards keeps its old group in the table.
 - Run it in the host's pid namespace: process ids are those of the initial namespace, and the paths of processes that were already running are read from `/proc`.
 - x86-64 only, and the kernel must expose BTF.
 - An attacker who is already root can stop the sensor or detach its programs. It is a sensor, not a guarantee.
