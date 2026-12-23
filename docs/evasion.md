@@ -28,6 +28,7 @@ The detection is a statement about state: at the moment a process is created, at
 | Borrows an exception: runs something else in the place an exception names, runs the excepted program somewhere else, or replaces the program an exception descends from | Alert. An exception is the identity of a file that root controls, checked on every event, together with where it runs | `TestAnExceptionCoversOneProgramInOnePlace` |
 | Starts an sshd of their own, so that what it serves hangs below a program that has an exception | Alert, when the exception names the control group of the service. **No alert when it names only the lineage**: the sshd of a user is the same file as that of the system | `TestExceptionForTheServiceDoesNotCoverAnotherSshd`, and the [benign suite](benign.md#the-exception-for-sshd), whose own sshd is covered by an exception with the lineage alone |
 | Floods the sensor with events so that the kernel drops some | The loss is counted and reported; a process whose creation was lost is still placed in its lineage | `TestLossIsReported`, the property tests of the process table |
+| Keeps the CPUs busy and creates processes, so that the kernel skips the hooks where a program of the sensor was preempted | Two copies of each program cover for each other, and what both miss is counted and reported ([ADR 0014](adr/0014-every-hook-is-attached-twice-and-checked.md)) | `TestManyProcessesAtOnceAreReportedOnceEach` |
 
 ### Missed
 

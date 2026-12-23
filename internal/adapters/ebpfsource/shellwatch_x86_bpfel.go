@@ -141,6 +141,14 @@ type shellwatchSwProgram struct {
 	Pad    uint32
 }
 
+type shellwatchSwSeenKey struct {
+	_       structs.HostLayout
+	StartNs uint64
+	Number  uint64
+	Pid     uint32
+	Kind    uint32
+}
+
 type shellwatchSwSnapshotRecord struct {
 	_    structs.HostLayout
 	TsNs uint64
@@ -181,6 +189,7 @@ type shellwatchSwTask struct {
 type shellwatchSwTaskNote struct {
 	_            structs.HostLayout
 	Cred         uint64
+	Replaced     uint64
 	Known        shellwatchSwCred
 	ExecCred     uint64
 	Program      shellwatchSwProgram
@@ -194,17 +203,25 @@ type shellwatchSwTaskNote struct {
 const (
 	shellwatchMapSwEvents               = "sw_events"
 	shellwatchMapSwLost                 = "sw_lost"
+	shellwatchMapSwSeen                 = "sw_seen"
 	shellwatchMapSwTaskNotes            = "sw_task_notes"
 	shellwatchMapSwWantedFiles          = "sw_wanted_files"
 	shellwatchMapSwWantedProcs          = "sw_wanted_procs"
 	shellwatchProgSwCgroupMkdir         = "sw_cgroup_mkdir"
 	shellwatchProgSwCgroupRmdir         = "sw_cgroup_rmdir"
 	shellwatchProgSwCreds               = "sw_creds"
+	shellwatchProgSwCredsSpare          = "sw_creds_spare"
 	shellwatchProgSwExec                = "sw_exec"
+	shellwatchProgSwExecCheck           = "sw_exec_check"
 	shellwatchProgSwExecCreds           = "sw_exec_creds"
 	shellwatchProgSwExecPrepares        = "sw_exec_prepares"
+	shellwatchProgSwExecSpare           = "sw_exec_spare"
 	shellwatchProgSwExit                = "sw_exit"
+	shellwatchProgSwExitCheck           = "sw_exit_check"
+	shellwatchProgSwExitSpare           = "sw_exit_spare"
 	shellwatchProgSwFork                = "sw_fork"
+	shellwatchProgSwForkCheck           = "sw_fork_check"
+	shellwatchProgSwForkSpare           = "sw_fork_spare"
 	shellwatchProgSwHolders             = "sw_holders"
 	shellwatchProgSwSnapshot            = "sw_snapshot"
 	shellwatchVarSwUnusedCgroupEvent    = "sw_unused_cgroup_event"
@@ -268,11 +285,18 @@ type shellwatchProgramSpecs struct {
 	SwCgroupMkdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_mkdir"`
 	SwCgroupRmdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_rmdir"`
 	SwCreds        *ebpf.ProgramSpec `ebpf:"sw_creds"`
+	SwCredsSpare   *ebpf.ProgramSpec `ebpf:"sw_creds_spare"`
 	SwExec         *ebpf.ProgramSpec `ebpf:"sw_exec"`
+	SwExecCheck    *ebpf.ProgramSpec `ebpf:"sw_exec_check"`
 	SwExecCreds    *ebpf.ProgramSpec `ebpf:"sw_exec_creds"`
 	SwExecPrepares *ebpf.ProgramSpec `ebpf:"sw_exec_prepares"`
+	SwExecSpare    *ebpf.ProgramSpec `ebpf:"sw_exec_spare"`
 	SwExit         *ebpf.ProgramSpec `ebpf:"sw_exit"`
+	SwExitCheck    *ebpf.ProgramSpec `ebpf:"sw_exit_check"`
+	SwExitSpare    *ebpf.ProgramSpec `ebpf:"sw_exit_spare"`
 	SwFork         *ebpf.ProgramSpec `ebpf:"sw_fork"`
+	SwForkCheck    *ebpf.ProgramSpec `ebpf:"sw_fork_check"`
+	SwForkSpare    *ebpf.ProgramSpec `ebpf:"sw_fork_spare"`
 	SwHolders      *ebpf.ProgramSpec `ebpf:"sw_holders"`
 	SwSnapshot     *ebpf.ProgramSpec `ebpf:"sw_snapshot"`
 }
@@ -283,6 +307,7 @@ type shellwatchProgramSpecs struct {
 type shellwatchMapSpecs struct {
 	SwEvents      *ebpf.MapSpec `ebpf:"sw_events"`
 	SwLost        *ebpf.MapSpec `ebpf:"sw_lost"`
+	SwSeen        *ebpf.MapSpec `ebpf:"sw_seen"`
 	SwTaskNotes   *ebpf.MapSpec `ebpf:"sw_task_notes"`
 	SwWantedFiles *ebpf.MapSpec `ebpf:"sw_wanted_files"`
 	SwWantedProcs *ebpf.MapSpec `ebpf:"sw_wanted_procs"`
@@ -330,6 +355,7 @@ func (o *shellwatchObjects) Close() error {
 type shellwatchMaps struct {
 	SwEvents      *ebpf.Map `ebpf:"sw_events"`
 	SwLost        *ebpf.Map `ebpf:"sw_lost"`
+	SwSeen        *ebpf.Map `ebpf:"sw_seen"`
 	SwTaskNotes   *ebpf.Map `ebpf:"sw_task_notes"`
 	SwWantedFiles *ebpf.Map `ebpf:"sw_wanted_files"`
 	SwWantedProcs *ebpf.Map `ebpf:"sw_wanted_procs"`
@@ -339,6 +365,7 @@ func (m *shellwatchMaps) Close() error {
 	return _ShellwatchClose(
 		m.SwEvents,
 		m.SwLost,
+		m.SwSeen,
 		m.SwTaskNotes,
 		m.SwWantedFiles,
 		m.SwWantedProcs,
@@ -372,11 +399,18 @@ type shellwatchPrograms struct {
 	SwCgroupMkdir  *ebpf.Program `ebpf:"sw_cgroup_mkdir"`
 	SwCgroupRmdir  *ebpf.Program `ebpf:"sw_cgroup_rmdir"`
 	SwCreds        *ebpf.Program `ebpf:"sw_creds"`
+	SwCredsSpare   *ebpf.Program `ebpf:"sw_creds_spare"`
 	SwExec         *ebpf.Program `ebpf:"sw_exec"`
+	SwExecCheck    *ebpf.Program `ebpf:"sw_exec_check"`
 	SwExecCreds    *ebpf.Program `ebpf:"sw_exec_creds"`
 	SwExecPrepares *ebpf.Program `ebpf:"sw_exec_prepares"`
+	SwExecSpare    *ebpf.Program `ebpf:"sw_exec_spare"`
 	SwExit         *ebpf.Program `ebpf:"sw_exit"`
+	SwExitCheck    *ebpf.Program `ebpf:"sw_exit_check"`
+	SwExitSpare    *ebpf.Program `ebpf:"sw_exit_spare"`
 	SwFork         *ebpf.Program `ebpf:"sw_fork"`
+	SwForkCheck    *ebpf.Program `ebpf:"sw_fork_check"`
+	SwForkSpare    *ebpf.Program `ebpf:"sw_fork_spare"`
 	SwHolders      *ebpf.Program `ebpf:"sw_holders"`
 	SwSnapshot     *ebpf.Program `ebpf:"sw_snapshot"`
 }
@@ -386,11 +420,18 @@ func (p *shellwatchPrograms) Close() error {
 		p.SwCgroupMkdir,
 		p.SwCgroupRmdir,
 		p.SwCreds,
+		p.SwCredsSpare,
 		p.SwExec,
+		p.SwExecCheck,
 		p.SwExecCreds,
 		p.SwExecPrepares,
+		p.SwExecSpare,
 		p.SwExit,
+		p.SwExitCheck,
+		p.SwExitSpare,
 		p.SwFork,
+		p.SwForkCheck,
+		p.SwForkSpare,
 		p.SwHolders,
 		p.SwSnapshot,
 	)

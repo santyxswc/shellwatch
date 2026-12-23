@@ -114,6 +114,8 @@ func Open(opts Options) (*Source, error) {
 // order matters: with the hooks in place first, nothing that happens during
 // the snapshot is missed, at the price of seeing some of it twice.
 func (s *Source) start(opts Options) error {
+	// The programs of a tracepoint run in the order they are attached: the one
+	// that checks that an event was reported goes after those that report it.
 	hooks := []struct {
 		name string
 		prog *ebpf.Program
@@ -121,11 +123,18 @@ func (s *Source) start(opts Options) error {
 		{"cgroup_mkdir", s.objs.SwCgroupMkdir},
 		{"cgroup_rmdir", s.objs.SwCgroupRmdir},
 		{"sched_process_fork", s.objs.SwFork},
+		{"sched_process_fork", s.objs.SwForkSpare},
+		{"sched_process_fork", s.objs.SwForkCheck},
 		{"sched_process_exec", s.objs.SwExec},
+		{"sched_process_exec", s.objs.SwExecSpare},
+		{"sched_process_exec", s.objs.SwExecCheck},
 		{"sched_process_exit", s.objs.SwExit},
+		{"sched_process_exit", s.objs.SwExitSpare},
+		{"sched_process_exit", s.objs.SwExitCheck},
 		{"security_bprm_creds_for_exec", s.objs.SwExecPrepares},
 		{"security_bprm_creds_from_file", s.objs.SwExecCreds},
 		{"commit_creds", s.objs.SwCreds},
+		{"commit_creds", s.objs.SwCredsSpare},
 	}
 	for _, h := range hooks {
 		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})
@@ -192,9 +201,9 @@ func wrapLoadError(doing string, err error) error {
 
 // Next returns the next event: first what already existed when the source was
 // opened, then what the kernel reports, in the order it happened. A Loss event
-// is slipped in when the kernel had to drop records, and the answer to a
-// question that is due comes before whatever waits in the ring. Next returns
-// the context error when ctx is done and io.EOF once the source is closed.
+// is slipped in when some were not sent, and the answer to a question that is
+// due comes before whatever waits in the ring. Next returns the context error
+// when ctx is done and io.EOF once the source is closed.
 func (s *Source) Next(ctx context.Context) (domain.Event, error) {
 	if len(s.startup) > 0 {
 		ev := s.startup[0]
@@ -269,7 +278,7 @@ func (s *Source) lossEvent() (domain.Event, bool, error) {
 	return ev, true, nil
 }
 
-// lostOf returns how many records of one kind the kernel dropped, on all CPUs.
+// lostOf returns how many records of one kind were not sent, on all CPUs.
 func (s *Source) lostOf(wire shellwatchSwEventKind) (uint64, error) {
 	var perCPU []uint64
 	if err := s.objs.SwLost.Lookup(uint32(wire), &perCPU); err != nil {
@@ -282,8 +291,9 @@ func (s *Source) lostOf(wire shellwatchSwEventKind) (uint64, error) {
 	return total, nil
 }
 
-// Lost returns how many records the kernel dropped because the ring was full
-// since the source was opened, by kind. Kinds that lost nothing are absent.
+// Lost returns how many records were not sent since the source was opened, by
+// kind, because the ring was full or because the kernel skipped the hook.
+// Kinds that lost nothing are absent.
 func (s *Source) Lost() (map[domain.Kind]uint64, error) {
 	lost := make(map[domain.Kind]uint64)
 	for wire, kind := range wireKinds {

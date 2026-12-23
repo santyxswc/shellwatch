@@ -11,14 +11,124 @@
 #include "common.h"
 #include "creds.bpf.h"
 
+/* EEXIST from include/uapi/asm-generic/errno-base.h. */
+#define SW_EEXIST 17
+
 /*
- * sw_exec reports a process that replaced its image. The tracepoint fires after the point of no
+ * Each hook of this file is attached twice, as two programs that do the same, and a third one that
+ * runs after them and checks that it was done.
+ *
+ * The kernel does not run a program on a CPU where that same program is already running. It means
+ * to stop a program from calling itself, but one that was preempted halfway counts as running, and
+ * until it ends every other task of that CPU goes through the hook unseen. The count is kept for
+ * each program, so while one copy is stopped the other one does the work. When both run, the
+ * second finds in sw_seen that it is done. If both are stopped the event is lost, and the third
+ * program counts it: it is so short that it is hardly ever stopped itself. The kernel runs the
+ * programs of a tracepoint in the order they were attached.
+ *
+ * Not letting the program be preempted, with bpf_preempt_disable, makes it worse: the kernel
+ * switches to another task at the very moment the program allows it again, and it is still running.
+ */
+
+/* Names one event: of which kind, about which task, and which of them if there can be several. */
+struct sw_seen_key {
+	__u64 start_ns;
+	__u64 number;
+	__u32 pid;
+	__u32 kind;
+};
+
+/*
+ * The events that were taken by a program. Each one is of use until the other programs of its hook
+ * have run, and the oldest ones make room for the new. It is not kept in the note of the task: in
+ * some kernels a note cannot be made on a CPU where the making of another one was preempted.
+ */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 8192);
+	__type(key, struct sw_seen_key);
+	__type(value, __u8);
+} sw_seen SEC(".maps");
+
+/*
+ * sw_take takes an event, and reports whether nobody had taken it before.
+ *
+ * The kernel calls the function of the map directly, and until 6.4 that one returned an int: only
+ * the low half of the result means anything.
+ */
+static __always_inline bool sw_take(const struct sw_seen_key *key)
+{
+	__u8 yes = 1;
+	int err = bpf_map_update_elem(&sw_seen, key, &yes, BPF_NOEXIST);
+
+	return err != -SW_EEXIST;
+}
+
+/* sw_check_taken counts an event as lost if nobody took it. */
+static __always_inline void sw_check_taken(const struct sw_seen_key *key)
+{
+	if (!bpf_map_lookup_elem(&sw_seen, key))
+		sw_count_lost(key->kind);
+}
+
+/* sw_exec_key names the execution that a task has just made. The kernel numbers them. */
+static __always_inline struct sw_seen_key sw_exec_key(struct task_struct *task)
+{
+	struct sw_seen_key key = {
+		.start_ns = BPF_CORE_READ(task, group_leader, start_boottime),
+		.number = BPF_CORE_READ(task, self_exec_id),
+		.pid = BPF_CORE_READ(task, tgid),
+		.kind = SW_EVENT_EXEC,
+	};
+
+	return key;
+}
+
+/* sw_fork_key names the creation of a task, a process or a thread. */
+static __always_inline struct sw_seen_key sw_fork_key(struct task_struct *child)
+{
+	struct sw_seen_key key = {
+		.start_ns = BPF_CORE_READ(child, start_boottime),
+		.pid = BPF_CORE_READ(child, pid),
+		.kind = SW_EVENT_FORK,
+	};
+
+	return key;
+}
+
+/* sw_exit_key names the end of a task. */
+static __always_inline struct sw_seen_key sw_exit_key(struct task_struct *task)
+{
+	struct sw_seen_key key = {
+		.start_ns = BPF_CORE_READ(task, start_boottime),
+		.pid = BPF_CORE_READ(task, pid),
+		.kind = SW_EVENT_EXIT,
+	};
+
+	return key;
+}
+
+/* sw_end_key names the end of the process that a task belongs to. */
+static __always_inline struct sw_seen_key sw_end_key(struct task_struct *task)
+{
+	struct sw_seen_key key = {
+		.start_ns = BPF_CORE_READ(task, group_leader, start_boottime),
+		.number = 1,
+		.pid = BPF_CORE_READ(task, tgid),
+		.kind = SW_EVENT_EXIT,
+	};
+
+	return key;
+}
+
+/*
+ * sw_on_exec reports a process that replaced its image. The tracepoint fires after the point of no
  * return of execve, so what is read here is what is going to run, whichever syscall or ABI started
  * it.
  */
-SEC("tp_btf/sched_process_exec")
-int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binprm *bprm)
+static __always_inline int sw_on_exec(struct task_struct *task, struct linux_binprm *bprm)
 {
+	struct sw_seen_key key = sw_exec_key(task);
 	struct sw_exec_event *e;
 	const char *filename;
 	const unsigned char *name;
@@ -27,6 +137,8 @@ int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binp
 	__u64 len;
 	long n;
 
+	if (!sw_take(&key))
+		return 0;
 	e = bpf_ringbuf_reserve(&sw_events, sizeof(*e), 0);
 	if (!e) {
 		sw_count_lost(SW_EVENT_EXEC);
@@ -79,15 +191,40 @@ int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binp
 	return 0;
 }
 
+SEC("tp_btf/sched_process_exec")
+int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binprm *bprm)
+{
+	return sw_on_exec(task, bprm);
+}
+
+SEC("tp_btf/sched_process_exec")
+int BPF_PROG(sw_exec_spare, struct task_struct *task, pid_t old_pid, struct linux_binprm *bprm)
+{
+	return sw_on_exec(task, bprm);
+}
+
+/* sw_exec_check counts the execution as lost if neither of the two above ran. */
+SEC("tp_btf/sched_process_exec")
+int BPF_PROG(sw_exec_check, struct task_struct *task)
+{
+	struct sw_seen_key key = sw_exec_key(task);
+
+	sw_check_taken(&key);
+	return 0;
+}
+
 /*
- * sw_fork reports a new process. The tracepoint fires once the child is complete and before it
+ * sw_on_fork reports a new process. The tracepoint fires once the child is complete and before it
  * runs, so the record describes the copy of the parent it starts as.
  */
-SEC("tp_btf/sched_process_fork")
-int BPF_PROG(sw_fork, struct task_struct *parent, struct task_struct *child)
+static __always_inline int sw_on_fork(struct task_struct *parent, struct task_struct *child)
 {
-	struct sw_fork_event *e;
+	struct sw_seen_key key = sw_fork_key(child);
 	bool process = sw_is_process(child);
+	struct sw_fork_event *e;
+
+	if (!sw_take(&key))
+		return 0;
 
 	/*
 	 * Before the child is reported: what it inherits may be credentials that nobody gave to
@@ -115,20 +252,48 @@ int BPF_PROG(sw_fork, struct task_struct *parent, struct task_struct *child)
 	return 0;
 }
 
-/*
- * sw_exit reports a process that ended. The tracepoint fires for every thread; a process ends with
- * its last one. In every supported kernel the tracepoint runs after the exiting thread was counted
- * out of signal->live, so zero there means nobody is left.
- */
-SEC("tp_btf/sched_process_exit")
-int BPF_PROG(sw_exit, struct task_struct *task)
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(sw_fork, struct task_struct *parent, struct task_struct *child)
 {
+	return sw_on_fork(parent, child);
+}
+
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(sw_fork_spare, struct task_struct *parent, struct task_struct *child)
+{
+	return sw_on_fork(parent, child);
+}
+
+/* sw_fork_check counts the new process as lost if neither of the two above ran. */
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(sw_fork_check, struct task_struct *parent, struct task_struct *child)
+{
+	struct sw_seen_key key = sw_fork_key(child);
+
+	if (sw_is_process(child))
+		sw_check_taken(&key);
+	return 0;
+}
+
+/*
+ * sw_on_exit reports a process that ended. The tracepoint fires for every thread; a process ends
+ * with its last one. In every supported kernel the tracepoint runs after the exiting thread was
+ * counted out of signal->live, so zero there means nobody is left.
+ */
+static __always_inline int sw_on_exit(struct task_struct *task)
+{
+	struct sw_seen_key key = sw_exit_key(task);
+	struct sw_seen_key end = sw_end_key(task);
 	struct sw_exit_event *e;
+
+	if (!sw_take(&key))
+		return 0;
 
 	/* The last chance to see what a task that created and executed nothing did to itself. */
 	sw_look(task, sw_is_process(task));
 
-	if (BPF_CORE_READ(task, signal, live.counter) != 0)
+	/* When the last threads end at once, more than one of them can find that nobody is left. */
+	if (BPF_CORE_READ(task, signal, live.counter) != 0 || !sw_take(&end))
 		return 0;
 
 	e = bpf_ringbuf_reserve(&sw_events, sizeof(*e), 0);
@@ -144,6 +309,33 @@ int BPF_PROG(sw_exit, struct task_struct *task)
 	e->exit_code = BPF_CORE_READ(task, exit_code);
 
 	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+SEC("tp_btf/sched_process_exit")
+int BPF_PROG(sw_exit, struct task_struct *task)
+{
+	return sw_on_exit(task);
+}
+
+SEC("tp_btf/sched_process_exit")
+int BPF_PROG(sw_exit_spare, struct task_struct *task)
+{
+	return sw_on_exit(task);
+}
+
+/*
+ * sw_exit_check counts the end of the process as lost if neither of the two above ran for its last
+ * thread. It is not enough that the end was not reported: this thread may not have been the last
+ * when they ran, and be it now.
+ */
+SEC("tp_btf/sched_process_exit")
+int BPF_PROG(sw_exit_check, struct task_struct *task)
+{
+	struct sw_seen_key key = sw_exit_key(task);
+
+	if (BPF_CORE_READ(task, signal, live.counter) == 0)
+		sw_check_taken(&key);
 	return 0;
 }
 

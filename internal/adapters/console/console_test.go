@@ -243,7 +243,7 @@ func TestEmitLine(t *testing.T) {
 				domain.KindFork: 2, domain.KindExit: 5, domain.KindExec: 1,
 				domain.KindCgroupGone: 4, domain.KindCgroup: 3,
 			}),
-			want: at + "loss the kernel dropped records: cgroup=3 cgroup_gone=4 exec=1 exit=5 fork=2",
+			want: at + "loss events were lost: cgroup=3 cgroup_gone=4 exec=1 exit=5 fork=2",
 		},
 		{
 			name: "answer about who holds what",

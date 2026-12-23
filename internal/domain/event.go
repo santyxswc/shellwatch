@@ -61,7 +61,7 @@ const (
 	KindCgroup
 	// KindCgroupGone is a control group that was removed.
 	KindCgroupGone
-	// KindLoss says the kernel had to drop records: the stream has a hole
+	// KindLoss says that some events were not reported: the stream has a hole
 	// somewhere before this event.
 	KindLoss
 	// KindHoldings is the answer to a Question: who held what at one instant.
@@ -245,13 +245,14 @@ type CgroupGone struct {
 	ID uint64
 }
 
-// Loss says how many records the kernel dropped, by kind, since the previous
-// Loss event or since the sensor started.
+// Loss says how many events were not reported, by kind, since the previous Loss
+// event or since the sensor started: they did not fit in the ring, or the kernel
+// skipped the hook.
 type Loss struct {
 	Lost map[Kind]uint64
 }
 
-// Total returns the number of records dropped, of any kind.
+// Total returns the number of events lost, of any kind.
 func (l Loss) Total() uint64 {
 	var n uint64
 	for _, c := range l.Lost {
