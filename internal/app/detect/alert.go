@@ -54,6 +54,11 @@ type Rule string
 // network socket: the shape of a reverse shell and of a bind shell.
 const DirectShell Rule = "R1"
 
+// RelayedShell is the detection of a shell that reads its commands from a
+// pipe, a socket of the machine or a pseudo-terminal, when both what it reads
+// and what it writes lead to a process that holds a network connection.
+const RelayedShell Rule = "R2"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -72,6 +77,12 @@ func (r Rule) Info() RuleInfo {
 		return RuleInfo{
 			Name:       "direct-shell",
 			Summary:    "Standard input, output or error of a process is a network socket.",
+			Techniques: []string{"T1059.004"},
+		}
+	case RelayedShell:
+		return RuleInfo{
+			Name:       "relayed-shell",
+			Summary:    "A shell reads its commands from a pipe or a terminal, and both its input and its output lead to a process that holds a network connection.",
 			Techniques: []string{"T1059.004"},
 		}
 	default:
@@ -112,6 +123,29 @@ type Ancestor struct {
 	ExePath string
 }
 
+// Relay is a process that stands between the subject of an alert and the
+// network: it holds the other end of what the subject reads or writes, and a
+// network connection.
+type Relay struct {
+	Key domain.ProcKey
+	// Comm and ExePath are those of the relay when the process table knows
+	// it. They are chosen by the watched system: shown, never used to decide.
+	Comm    string
+	ExePath string
+	// Input says the subject reads from it, and Output that the subject
+	// writes to it.
+	Input  bool
+	Output bool
+	// InputVia and OutputVia are the processes that pass the data on between
+	// the subject and the relay on each side, when the relay does not hold
+	// the other end itself. They are zero otherwise.
+	InputVia  domain.ProcKey
+	OutputVia domain.ProcKey
+	// Socket is a connection the relay holds. When it holds several, one with
+	// a remote end is shown.
+	Socket domain.Socket
+}
+
 // Alert tells that an incident was opened or got worse. It carries what is
 // needed to judge it without going back to the events.
 type Alert struct {
@@ -132,6 +166,9 @@ type Alert struct {
 	// Peer is the remote end of the connection the rule saw, when there is
 	// one.
 	Peer netip.AddrPort
+	// Relays are the processes between the subject and the network, for a
+	// rule that finds the connection in another process.
+	Relays []Relay
 	// Trigger is the kind of event the rule was checked on.
 	Trigger domain.Kind
 	// Process is the subject as the kernel described it at that instant, its

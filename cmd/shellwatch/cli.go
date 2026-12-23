@@ -56,9 +56,9 @@ Usage:
   shellwatch version
 
 Text output shows alerts and, with them, the kinds of event that -show names,
-separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, loss, or all.
-Without -show it shows losses only. jsonl output and recordings carry every event
-and no alerts: replaying them gives the alerts again.
+separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, holdings,
+loss, or all. Without -show it shows losses only. jsonl output and recordings
+carry every event and no alerts: replaying them gives the alerts again.
 
 -exceptions names a YAML file that says which programs, by the identity of
 their executable and where they run, are expected to trip a rule. The file must
@@ -72,7 +72,39 @@ on a kernel 5.15 or newer with BTF.
 // liveSource is the kernel event source as the commands use it.
 type liveSource interface {
 	app.EventSource
+	app.Asker
 	Lost() (map[domain.Kind]uint64, error)
+}
+
+// lateAsker passes questions on to a source that is opened after the sink
+// that asks was made. Until then, and in a replay, it drops them.
+type lateAsker struct {
+	to app.Asker
+}
+
+// Ask passes a question on, when there is someone to ask.
+func (l *lateAsker) Ask(q domain.Question) {
+	if l.to != nil {
+		l.to.Ask(q)
+	}
+}
+
+// noAlerts is where the alerts of a run go when its output carries none.
+type noAlerts struct{}
+
+// Alert drops the alert.
+func (noAlerts) Alert(detect.Alert) error {
+	return nil
+}
+
+// asking returns a sink that sends events to next and, on the way, runs the
+// detection engine for the questions it raises. The alerts are dropped: this
+// is for output that carries events only. Without it a recording would hold no
+// answers, and replaying it could not find what only an answer shows.
+func asking(next app.EventSink, asker app.Asker) app.EventSink {
+	table := proctable.New(proctable.Options{})
+	engine := detect.New(table, detect.Options{})
+	return app.NewTracker(table, app.NewDetector(engine, noAlerts{}, next).Asking(asker))
 }
 
 // deps holds what the commands need from outside the process, so tests can
@@ -173,8 +205,9 @@ const showAll = "all"
 //
 // engine is the detection engine behind the sink, for the totals of a run. It
 // is nil for a format that carries no alerts. except is what the engine is to
-// stay silent about, and may be nil.
-func newSink(format, show string, w io.Writer, loc *time.Location, except *detect.Exceptions) (sink app.EventSink, engine *detect.Engine, err error) {
+// stay silent about, and may be nil. asker is who the engine's questions to
+// the kernel go to.
+func newSink(format, show string, w io.Writer, loc *time.Location, except *detect.Exceptions, asker app.Asker) (sink app.EventSink, engine *detect.Engine, err error) {
 	all := strings.TrimSpace(show) == showAll
 	var kinds []domain.Kind
 	if !all {
@@ -192,9 +225,13 @@ func newSink(format, show string, w io.Writer, loc *time.Location, except *detec
 			out.Only(kinds...)
 		}
 		engine = detect.New(table, detect.Options{Exceptions: except})
-		return app.NewTracker(table, app.NewDetector(engine, out, out)), engine, nil
+		return app.NewTracker(table, app.NewDetector(engine, out, out).Asking(asker)), engine, nil
 	case formatJSONL:
-		return eventlog.NewWriter(w), nil, nil
+		if asker == nil {
+			// A replay: the answers are in the recording already.
+			return eventlog.NewWriter(w), nil, nil
+		}
+		return asking(eventlog.NewWriter(w), asker), nil, nil
 	default:
 		return nil, nil, fmt.Errorf("unknown output format %q (want %s or %s)", format, formatText, formatJSONL)
 	}
@@ -275,12 +312,14 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 		}
 		except = loaded.Set
 	}
-	sink, engine, err := newSink(*format, *show, stdout, d.loc, except)
+	asker := &lateAsker{}
+	sink, engine, err := newSink(*format, *show, stdout, d.loc, except, asker)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
 		return exitUsage
 	}
-	code := pumpLive(ctx, "run", stderr, d, func() (app.EventSink, func(), error) {
+	code := pumpLive(ctx, "run", stderr, d, func(src app.Asker) (app.EventSink, func(), error) {
+		asker.to = src
 		return sink, func() {}, nil
 	}, func() string { return totals(engine) })
 	if code == exitOK {
@@ -301,15 +340,15 @@ func cmdRecord(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		return exitUsage
 	}
 
-	return pumpLive(ctx, "record", stderr, d, func() (app.EventSink, func(), error) {
+	return pumpLive(ctx, "record", stderr, d, func(src app.Asker) (app.EventSink, func(), error) {
 		if *out == "-" {
-			return eventlog.NewWriter(stdout), func() {}, nil
+			return asking(eventlog.NewWriter(stdout), src), func() {}, nil
 		}
 		f, err := createRecording(*out)
 		if err != nil {
 			return nil, nil, err
 		}
-		return eventlog.NewWriter(f), func() {
+		return asking(eventlog.NewWriter(f), src), func() {
 			_ = f.Sync()
 			_ = f.Close()
 		}, nil
@@ -334,8 +373,9 @@ func createRecording(path string) (*os.File, error) {
 // pumpLive opens the kernel source, then the sink, and moves events from one
 // to the other until the process is asked to stop. The sink is opened second
 // so that a run that cannot load its programs leaves no output behind. more is
-// asked at the end for what else the closing line should say.
-func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func() (app.EventSink, func(), error), more func() string) int {
+// asked at the end for what else the closing line should say. The sink is
+// given the source as the one to ask about who holds what.
+func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func(app.Asker) (app.EventSink, func(), error), more func() string) int {
 	src, err := d.openLive()
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
@@ -343,7 +383,7 @@ func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSi
 	}
 	defer src.Close() //nolint:errcheck // nothing useful to do with a detach error on exit
 
-	sink, closeSink, err := openSink()
+	sink, closeSink, err := openSink(src)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
 		return exitError
@@ -390,7 +430,7 @@ func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	}
 	// A recording is replayed without exceptions: they name files by the
 	// identity they have on one machine, and a recording can come from another.
-	sink, _, err := newSink(*format, *show, stdout, d.loc, nil)
+	sink, _, err := newSink(*format, *show, stdout, d.loc, nil, nil)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
 		return exitUsage

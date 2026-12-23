@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,10 @@ const (
 	arrival = 60 * time.Second
 	// answer is for the shell to answer a command.
 	answer = 10 * time.Second
+	// patience is how long a technique that gave a shell is kept alive for
+	// the sensor to say what it expects: longer than the sensor takes to
+	// look twice more at a shell that just started.
+	patience = 3 * time.Second
 	// quiet is for the sensor to have seen everything a technique did.
 	quiet = 20 * time.Second
 )
@@ -172,6 +177,11 @@ func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 			}
 			l.table.Apply(ev)
 			l.alerts = append(l.alerts, l.engine.Apply(ev)...)
+			// What the engine wants to know about who holds what goes to the
+			// sensor, which answers with events.
+			for _, q := range l.engine.Questions() {
+				src.Ask(q)
+			}
 			switch ev.Kind {
 			case domain.KindExit:
 				l.exited[ev.Exit.Proc.PID] = true
@@ -513,12 +523,20 @@ func (l *lab) meet(t *testing.T, tech *Technique) (port int, a *attempt, answere
 	}
 }
 
-// uses reports whether one of the standard descriptors of the subject of an
-// alert is a socket with the given port at either end.
+// uses reports whether an alert is about a socket with the given port at
+// either end: one of the standard descriptors of its subject, or the
+// connection of a process that relays for it.
 func uses(a *detect.Alert, port int) bool {
+	on := func(sock *domain.Socket) bool {
+		return int(sock.Local.Port()) == port || int(sock.Remote.Port()) == port
+	}
 	for i := range a.Process.Stdio {
-		sock := &a.Process.Stdio[i].Sock
-		if int(sock.Local.Port()) == port || int(sock.Remote.Port()) == port {
+		if on(&a.Process.Stdio[i].Sock) {
+			return true
+		}
+	}
+	for i := range a.Relays {
+		if on(&a.Relays[i].Socket) {
 			return true
 		}
 	}
@@ -560,6 +578,9 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 	if err == nil && !answered {
 		err = a.gaveUp()
 	}
+	if answered {
+		l.linger(tech, mark, port, a)
+	}
 	printed := a.end()
 	l.settle(t)
 	if errors.Is(err, errNotPossible) || errors.Is(err, errNotInstalled) {
@@ -571,8 +592,24 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 		t.Errorf("the technique did not give a working shell here (%v)\nthe shell said: %q\nthe script printed: %q", err, heard, printed)
 	}
 
-	// The alerts of this technique: about a process on the socket of this
-	// run, or one that descends from the script.
+	var mine []detect.Alert
+	res.measured, mine = l.verdict(mark, port, a)
+	if len(mine) > 0 {
+		res.why = strings.Join(mine[0].Reasons, "; ")
+	}
+	if want := tech.Expected(); res.measured != want {
+		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v", res.measured, want, mine)
+	}
+	if tech.Alert && !slices.ContainsFunc(mine, func(alert detect.Alert) bool { return string(alert.Rule) == tech.Rule }) {
+		t.Errorf("no alert of this technique was raised by %s, the detection it names\nalerts: %+v", tech.Rule, mine)
+	}
+}
+
+// verdict returns what the sensor said about a technique since a mark, in the
+// words a technique declares what it expects, and the alerts that are about
+// it: those about a process on the socket of this run, or about one that
+// descends from the script.
+func (l *lab) verdict(mark, port int, a *attempt) (string, []detect.Alert) {
 	var mine []detect.Alert
 	var highest detect.Severity
 	for _, alert := range l.since(mark) {
@@ -581,13 +618,27 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 			highest = max(highest, alert.Severity)
 		}
 	}
-	res.measured = "none"
-	if len(mine) > 0 {
-		res.measured = "alert, " + highest.String()
-		res.why = strings.Join(mine[0].Reasons, "; ")
+	if len(mine) == 0 {
+		return "none", nil
 	}
-	if want := tech.Expected(); res.measured != want {
-		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v", res.measured, want, mine)
+	return "alert, " + highest.String(), mine
+}
+
+// linger keeps a technique that gave a shell alive until the sensor has said
+// what the technique expects, and no longer than patience.
+//
+// A shell that holds the connection itself is seen the instant it starts. One
+// that is driven through another process is seen when the sensor asks who
+// holds the other end, and the sensor asks again a little later, because the
+// relay may connect after the shell starts. Ending the technique the moment
+// it answers would measure the lab and not the sensor: no intrusion lasts a
+// few milliseconds. A technique that expects nothing is given the whole time,
+// so that an alert that should not come has the chance to.
+func (l *lab) linger(tech *Technique, mark, port int, a *attempt) {
+	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if said, _ := l.verdict(mark, port, a); tech.Alert && said == tech.Expected() {
+			return
+		}
 	}
 }
 

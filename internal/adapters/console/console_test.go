@@ -119,6 +119,10 @@ func TestEmitLine(t *testing.T) {
 	cutArgs.Exec.ArgsTruncated = true
 	kernelThread := snapshotEvent("kthreadd", "")
 	kernelThread.Snapshot.KernelThread = true
+	withArgs := snapshotEvent("bash", "/bin/bash")
+	withArgs.Snapshot.Args = []string{"-bash", "a b", "\x1b"}
+	cutSnapshot := snapshotEvent("bash", "/bin/bash")
+	cutSnapshot.Snapshot.Args, cutSnapshot.Snapshot.ArgsTruncated = []string{"bash"}, true
 
 	tests := []struct {
 		name string
@@ -142,6 +146,16 @@ func TestEmitLine(t *testing.T) {
 			name: "snapshot",
 			ev:   snapshotEvent("init", "/sbin/init"),
 			want: at + "snapshot " + who + `comm="init" exe="/sbin/init" stdio=[- - -]`,
+		},
+		{
+			name: "snapshot with arguments",
+			ev:   withArgs,
+			want: at + "snapshot " + who + `comm="bash" exe="/bin/bash" args=["-bash" "a b" "\x1b"] stdio=[- - -]`,
+		},
+		{
+			name: "snapshot with cut arguments",
+			ev:   cutSnapshot,
+			want: at + "snapshot " + who + `comm="bash" exe="/bin/bash" args=["bash"] (truncated) stdio=[- - -]`,
 		},
 		{name: "snapshot without a path", ev: snapshotEvent("init", ""), want: at + "snapshot " + who + `comm="init" exe="" stdio=[- - -]`},
 		{name: "snapshot of a kernel thread", ev: kernelThread, want: at + "snapshot " + who + `comm="kthreadd" kernel-thread`},

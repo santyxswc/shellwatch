@@ -1,6 +1,6 @@
 # Exceptions
 
-Some programs trip a rule by design. A service that inetd or systemd starts on an accepted connection has that connection as its standard input, and that is exactly what the first detection looks for. An exception tells the sensor that one program, in one place, is expected to do so.
+Some programs trip a rule by design. A service that inetd or systemd starts on an accepted connection has that connection as its standard input, and that is exactly what the first detection looks for. A login over ssh is a shell that sshd drives from a connection, and that is exactly what the second looks for. An exception tells the sensor that one program, in one place, is expected to do so.
 
 ```console
 $ sudo shellwatch run -exceptions /etc/shellwatch/exceptions.yaml
@@ -29,9 +29,9 @@ exceptions:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
-| `rule` | yes | The rule it applies to. `R1` is the only one so far |
+| `rule` | yes | The rule it applies to: `R1`, the direct shell, or `R2`, the [relayed shell](#exceptions-for-a-relayed-shell) |
 | `reason` | yes | Why this is legitimate, in one line |
-| `executable` | yes | Absolute path of the program |
+| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
 | `cgroup` | one of the two | The control group it must be in: a path, or a path followed by `/*` for every group below it |
 
@@ -53,9 +53,30 @@ A path is only how the operator names a program. When the sensor starts, each pa
 
 Choose an ancestor that says something. Nearly everything descends from the init system, and a great deal descends from a shell, so naming one of them narrows nothing. The program that hands out the connection, such as `xinetd` or a job runner, is the useful one.
 
-The ancestor can be a program that anyone may start, and sshd is one: a user can run an sshd of their own, and it is the same file as the one of the system. Where that is so, name the control group of the service too. The [benign suite](benign.md#the-exception-for-sshd) measures both cases, and [`examples/exceptions.yaml`](../examples/exceptions.yaml) has the entries for sshd, which needs two.
+The ancestor can be a program that anyone may start, and sshd is one: a user can run an sshd of their own, and it is the same file as the one of the system. Where that is so, name the control group of the service too. The [benign suite](benign.md#the-exception-for-sshd) measures both cases, and [`examples/exceptions.yaml`](../examples/exceptions.yaml) has the entries for sshd, which needs two for the first detection and one for the second.
 
 `cgroup` is compared with the path of the control group in the unified hierarchy. A group is named by whoever may create it. Groups under `/system.slice` are created by systemd as root; a pattern under `/user.slice` names groups that users make for themselves, and deserves the reason it is given.
+
+## Exceptions for a relayed shell
+
+The second detection raises its alert about a shell: one that reads its commands from a pipe or a terminal whose other end is held by a process with a connection. The shell is `bash` or `sh` whoever drives it, so its executable says nothing about whether this is legitimate. What says it is who holds the connection. An exception for `R2` therefore names the relay:
+
+```yaml
+  - id: sshd-session-shells
+    rule: R2
+    reason: sshd-session holds the connection of a session and runs the shell of the account on a terminal or on pipes
+    executable: /usr/lib/ssh/sshd-session
+    descends_from: /usr/bin/sshd
+```
+
+Everything above holds for it: the relay is matched by the identity of its file, the file must be one that root controls, and `descends_from` and `cgroup` are about the relay, not about the shell.
+
+- **A relay that is covered is taken out.** The alert needs both what the shell reads and what it writes to lead to a process with a connection. With the covered relays gone, a side that leads to nothing else leads nowhere, and nothing is raised. A shell that has another process with a connection at both ends still raises its alert, and the alert names that process alone.
+- **It covers the shells that the relay drives, and nothing else.** A shell reached through `nc`, through `socat` or through a program nobody has seen is not driven by `sshd-session`, wherever it was started from, including from inside an ssh session.
+- **It counts once per shell and relay**, not once every time the sensor looks at the shell again.
+- **The control group of a service is often the wrong place to name.** A login manager moves the processes of a session into a control group of the user, so the `sshd-session` that drives the shell is not in `/system.slice/sshd.service` by then. The entry for sshd names the lineage alone. An sshd that a user starts is the same file and passes for it here, but its `sshd-session` is handed the connection outside the service, which the first detection reports when its own exceptions name the control group, as those of the [example](../examples/exceptions.yaml) do.
+
+A web terminal, an agent that pipes each job into a shell and a remote-management tool have the same shape as sshd: a program that holds a connection and types into a shell. They are remote shells by design, and this is how the sensor is told so. One that is installed in the home directory of a user cannot be named, because its file is not one that root controls.
 
 ## What is done with it
 

@@ -119,6 +119,62 @@ func TestAlertLine(t *testing.T) {
 	}
 }
 
+func TestAlertLineShowsTheRelays(t *testing.T) {
+	conn := domain.Socket{
+		Family: domain.AFInet, Type: domain.SockStream, Protocol: 6,
+		Local: netip.MustParseAddrPort("10.0.0.5:40000"), Remote: netip.MustParseAddrPort("10.0.0.9:4444"),
+	}
+	const holds = " holds=tcp:10.0.0.5:40000->10.0.0.9:4444"
+	nc := detect.Relay{
+		Key: domain.ProcKey{PID: 30}, Comm: "nc", ExePath: "/usr/bin/nc", Input: true, Output: true, Socket: conn,
+	}
+	behindIn, behindOut, behindBoth := nc, nc, nc
+	behindIn.InputVia = domain.ProcKey{PID: 32}
+	behindOut.OutputVia = domain.ProcKey{PID: 33}
+	behindBoth.InputVia, behindBoth.OutputVia = behindIn.InputVia, behindOut.OutputVia
+	from := detect.Relay{Key: domain.ProcKey{PID: 30}, Comm: "curl", Input: true, Socket: conn}
+	to := detect.Relay{Key: domain.ProcKey{PID: 31}, Comm: "a\x1bb", ExePath: "/tmp/x y", Output: true, Socket: conn}
+
+	tests := []struct {
+		name   string
+		relays []detect.Relay
+		want   string
+	}{
+		{
+			name: "one relay for both sides", relays: []detect.Relay{nc},
+			want: ` relays=[pid=30 comm="nc" exe="/usr/bin/nc" for=input,output` + holds + `]`,
+		},
+		{
+			name: "behind another process on the input", relays: []detect.Relay{behindIn},
+			want: ` relays=[pid=30 comm="nc" exe="/usr/bin/nc" for=input,output input_via=32` + holds + `]`,
+		},
+		{
+			name: "behind another process on the output", relays: []detect.Relay{behindOut},
+			want: ` relays=[pid=30 comm="nc" exe="/usr/bin/nc" for=input,output output_via=33` + holds + `]`,
+		},
+		{
+			name: "behind another process on each side", relays: []detect.Relay{behindBoth},
+			want: ` relays=[pid=30 comm="nc" exe="/usr/bin/nc" for=input,output input_via=32 output_via=33` + holds + `]`,
+		},
+		{
+			name: "two relays", relays: []detect.Relay{from, to},
+			want: ` relays=[pid=30 comm="curl" for=input` + holds + `; ` +
+				`pid=31 comm="a\x1bb" exe="/tmp/x y" for=output` + holds + `]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sampleAlert()
+			a.Relays = tt.relays
+			// The relays come between the peer and the lineage.
+			want := " peer=10.0.0.9:4444" + tt.want + " lineage="
+			if got := printed(t, a); !strings.Contains(got, want) {
+				t.Errorf("line = %q\nwant it to hold %q", got, want)
+			}
+		})
+	}
+}
+
 func TestAlertShowsAContainerOnlyForAWholeShortID(t *testing.T) {
 	tests := []struct {
 		name string

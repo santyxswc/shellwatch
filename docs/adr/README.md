@@ -14,5 +14,6 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0008](0008-one-alert-per-incident.md) | Group signals into incidents rooted at a process, and alert when one opens or gets worse |
 | [0009](0009-exceptions-by-file-identity.md) | An exception names a program by the identity of its executable and by where it runs |
 | [0010](0010-the-other-end-of-a-file-is-asked-for.md) | The other end of a file is asked for when it is needed, and the answer is an event |
+| [0011](0011-a-relayed-shell-is-a-shell-whose-two-sides-lead-to-a-connection.md) | A relayed shell is a shell started to read its commands from a pipe or a terminal whose two sides lead to a connection |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

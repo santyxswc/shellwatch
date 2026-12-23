@@ -8,8 +8,12 @@ Each scenario is one script in [`test/corpus/benign`](../test/corpus/benign). It
 
 The suite runs twice next to the real sensor.
 
-1. **With no exceptions.** A scenario must raise nothing. The exception is a scenario that starts a program which is handed a connection as its standard descriptors by design, the way inetd starts a service: that is exactly what the first detection looks for, and it does raise an alert. The scenario declares those programs in its header. The alerts must be about them and about nothing else, and there must be one: a scenario that declares a program and raises nothing has a header that is out of date.
-2. **With an exception for each of those programs**, written the way an operator would write it after seeing the alert: the executable, and the program it descends from. Now nothing at all may be raised, and every exception must have applied at least once.
+1. **With no exceptions.** A scenario must raise nothing, with two exceptions that a scenario declares in its header:
+   - a program that is handed a connection as its standard descriptors by design, the way inetd starts a service. That is exactly what the first detection looks for, and it raises an alert about the program;
+   - a program that holds a connection and drives a shell with it by design, as sshd does for a login. That is exactly what the second detection looks for, and it raises an alert about the shell, which names the program as its relay.
+
+   The alerts must be those and nothing else, and each must come: a scenario that declares a program and raises nothing has a header that is out of date.
+2. **With an exception for each of those programs**, written the way an operator would write it after seeing the alert: the rule, the executable, and the program it descends from. Now nothing at all may be raised, and every exception must have applied at least once.
 
 ```console
 $ make lab KERNEL=6.12     # the attack corpus and the benign suite, in a virtual machine
@@ -22,25 +26,27 @@ The Lab workflow runs it where it runs the corpus: in a virtual machine on each 
 This table is written from the headers of the scripts; a test fails when the two differ.
 
 <!-- benign:begin -->
-| Scenario | What it does | Handed a connection by design |
-| --- | --- | --- |
-| [`ansible-command`](../test/corpus/benign/ansible-command.sh) | A command run with ansible on another machine, which it reaches over ssh. | `sshd-session`, `sshd-auth`, below `sshd` |
-| [`curl-pipe-sh`](../test/corpus/benign/curl-pipe-sh.sh) | An installer downloaded with curl and piped into sh. | nothing |
-| [`docker-build`](../test/corpus/benign/docker-build.sh) | An image built with docker, with a step that runs a command in a container. | nothing |
-| [`docker-exec`](../test/corpus/benign/docker-exec.sh) | A container started with docker and commands run inside it, with a pipe and with a terminal. | nothing |
-| [`git-clone-http`](../test/corpus/benign/git-clone-http.sh) | A repository cloned with git over HTTP, then built and tested, as a CI job does. | nothing |
-| [`git-over-ssh`](../test/corpus/benign/git-over-ssh.sh) | A repository cloned with git over ssh. | `sshd-session`, `sshd-auth`, below `sshd` |
-| [`inetd-echo`](../test/corpus/benign/inetd-echo.sh) | An echo service started on each accepted connection with the connection as its input and output, the way inetd and systemd socket activation do. | `cat`, below `systemd-socket-activate` |
-| [`make-jobs`](../test/corpus/benign/make-jobs.sh) | A build with make running several jobs at once. | nothing |
-| [`nc-client`](../test/corpus/benign/nc-client.sh) | A request sent with nc from a pipeline, and the answer read back. | nothing |
-| [`npm-install`](../test/corpus/benign/npm-install.sh) | A project installed with npm, which runs the script the project asks for once it is installed. | nothing |
-| [`rsync-daemon`](../test/corpus/benign/rsync-daemon.sh) | A directory fetched from an rsync daemon, which serves each connection from a process of its own. | nothing |
-| [`rsync-over-ssh`](../test/corpus/benign/rsync-over-ssh.sh) | A directory synchronised with rsync over ssh. | `sshd-session`, `sshd-auth`, below `sshd` |
-| [`scp-copy`](../test/corpus/benign/scp-copy.sh) | A file copied to another machine with scp. | `sshd-session`, `sshd-auth`, below `sshd` |
-| [`socat-service`](../test/corpus/benign/socat-service.sh) | A network service made with socat, which starts a program for each connection and carries the bytes itself. | nothing |
-| [`ssh-command`](../test/corpus/benign/ssh-command.sh) | A command run on another machine over ssh, with no terminal. | `sshd-session`, `sshd-auth`, below `sshd` |
-| [`ssh-terminal`](../test/corpus/benign/ssh-terminal.sh) | A command run over ssh with a terminal, as an interactive login gets. | `sshd-session`, `sshd-auth`, below `sshd` |
-| [`tmux-session`](../test/corpus/benign/tmux-session.sh) | A command run in a new tmux session, in the background. | nothing |
+| Scenario | What it does | Handed a connection by design | Drives a shell by design |
+| --- | --- | --- | --- |
+| [`ansible-command`](../test/corpus/benign/ansible-command.sh) | A command run with ansible on another machine, which it reaches over ssh. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
+| [`curl-pipe-sh`](../test/corpus/benign/curl-pipe-sh.sh) | An installer downloaded with curl and piped into sh, with what it prints kept by tee. | nothing | nothing |
+| [`docker-build`](../test/corpus/benign/docker-build.sh) | An image built with docker, with a step that runs a command in a container. | nothing | nothing |
+| [`docker-exec`](../test/corpus/benign/docker-exec.sh) | A container started with docker and commands run inside it, with a pipe and with a terminal. | nothing | nothing |
+| [`git-clone-http`](../test/corpus/benign/git-clone-http.sh) | A repository cloned with git over HTTP, then built and tested, as a CI job does. | nothing | nothing |
+| [`git-over-ssh`](../test/corpus/benign/git-over-ssh.sh) | A repository cloned with git over ssh. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
+| [`inetd-echo`](../test/corpus/benign/inetd-echo.sh) | An echo service started on each accepted connection with the connection as its input and output, the way inetd and systemd socket activation do. | `cat`, below `systemd-socket-activate` | nothing |
+| [`make-jobs`](../test/corpus/benign/make-jobs.sh) | A build with make running several jobs at once. | nothing | nothing |
+| [`nc-client`](../test/corpus/benign/nc-client.sh) | A request sent with nc from a pipeline, and the answer read back. | nothing | nothing |
+| [`npm-install`](../test/corpus/benign/npm-install.sh) | A project installed with npm, which runs the script the project asks for once it is installed. | nothing | nothing |
+| [`rsync-daemon`](../test/corpus/benign/rsync-daemon.sh) | A directory fetched from an rsync daemon, which serves each connection from a process of its own. | nothing | nothing |
+| [`rsync-over-ssh`](../test/corpus/benign/rsync-over-ssh.sh) | A directory synchronised with rsync over ssh. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
+| [`scp-copy`](../test/corpus/benign/scp-copy.sh) | A file copied to another machine with scp. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
+| [`socat-service`](../test/corpus/benign/socat-service.sh) | A network service made with socat, which starts a program for each connection and carries the bytes itself. | nothing | nothing |
+| [`ssh-command`](../test/corpus/benign/ssh-command.sh) | A command run on another machine over ssh, with no terminal. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
+| [`ssh-login-shell`](../test/corpus/benign/ssh-login-shell.sh) | An interactive login over ssh: the shell of the account in a terminal, with commands typed into it. | `sshd-session`, `sshd-auth`, below `sshd` | `sshd-session`, below `sshd` |
+| [`ssh-script-stdin`](../test/corpus/benign/ssh-script-stdin.sh) | Commands sent one after another over ssh to a shell that reads them from its standard input, as deployments do. | `sshd-session`, `sshd-auth`, below `sshd` | `sshd-session`, below `sshd` |
+| [`ssh-terminal`](../test/corpus/benign/ssh-terminal.sh) | A command run over ssh with a terminal, as an interactive login gets. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
+| [`tmux-session`](../test/corpus/benign/tmux-session.sh) | A command run in a new tmux session, in the background. | nothing | nothing |
 <!-- benign:end -->
 
 ## What was measured
@@ -60,9 +66,12 @@ What was not run somewhere cannot be done there, and the scenario says so: the t
 ## What it found
 
 - **sshd is three programs.** Since OpenSSH 9.8 the listener, `sshd`, starts `sshd-session` for every connection with the connection as its standard input, and since OpenSSH 10 `sshd-session` starts `sshd-auth` the same way for the part before the user is known. Both are handed the connection, so both raise an alert, and an exception for `sshd-session` alone leaves one alert per connection, about `sshd-auth`. The suite needs both.
-- **What a login starts is not a direct shell.** The shell of an ssh session sits on a pseudo-terminal or on pipes that `sshd-session` holds. The first detection has nothing to say about it, with or without a terminal, and the same goes for scp, rsync, git and ansible over ssh. It is the shape of a relayed shell, though, which is what the second detection looks for: these scenarios are the ones it will have to keep quiet about.
+- **What a login starts is not a direct shell, and it is a relayed one.** The shell of an ssh session sits on a pseudo-terminal or on pipes that `sshd-session` holds together with the connection. The first detection has nothing to say about it. The second does, in the two scenarios where a shell is left to read commands from the session: a login with a terminal, and commands sent one after another to `sh -s`. One exception for the second detection, which names `sshd-session` as a relay below `sshd`, silences both.
+- **A command over ssh is not a relayed shell.** `ssh host command`, with or without a terminal, and scp, rsync, git and ansible over ssh, run the shell of the account with the command on its command line. Nobody types into that shell, and the second detection does not ask about it.
+- **A shell that was sent its script and left alone is seen or not by a matter of milliseconds.** When a script is piped to `ssh host sh -s` and the stream is closed, sshd closes its end of the pipe of the shell as soon as it has passed the script on. From then on nobody holds the other end of what the shell reads, and whether the sensor asks before or after is a race. The scenario of the suite keeps the stream open while the work goes on, which is the case that does not depend on it; the exception covers both.
+- **A terminal that nobody drives from the network raises nothing.** The shells of tmux sit on pseudo-terminals as the shell of a login does. The second detection asks who holds the other side, finds a process with no connection, and says nothing. The same goes for the shell that `curl … | sh | tee` starts: what it reads comes from a process with a connection and what it writes goes to one without.
 - **A service that carries the bytes itself raises nothing.** socat with `fork` and an rsync daemon serve each connection from a process of its own that keeps the socket on another descriptor. Only a program that gets the socket as its standard descriptors is a signal.
-- **Everything else is silent as it is**: `curl | sh`, a clone over HTTP followed by a build, `make -j`, `npm install` with its script, tmux, a client of nc, and building and entering containers with Docker.
+- **Everything else is silent as it is**: a clone over HTTP followed by a build, `make -j`, `npm install` with its script, a client of nc, and building and entering containers with Docker.
 
 ## The exception for sshd
 
@@ -70,11 +79,11 @@ The suite writes its exceptions with the lineage alone: `sshd-session` below `ss
 
 Naming the control group of the service as well leaves it out. `TestExceptionForTheServiceDoesNotCoverAnotherSshd` checks that: with an exception for `sshd-session` below `sshd` in `/system.slice/sshd.service`, the sshd that the scenario starts, which is not that service, raises its alert. [`examples/exceptions.yaml`](../examples/exceptions.yaml) has the two entries written that way.
 
-Not measured here: a machine where logging in moves the session into a control group of the user. Both programs are handed the connection before that happens, so the exception should hold, but none of the machines this runs on has a login manager to show it.
+Not measured here: a machine where logging in moves the session into a control group of the user. Both programs are handed the connection before that happens, so the exceptions for the first detection should hold, but none of the machines this runs on has a login manager to show it. The exception for the second detection is another matter: the `sshd-session` that drives the shell is asked about after the move, so that entry names the lineage alone, as [exceptions.md](exceptions.md#exceptions-for-a-relayed-shell) explains.
 
 ## What this is not
 
-Seventeen scenarios are not a measure of how often the sensor is wrong on a real machine. They are the ordinary things most likely to look like a shell over the network, kept as a test so that a change to the detection that makes one of them loud fails the build. Running the sensor for days on a machine in use is a separate measurement, and it has not been done yet.
+Nineteen scenarios are not a measure of how often the sensor is wrong on a real machine. They are the ordinary things most likely to look like a shell over the network, kept as a test so that a change to the detection that makes one of them loud fails the build. Running the sensor for days on a machine in use is a separate measurement, and it has not been done yet.
 
 ## Adding a scenario
 
@@ -93,8 +102,11 @@ Seventeen scenarios are not a measure of how often the sensor is wrong on a real
 # below: sshd
 ```
 
+A scenario where sshd is left driving a shell adds `# relays: sshd-session`.
+
 | Field | Meaning |
 | --- | --- |
 | `needs` | The programs the script uses. Where one is missing the scenario is reported as not run |
-| `excepted` | The programs it starts that are handed a connection by design. Leave it out for a scenario that must raise nothing as it is |
-| `below` | The program those descend from, which the exception names. Given when `excepted` is |
+| `excepted` | The programs it starts that are handed a connection by design, which the first detection reports. Leave it out for a scenario where that detection must say nothing |
+| `relays` | The programs it starts that hold a connection and drive a shell by design, which the second detection names as the relays of the shell it reports. Leave it out likewise |
+| `below` | The program those descend from, which the exceptions name. Given when `excepted` or `relays` is |

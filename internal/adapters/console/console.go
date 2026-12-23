@@ -112,7 +112,11 @@ func describe(ev domain.Event) (string, error) {
 		if s.KernelThread {
 			return process(s.Process) + " kernel-thread", nil
 		}
-		return fmt.Sprintf("%s exe=%s stdio=%s", process(s.Process), quote(s.ExePath), stdio(&s.Process)), nil
+		args := ""
+		if len(s.Args) > 0 {
+			args = " args=" + quoteAll(s.Args) + cut(s.ArgsTruncated)
+		}
+		return fmt.Sprintf("%s exe=%s%s stdio=%s", process(s.Process), quote(s.ExePath), args, stdio(&s.Process)), nil
 	case ev.Kind == domain.KindCgroup && ev.Cgroup != nil:
 		g := ev.Cgroup
 		existing := ""

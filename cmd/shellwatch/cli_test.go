@@ -36,6 +36,13 @@ const (
 	shellFile       = "../../test/replays/direct-shell.jsonl"
 	shellOutput     = "../../test/replays/direct-shell.txt"
 	shellOutputExec = "../../test/replays/direct-shell.exec.txt"
+
+	// relayFile is a recording of a shell fed from a named pipe while nc
+	// carries what it reads and writes, and relayOutputHoldings its output
+	// with the answers the kernel gave about who held what.
+	relayFile           = "../../test/replays/relayed-shell.jsonl"
+	relayOutput         = "../../test/replays/relayed-shell.txt"
+	relayOutputHoldings = "../../test/replays/relayed-shell.holdings.txt"
 )
 
 // fakeLive is a kernel source that yields its events and then fails with end.
@@ -45,7 +52,11 @@ type fakeLive struct {
 	lost    map[domain.Kind]uint64
 	lostErr error
 	closed  bool
+	// asked are the questions the command passed on.
+	asked []domain.Question
 }
+
+func (f *fakeLive) Ask(q domain.Question) { f.asked = append(f.asked, q) }
 
 func (f *fakeLive) Next(context.Context) (domain.Event, error) {
 	if len(f.events) == 0 {
@@ -177,6 +188,9 @@ func TestReplay(t *testing.T) {
 		{name: "reverse shells", args: []string{"replay", shellFile}, want: shellOutput},
 		{name: "reverse shells with executions", args: []string{"replay", "-show", "exec", shellFile}, want: shellOutputExec},
 		{name: "jsonl of reverse shells carries no alert", args: []string{"replay", "-output", "jsonl", shellFile}, want: shellFile},
+		{name: "relayed shell", args: []string{"replay", relayFile}, want: relayOutput},
+		{name: "relayed shell with the answers", args: []string{"replay", "-show", "holdings", relayFile}, want: relayOutputHoldings},
+		{name: "jsonl of a relayed shell carries the answers", args: []string{"replay", "-output", "jsonl", relayFile}, want: relayFile},
 		{name: "every kind", args: []string{"replay", "-show", "all", replayFile}, want: replayOutputAll},
 		{name: "every kind with spaces", args: []string{"replay", "-show", " all ", replayFile}, want: replayOutputAll},
 		{
@@ -713,5 +727,55 @@ func TestTheRealCommandLoadsExceptionsFromTheFileItIsGiven(t *testing.T) {
 	_, err := liveDeps().loadExceptions(filepath.Join(t.TempDir(), "missing.yaml"))
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("error = %v, want it to wrap %v", err, fs.ErrNotExist)
+	}
+}
+
+// pipedShell returns a fake source with the execution of a shell between pipes
+// and the answer to what is asked about it, followed by io.EOF.
+func pipedShell() *fakeLive {
+	pipe := domain.FileID{Dev: 13, Ino: 100}
+	p := domain.Process{Key: domain.ProcKey{PID: 10, StartNs: 1}, Comm: "sh"}
+	for fd := range p.Stdio {
+		p.Stdio[fd] = domain.Descriptor{File: pipe, Mode: 0o010600}
+	}
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	return &fakeLive{events: []domain.Event{
+		{Kind: domain.KindExec, BootNs: 1, Time: at, Exec: &domain.Exec{Process: p, Filename: "/bin/sh"}},
+		{Kind: domain.KindHoldings, BootNs: 2, Time: at, Holdings: &domain.Holdings{Files: []domain.FileID{pipe}}},
+	}, end: io.EOF}
+}
+
+func TestTheLiveCommandsPassTheQuestionsToTheSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.jsonl")
+	tests := []struct {
+		name string
+		args []string
+		// file is where the events are written, when not to standard output.
+		file   string
+		events bool
+	}{
+		{name: "run", args: []string{"run", "-show", "all"}},
+		{name: "run with jsonl", args: []string{"run", "-output", "jsonl"}, events: true},
+		{name: "record to standard output", args: []string{"record", "-o", "-"}, events: true},
+		{name: "record to a file", args: []string{"record", "-o", path}, file: path, events: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := pipedShell()
+			code, stdout, stderr := invoke(testDeps(src), tt.args...)
+			if code != exitOK {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			want := []domain.FileID{{Dev: 13, Ino: 100}}
+			if len(src.asked) == 0 || !slices.Equal(src.asked[0].Files, want) {
+				t.Errorf("asked = %+v, want first a question about the pipe", src.asked)
+			}
+			if tt.file != "" {
+				stdout = readFile(t, tt.file)
+			}
+			if tt.events && (strings.Count(stdout, "\n") != 2 || !strings.Contains(stdout, `"kind":"holdings"`)) {
+				t.Errorf("events written = %q, want the execution and the answer", stdout)
+			}
+		})
 	}
 }

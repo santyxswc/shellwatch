@@ -593,6 +593,10 @@ func pinned() []struct {
 	snapshot := snapshotEvent("init", "/sbin/\u00e9")
 	withStdio(exec, tcp4FD, domain.Descriptor{}, tcp6FD)
 	withStdio(snapshot, ttyFD, pipeFD, unixFD)
+	withArgs := snapshotEvent("sh", "/bin/sh")
+	withArgs.Snapshot.Args = []string{"sh", "", "\xff\xfe"}
+	cutArgs := snapshotEvent("sh", "/bin/sh")
+	cutArgs.Snapshot.Args, cutArgs.Snapshot.ArgsTruncated = []string{"sh", "-"}, true
 	cgroup := cgroupEvent("/a\n")
 	cgroup.Cgroup.PathTruncated = true
 	cgroup.Cgroup.Existing = true
@@ -650,6 +654,18 @@ func pinned() []struct {
 				`{"dev":13,"ino":70,"mode":4480,"fs":1346981957,"flags":0},` +
 				`{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":1,"type":1,"state":1}}],` +
 				`"exe_path":"/sbin/\u00e9"}}`,
+		},
+		{
+			name: "snapshot with arguments",
+			ev:   withArgs,
+			line: `{"v":5,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"sh",` + where + `,` +
+				closedStdio + `,"exe_path":"/bin/sh","args":["sh","",{"b64":"//4="}]}}`,
+		},
+		{
+			name: "snapshot with arguments that were cut",
+			ev:   cutArgs,
+			line: `{"v":5,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"sh",` + where + `,` +
+				closedStdio + `,"exe_path":"/bin/sh","args":["sh","-"],"args_truncated":true}}`,
 		},
 		{
 			name: "cgroup",

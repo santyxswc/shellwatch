@@ -290,7 +290,8 @@ func (t *Table) snapshot(s *domain.Snapshot) {
 	if t.nodes[s.Key] != nil {
 		return
 	}
-	t.insert(&node{proc: s.Process, origin: OriginSnapshot, exePath: s.ExePath})
+	// The event belongs to the caller, who may reuse its slice.
+	t.insert(&node{proc: s.Process, origin: OriginSnapshot, exePath: s.ExePath, args: slices.Clone(s.Args)})
 }
 
 func (t *Table) exec(e *domain.Exec) {

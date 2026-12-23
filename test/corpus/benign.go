@@ -1,7 +1,7 @@
 /*
  * @file benign.go
  * @brief Reads the benign suite: one script per scenario of ordinary work, each saying in its header which of
- *        the programs it starts are handed a connection by design.
+ *        the programs it starts are handed a connection, or drive a shell from one, by design.
  * @author Santiago Caicedo
  */
 
@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -31,7 +32,7 @@ const (
 
 // Scenario is one script of the benign suite: something administrators,
 // developers and build systems do every day. The sensor is expected to say
-// nothing about it, with one exception that the scenario declares.
+// nothing about it, except for what the scenario declares.
 type Scenario struct {
 	// Name is the file name without its extension.
 	Name string
@@ -47,8 +48,13 @@ type Scenario struct {
 	// exception names them, and then it must raise nothing. A scenario that
 	// declares none must raise nothing as it is.
 	Excepted []string
+	// Relays are the programs the scenario starts that hold a connection and
+	// drive a shell with what comes from it by design, the way sshd runs the
+	// shell of a login. The sensor raises an alert about the shell until an
+	// exception names the program, and then it must raise nothing.
+	Relays []string
 	// Below is the program those descend from, which an exception for them
-	// names. It is set when Excepted is.
+	// names. It is set when Excepted or Relays is.
 	Below string
 }
 
@@ -119,7 +125,7 @@ func (s *Scenario) fill(file string, fields map[string]string) error {
 	}
 	s.Brief = take("@brief")
 	s.Needs = strings.Fields(take("needs"))
-	s.Excepted, s.Below = strings.Fields(take("excepted")), take("below")
+	s.Excepted, s.Relays, s.Below = strings.Fields(take("excepted")), strings.Fields(take("relays")), take("below")
 	for key := range fields {
 		return fmt.Errorf("%q is not a field of a scenario", key)
 	}
@@ -132,16 +138,16 @@ func (s *Scenario) fill(file string, fields map[string]string) error {
 		return errors.New("@brief must not contain a vertical bar")
 	case len(s.Needs) == 0:
 		return errors.New("needs is empty")
-	case len(s.Excepted) > 0 && s.Below == "":
-		return errors.New("excepted is given and below is not: say which program they descend from")
-	case len(s.Excepted) == 0 && s.Below != "":
-		return errors.New("below is given and excepted is not")
+	case len(s.Excepted)+len(s.Relays) > 0 && s.Below == "":
+		return errors.New("excepted or relays is given and below is not: say which program they descend from")
+	case len(s.Excepted)+len(s.Relays) == 0 && s.Below != "":
+		return errors.New("below is given and neither excepted nor relays is")
 	case len(strings.Fields(s.Below)) > 1:
 		return errors.New("below names more than one program")
 	}
 	// The names go into a table of the documentation and into a file of
 	// exceptions, and are looked up in the search path.
-	for _, program := range append(append([]string{}, s.Excepted...), strings.Fields(s.Below)...) {
+	for _, program := range slices.Concat(s.Excepted, s.Relays, strings.Fields(s.Below)) {
 		if !isProgram(program) {
 			return fmt.Errorf("%q is not the name of a program", program)
 		}
@@ -170,15 +176,18 @@ func isProgram(word string) bool {
 // documentation.
 func ScenarioTable(list []Scenario) string {
 	var b strings.Builder
-	b.WriteString("| Scenario | What it does | Handed a connection by design |\n")
-	b.WriteString("| --- | --- | --- |\n")
+	b.WriteString("| Scenario | What it does | Handed a connection by design | Drives a shell by design |\n")
+	b.WriteString("| --- | --- | --- | --- |\n")
+	declared := func(programs []string, below string) string {
+		if len(programs) == 0 {
+			return "nothing"
+		}
+		return "`" + strings.Join(programs, "`, `") + "`, below `" + below + "`"
+	}
 	for i := range list {
 		s := &list[i]
-		handed := "nothing"
-		if len(s.Excepted) > 0 {
-			handed = "`" + strings.Join(s.Excepted, "`, `") + "`, below `" + s.Below + "`"
-		}
-		fmt.Fprintf(&b, "| [`%s`](../test/corpus/benign/%s.sh) | %s | %s |\n", s.Name, s.Name, s.Brief, handed)
+		fmt.Fprintf(&b, "| [`%s`](../test/corpus/benign/%s.sh) | %s | %s | %s |\n",
+			s.Name, s.Name, s.Brief, declared(s.Excepted, s.Below), declared(s.Relays, s.Below))
 	}
 	return b.String()
 }

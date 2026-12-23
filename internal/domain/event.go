@@ -206,6 +206,12 @@ type Snapshot struct {
 	// when it started. It is empty when it could not be resolved, and it is
 	// for display only.
 	ExePath string
+	// Args is the argument vector of the process as the sensor read it when
+	// it started, and ArgsTruncated says it did not fit. A process can rewrite
+	// its own arguments, so unlike those of an execution these are what it
+	// shows and not necessarily what it was started with.
+	Args          []string
+	ArgsTruncated bool
 }
 
 // Cgroup is a control group of the unified hierarchy.

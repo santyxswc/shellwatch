@@ -35,6 +35,21 @@ exceptions:
     descends_from: /usr/bin/sshd
     cgroup: /system.slice/sshd.service
 
+  # The shells sshd runs. A login is a shell on a terminal or on pipes that
+  # sshd-session holds together with the connection, which is what R2 looks
+  # for. An exception for R2 names the program that holds the connection, not
+  # the shell. It names the lineage and not the control group of the service:
+  # where a login manager moves the processes of a session into a control
+  # group of the user, the sshd-session that drives the shell is no longer in
+  # that of the service. An sshd started by a user is not left alone by this:
+  # its sshd-session is outside the service, so the two entries above do not
+  # cover it and R1 reports it.
+  - id: sshd-session-shells
+    rule: R2
+    reason: sshd-session holds the connection of a session and runs the shell of the account on a terminal or on pipes
+    executable: /usr/lib/ssh/sshd-session
+    descends_from: /usr/bin/sshd
+
   # A service that systemd starts once per connection (Accept=yes with
   # StandardInput=socket). Each connection gets a unit of its own under the
   # slice, so the control group is given as "everything below the slice".

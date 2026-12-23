@@ -30,6 +30,9 @@ type Options struct {
 	// MaxMembers is the number of processes tied to open incidents. Zero means
 	// 65536.
 	MaxMembers int
+	// MaxSuspects is the number of processes that are asked about because
+	// they read what they run from a pipe or a terminal. Zero means 4096.
+	MaxSuspects int
 	// Exceptions is what was declared legitimate. It may be nil.
 	Exceptions *Exceptions
 }
@@ -38,6 +41,7 @@ type Options struct {
 const (
 	defaultMaxIncidents = 4096
 	defaultMaxMembers   = 65536
+	defaultMaxSuspects  = 4096
 )
 
 // Stats counts what the engine did, so that what its alerts do not show can be
@@ -58,6 +62,13 @@ type Stats struct {
 	// Evicted counts incidents given up to stay within the bounds. What
 	// their processes do afterwards opens a new incident.
 	Evicted uint64
+	// Asked counts the questions put to the kernel about who holds what, and
+	// Unanswered the inquiries given up because an answer did not come.
+	Asked      uint64
+	Unanswered uint64
+	// Unwatched counts suspects given up to stay within the bounds. They are
+	// not asked about again unless they start another program.
+	Unwatched uint64
 }
 
 // incident is a group of signals that share a root: the first process a rule
@@ -96,6 +107,25 @@ type Engine struct {
 	// had it is over, even if its exit was never seen.
 	pids  map[uint32]domain.ProcKey
 	stats Stats
+
+	// suspects are the processes worth asking about, watch their keys from
+	// the oldest to the newest, and watchedPIDs the suspect that has a pid.
+	maxSuspects int
+	suspects    map[domain.ProcKey]*suspect
+	watch       *list.List // of domain.ProcKey
+	watchedPIDs map[uint32]domain.ProcKey
+	// nextDue is the earliest time a suspect is due, and calledAt the time
+	// the engine asked to be called back at, or zero.
+	nextDue  uint64
+	calledAt uint64
+	// looked says whether a look was ever started, and lastLook when the
+	// last one was.
+	looked   bool
+	lastLook uint64
+	// inquiry is the one that is open, if any, and questions what is waiting
+	// to be put to the kernel.
+	inquiry   *inquiry
+	questions []domain.Question
 }
 
 // New returns an engine that asks procs about processes.
@@ -106,7 +136,15 @@ func New(procs Processes, opts Options) *Engine {
 	if opts.MaxMembers <= 0 {
 		opts.MaxMembers = defaultMaxMembers
 	}
+	if opts.MaxSuspects <= 0 {
+		opts.MaxSuspects = defaultMaxSuspects
+	}
 	return &Engine{
+		maxSuspects:  opts.MaxSuspects,
+		suspects:     make(map[domain.ProcKey]*suspect),
+		watch:        list.New(),
+		watchedPIDs:  make(map[uint32]domain.ProcKey),
+		nextDue:      never,
 		procs:        procs,
 		except:       opts.Exceptions,
 		maxIncidents: opts.MaxIncidents,
@@ -128,31 +166,41 @@ func (e *Engine) Open() int {
 }
 
 // Apply checks one event and returns the alerts it causes, usually none.
-// Events must be given in stream order.
+// Events must be given in stream order. What the engine wants to ask the
+// kernel afterwards is in Questions.
 func (e *Engine) Apply(ev domain.Event) []Alert {
+	var alerts []Alert
 	switch {
 	case ev.Kind == domain.KindFork && ev.Fork != nil:
 		p := &ev.Fork.Process
 		e.reused(p.Key)
 		e.inherit(p)
-		return e.check(ev, p, "")
+		alerts = e.check(ev, p, "", nil, false)
+		e.spawned(p, ev.BootNs)
 	case ev.Kind == domain.KindExec && ev.Exec != nil:
 		e.reused(ev.Exec.Key)
-		return e.check(ev, &ev.Exec.Process, ev.Exec.Filename)
+		alerts = e.check(ev, &ev.Exec.Process, ev.Exec.Filename, ev.Exec.Args, true)
 	case ev.Kind == domain.KindSnapshot && ev.Snapshot != nil:
 		e.reused(ev.Snapshot.Key)
-		return e.check(ev, &ev.Snapshot.Process, ev.Snapshot.ExePath)
+		alerts = e.check(ev, &ev.Snapshot.Process, ev.Snapshot.ExePath, ev.Snapshot.Args, true)
 	case ev.Kind == domain.KindExit && ev.Exit != nil:
 		e.leave(ev.Exit.Proc)
+		e.unwatch(ev.Exit.Proc)
+	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
+		alerts = e.answered(ev)
 	}
-	return nil
+	e.look(ev.BootNs)
+	return alerts
 }
 
-// reused forgets the member that had the pid of a process, when it is another
-// process: its exit was missed.
+// reused forgets the member and the suspect that had the pid of a process,
+// when it is another process: its exit was missed.
 func (e *Engine) reused(key domain.ProcKey) {
 	if old, ok := e.pids[key.PID]; ok && old != key {
 		e.leave(old)
+	}
+	if old, ok := e.watchedPIDs[key.PID]; ok && old != key {
+		e.unwatch(old)
 	}
 }
 
@@ -183,10 +231,12 @@ func (e *Engine) leave(key domain.ProcKey) {
 	}
 }
 
-// check runs the rules on a process and returns the alert, if what they found
-// is news. program is what the event says the process runs; when it says
-// nothing, the process table is asked.
-func (e *Engine) check(ev domain.Event, p *domain.Process, program string) []Alert {
+// check runs the rules that read the descriptors of a process and returns the
+// alert, if what they found is news. program is what the event says the
+// process runs; when it says nothing, the process table is asked. started
+// says the event describes a program from its start, with args as its
+// arguments: that is when a process can become one worth asking about.
+func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args []string, started bool) []Alert {
 	if p.Key.IsZero() {
 		return nil
 	}
@@ -200,6 +250,9 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string) []Ale
 	if program == "" {
 		program = p.Comm
 	}
+	if started {
+		e.consider(p, program, args, ev.BootNs)
+	}
 	f, ok := directShell(p, program)
 	if !ok {
 		return nil
@@ -208,6 +261,13 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string) []Ale
 		e.stats.Excepted++
 		return nil
 	}
+	return e.raise(ev, p, f, line)
+}
+
+// raise takes what a rule found about a process that no exception covers,
+// ties it to an incident and returns the alert, if it is news. line is the
+// process and then the processes it descends from.
+func (e *Engine) raise(ev domain.Event, p *domain.Process, f finding, line []proctable.Entry) []Alert {
 	e.stats.Signals++
 
 	inc, change := e.incidentOf(p.Key, line), Change(0)
@@ -330,6 +390,7 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		Rule:     f.rule,
 		Reasons:  f.reasons,
 		Peer:     f.peer,
+		Relays:   f.relays,
 		Trigger:  ev.Kind,
 		Process:  *p,
 		Root:     inc.root,

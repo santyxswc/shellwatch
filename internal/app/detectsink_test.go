@@ -8,6 +8,7 @@ package app
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -76,5 +77,53 @@ func TestDetectorPassesTheEventOnAndThenDeliversTheAlerts(t *testing.T) {
 				t.Errorf("signals = %d, want %d", fired, tt.wantFired)
 			}
 		})
+	}
+}
+
+// askerFunc adapts a function to Asker.
+type askerFunc func(domain.Question)
+
+// Ask calls the function.
+func (f askerFunc) Ask(q domain.Question) { f(q) }
+
+// pipedShell returns the execution of a shell between pipes, which is worth
+// asking about.
+func pipedShell() domain.Event {
+	p := domain.Process{Key: domain.ProcKey{PID: 10, StartNs: 1}, Comm: "sh"}
+	for fd := range p.Stdio {
+		p.Stdio[fd] = domain.Descriptor{File: domain.FileID{Dev: 13, Ino: 100}, Mode: 0o010600}
+	}
+	return domain.Event{Kind: domain.KindExec, Exec: &domain.Exec{Process: p, Filename: "/bin/sh"}}
+}
+
+func TestDetectorPassesTheQuestionsOfTheEngineToTheAsker(t *testing.T) {
+	var got []domain.Question
+	engine := detect.New(proctable.New(proctable.Options{}), detect.Options{})
+	detector := NewDetector(engine, alertFunc(func(detect.Alert) error { return nil }),
+		sinkFunc(func(domain.Event) error { return nil })).
+		Asking(askerFunc(func(q domain.Question) { got = append(got, q) }))
+
+	if err := detector.Emit(pipedShell()); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+	want := []domain.Question{{Files: []domain.FileID{{Dev: 13, Ino: 100}}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("questions = %+v, want %+v", got, want)
+	}
+}
+
+func TestDetectorWithNobodyToAskDropsTheQuestions(t *testing.T) {
+	engine := detect.New(proctable.New(proctable.Options{}), detect.Options{})
+	detector := NewDetector(engine, alertFunc(func(detect.Alert) error { return nil }),
+		sinkFunc(func(domain.Event) error { return nil }))
+
+	if err := detector.Emit(pipedShell()); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+	if asked := engine.Stats().Asked; asked != 1 {
+		t.Fatalf("Asked = %d, want a question to drop", asked)
+	}
+	if got := engine.Questions(); got != nil {
+		t.Errorf("questions left in the engine: %+v", got)
 	}
 }

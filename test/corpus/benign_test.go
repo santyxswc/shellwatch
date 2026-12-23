@@ -39,7 +39,7 @@ func scenario(exception string) string {
 
 func TestEveryFieldOfAScenarioIsReadAsWrittenInTheOrderOfTheNames(t *testing.T) {
 	plain := replaced(t, scenario(""), scenarioFile, "alpha.sh")
-	excepted := replaced(t, scenario("# excepted:  a   b \n# below: c\n"), scenarioFile, "zeta.sh")
+	excepted := replaced(t, scenario("# excepted:  a   b \n# relays:  d \n# below: c\n"), scenarioFile, "zeta.sh")
 	fsys := fstest.MapFS{
 		"benign/zeta.sh":  {Data: []byte(excepted)},
 		"benign/alpha.sh": {Data: []byte(plain)},
@@ -56,6 +56,7 @@ func TestEveryFieldOfAScenarioIsReadAsWrittenInTheOrderOfTheNames(t *testing.T) 
 			Brief:    "A command is run.",
 			Needs:    []string{"ssh", "sshd"},
 			Excepted: []string{},
+			Relays:   []string{},
 		},
 		{
 			Name:     "zeta",
@@ -63,6 +64,7 @@ func TestEveryFieldOfAScenarioIsReadAsWrittenInTheOrderOfTheNames(t *testing.T) 
 			Brief:    "A command is run.",
 			Needs:    []string{"ssh", "sshd"},
 			Excepted: []string{"a", "b"},
+			Relays:   []string{"d"},
 			Below:    "c",
 		},
 	}
@@ -86,8 +88,10 @@ func TestAScenarioHeaderThatIsWrongIsRefused(t *testing.T) {
 		{"a brief with no full stop", "is run.", "is run", "@brief must be a sentence"},
 		{"a brief with a vertical bar", "is run.", "is | run.", "must not contain a vertical bar"},
 		{"no needs", "# needs:  ssh   sshd \n", "", "needs is empty"},
-		{"excepted without below", "# below: c\n", "", "excepted is given and below is not"},
-		{"below without excepted", "# excepted: a b\n", "", "below is given and excepted is not"},
+		{"excepted without below", "# below: c\n", "", "excepted or relays is given and below is not"},
+		{"relays without below", exception, "# relays: d\n", "excepted or relays is given and below is not"},
+		{"below without excepted or relays", "# excepted: a b\n", "", "below is given and neither excepted nor relays is"},
+		{"a relay that is a path", "# below: c", "# relays: /usr/lib/d\n# below: c", `"/usr/lib/d" is not the name of a program`},
 		{"below with two programs", "# below: c", "# below: c d", "below names more than one program"},
 		{"below that is a path", "# below: c", "# below: /usr/sbin/c", `"/usr/sbin/c" is not the name of a program`},
 		{"an excepted name with a vertical bar", "# excepted: a b", "# excepted: a|b", `"a|b" is not the name of a program`},
@@ -134,8 +138,8 @@ func TestOnlyTheScriptsOfTheScenarioDirectoryAreLoaded(t *testing.T) {
 }
 
 // scenarioTableHeader is the two rows every table of scenarios starts with.
-const scenarioTableHeader = "| Scenario | What it does | Handed a connection by design |\n" +
-	"| --- | --- | --- |\n"
+const scenarioTableHeader = "| Scenario | What it does | Handed a connection by design | Drives a shell by design |\n" +
+	"| --- | --- | --- | --- |\n"
 
 func TestTheTableOfNoScenariosIsOnlyItsHeader(t *testing.T) {
 	if got := ScenarioTable(nil); got != scenarioTableHeader {
@@ -147,12 +151,14 @@ func TestTheTableHasARowForEachScenarioWithWhatIsHandedAConnection(t *testing.T)
 	list := []Scenario{
 		{Name: "one", Brief: "First."},
 		{Name: "two", Brief: "Second.", Excepted: []string{"a"}, Below: "c"},
-		{Name: "three", Brief: "Third.", Excepted: []string{"a", "b"}, Below: "c"},
+		{Name: "three", Brief: "Third.", Excepted: []string{"a", "b"}, Relays: []string{"b"}, Below: "c"},
+		{Name: "four", Brief: "Fourth.", Relays: []string{"d", "e"}, Below: "f"},
 	}
 	want := scenarioTableHeader +
-		"| [`one`](../test/corpus/benign/one.sh) | First. | nothing |\n" +
-		"| [`two`](../test/corpus/benign/two.sh) | Second. | `a`, below `c` |\n" +
-		"| [`three`](../test/corpus/benign/three.sh) | Third. | `a`, `b`, below `c` |\n"
+		"| [`one`](../test/corpus/benign/one.sh) | First. | nothing | nothing |\n" +
+		"| [`two`](../test/corpus/benign/two.sh) | Second. | `a`, below `c` | nothing |\n" +
+		"| [`three`](../test/corpus/benign/three.sh) | Third. | `a`, `b`, below `c` | `b`, below `c` |\n" +
+		"| [`four`](../test/corpus/benign/four.sh) | Fourth. | nothing | `d`, `e`, below `f` |\n"
 
 	if got := ScenarioTable(list); got != want {
 		t.Errorf("ScenarioTable =\n%s\nwant\n%s", got, want)
@@ -277,18 +283,24 @@ func TestEveryScenarioScriptIsValidShell(t *testing.T) {
 
 func TestAnExceptionOfTheSuiteNamesWhatItIsBelow(t *testing.T) {
 	list := suiteOfTheProject(t)
-	declared := 0
+	declared, relays := 0, 0
 	for i := range list {
 		s := &list[i]
-		if len(s.Excepted) == 0 {
+		if len(s.Excepted)+len(s.Relays) == 0 {
 			continue
 		}
 		declared++
 		if s.Below == "" {
-			t.Errorf("%s declares %v and no program they descend from", s.Name, s.Excepted)
+			t.Errorf("%s declares %v and %v, and no program they descend from", s.Name, s.Excepted, s.Relays)
+		}
+		if len(s.Relays) > 0 {
+			relays++
 		}
 	}
 	if declared == 0 {
 		t.Error("no scenario declares a program that is handed a connection by design")
+	}
+	if relays == 0 {
+		t.Error("no scenario declares a program that drives a shell by design")
 	}
 }

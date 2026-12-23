@@ -40,6 +40,7 @@ func (c *Writer) Alert(a detect.Alert) error {
 	if a.Peer.IsValid() {
 		b.WriteString(" peer=" + end(a.Peer))
 	}
+	b.WriteString(relays(a.Relays))
 	if len(a.Lineage) > 0 {
 		names := make([]string, len(a.Lineage))
 		for i := range a.Lineage {
@@ -51,4 +52,40 @@ func (c *Writer) Alert(a detect.Alert) error {
 	fmt.Fprintf(&b, " why=%s\n", quoteAll(a.Reasons))
 	_, err := c.w.Write([]byte(b.String()))
 	return err
+}
+
+// relays writes the processes that stand between the subject of an alert and
+// the network: who each one is, which side of the subject it serves, the
+// process that passes the data on for each side when there is one, and the
+// connection it holds. It writes nothing when there are none.
+func relays(list []detect.Relay) string {
+	if len(list) == 0 {
+		return ""
+	}
+	parts := make([]string, len(list))
+	for i := range list {
+		r := &list[i]
+		var b strings.Builder
+		fmt.Fprintf(&b, "pid=%d comm=%s", r.Key.PID, quote(r.Comm))
+		if r.ExePath != "" {
+			b.WriteString(" exe=" + quote(r.ExePath))
+		}
+		switch {
+		case r.Input && r.Output:
+			b.WriteString(" for=input,output")
+		case r.Input:
+			b.WriteString(" for=input")
+		default:
+			b.WriteString(" for=output")
+		}
+		if !r.InputVia.IsZero() {
+			fmt.Fprintf(&b, " input_via=%d", r.InputVia.PID)
+		}
+		if !r.OutputVia.IsZero() {
+			fmt.Fprintf(&b, " output_via=%d", r.OutputVia.PID)
+		}
+		b.WriteString(" holds=" + socket(r.Socket))
+		parts[i] = b.String()
+	}
+	return " relays=[" + strings.Join(parts, "; ") + "]"
 }

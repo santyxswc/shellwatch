@@ -11,6 +11,7 @@ package ebpfsource
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -68,6 +69,7 @@ func (s *Source) snapshotProcesses() ([]domain.Event, error) {
 			return nil, err
 		}
 		ev.Snapshot.ExePath = exePath(s.procRoot, ev.Snapshot.Key)
+		ev.Snapshot.Args, ev.Snapshot.ArgsTruncated = cmdline(s.procRoot, ev.Snapshot.Key)
 		events = append(events, ev)
 	}
 	return events, nil
@@ -79,17 +81,55 @@ func (s *Source) snapshotProcesses() ([]domain.Event, error) {
 func exePath(procRoot string, key domain.ProcKey) string {
 	dir := filepath.Join(procRoot, strconv.FormatUint(uint64(key.PID), 10))
 	path, err := os.Readlink(filepath.Join(dir, "exe"))
-	if err != nil {
-		return ""
-	}
-	stat, err := os.ReadFile(filepath.Join(dir, "stat")) //nolint:gosec // a path under /proc built from a pid
-	if err != nil {
-		return ""
-	}
-	if ticks, ok := startTicks(string(stat)); !ok || ticks != key.StartNs/nsPerTick {
+	if err != nil || !stillThere(dir, key) {
 		return ""
 	}
 	return path
+}
+
+// stillThere reports whether the pid a directory of /proc is about still
+// belongs to the process with the given key. It is asked after reading from
+// the directory: what was read is kept only if the answer is yes.
+func stillThere(dir string, key domain.ProcKey) bool {
+	stat, err := os.ReadFile(filepath.Join(dir, "stat")) //nolint:gosec // a path under /proc built from a pid
+	if err != nil {
+		return false
+	}
+	ticks, ok := startTicks(string(stat))
+	return ok && ticks == key.StartNs/nsPerTick
+}
+
+// maxCmdline is how much of the arguments of a process that was already
+// running is kept: as much as the kernel programs keep of an execution.
+const maxCmdline = 512
+
+// cmdline asks /proc for the arguments of a process that was already running,
+// and reports whether they were longer than what is kept. An execution brings
+// its arguments with it; a process found at startup has to be asked.
+func cmdline(procRoot string, key domain.ProcKey) ([]string, bool) {
+	dir := filepath.Join(procRoot, strconv.FormatUint(uint64(key.PID), 10))
+	f, err := os.Open(filepath.Join(dir, "cmdline")) //nolint:gosec // a path under /proc built from a pid
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	raw, err := io.ReadAll(io.LimitReader(f, maxCmdline+1))
+	if err != nil || len(raw) == 0 || !stillThere(dir, key) {
+		return nil, false
+	}
+	truncated := len(raw) > maxCmdline
+	if truncated {
+		raw = raw[:maxCmdline]
+	}
+	// Every argument ends in a NUL. One that was cut short has none and is
+	// kept as far as it goes.
+	raw = bytes.TrimSuffix(raw, []byte{0})
+	parts := bytes.Split(raw, []byte{0})
+	args := make([]string, len(parts))
+	for i, part := range parts {
+		args[i] = string(part)
+	}
+	return args, truncated
 }
 
 // startTicks returns the start time, in ticks since boot, from the contents of
