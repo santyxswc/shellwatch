@@ -101,6 +101,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The techniques run inside the image; the scenarios run on the runner.
+      - name: Install the programs the scenarios use
+        run: |
+          read -r -a packages <<< "${LAB_PACKAGES}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Build the image with the programs the techniques use
         run: make lab-image
       # The sensor runs on the host, as it is deployed, and every technique

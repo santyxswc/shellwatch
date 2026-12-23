@@ -9,6 +9,8 @@
 
 . "$(dirname "$0")/lib/common.sh"
 dir=$(mktemp -d) || exit 1
+# ansible shares memory between its processes through /dev/shm, and stops without it.
+[ -d /dev/shm ] || { echo "ansible needs /dev/shm"; exit 77; }
 start_sshd "$dir"
 trap stop_sshd EXIT
 out=$(ANSIBLE_HOST_KEY_CHECKING=False ANSIBLE_LOCAL_TEMP="$dir/ansible" ANSIBLE_REMOTE_TEMP="$dir/remote" \
