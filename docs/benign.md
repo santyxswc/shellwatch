@@ -45,15 +45,17 @@ This table is written from the headers of the scripts; a test fails when the two
 
 ## What was measured
 
-The 17 scenarios, on a workstation, in a virtual machine on each kernel of the matrix (5.15, 6.1, 6.6, 6.12, 6.18 and 7.3), on 23 December 2026. The result is the same on the six:
+The 17 scenarios, as the Lab workflow ran them on 23 December 2026. Each row is one place; the columns count scenarios.
 
-| | Scenarios | Without exceptions | With exceptions |
-| --- | --- | --- | --- |
-| Raise nothing as they are | 8 | nothing | nothing |
-| Start a program that is handed a connection | 6 | one alert each, `high`, about that program | nothing |
-| Not run there | 3 | | |
+| Where | Kernel | Quiet as they are | One alert by design, none with the exceptions | Any other alert | Not run |
+| --- | --- | --- | --- | --- | --- |
+| Virtual machine | 5.15.221, 6.1.196, 6.6.166, 6.12.123, 6.18.70, 7.3.10 | 8 | 6 | 0 | 3 |
+| The CI runner | 7.0.0-1024-azure | 8 | 7 | 0 | 2 |
+| The CI runner, with the container image | 7.0.0-1024-azure | 10 | 7 | 0 | 0 |
 
-The six are the five that go through sshd, where the alert is about `sshd-session`, and the echo service. Three exceptions silence them: `sshd-session` and `sshd-auth` below `sshd`, and the program of the echo service below what starts it. Not run on that machine: the scenario with ansible, which it does not have, and the two with Docker, which need a daemon that a virtual machine of the lab does not run. The Lab workflow has both, and publishes the table of each of its runs in the summary of the run.
+The alerts by design are `high`, and about the program that is handed the connection: `sshd-session` in the six scenarios that go through sshd, and the program of the echo service. Three exceptions silence them: `sshd-session` and `sshd-auth` below `sshd`, and the program of the echo service below what starts it.
+
+What was not run somewhere cannot be done there, and the scenario says so: the two with Docker need a daemon and an image, which only the last row has, and ansible needs `/dev/shm`, which the virtual machines of the lab do not have. The workflow publishes the table of each of its runs in the summary of the run.
 
 ## What it found
 
