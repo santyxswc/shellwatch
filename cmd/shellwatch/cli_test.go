@@ -1,0 +1,368 @@
+/*
+ * @file cli_test.go
+ * @brief Tests of the command line: exit codes, replay of a real recording and the live commands over a fake
+ *        kernel source.
+ * @author Santiago Caicedo
+ */
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
+	"github.com/santyxswc/shellwatch/internal/domain"
+)
+
+const (
+	replayFile   = "../../test/replays/exec-basic.jsonl"
+	replayOutput = "../../test/replays/exec-basic.txt"
+)
+
+// fakeLive is a kernel source that yields its events and then fails with end.
+type fakeLive struct {
+	events  []domain.Event
+	end     error
+	lost    map[domain.Kind]uint64
+	lostErr error
+	closed  bool
+}
+
+func (f *fakeLive) Next(context.Context) (domain.Event, error) {
+	if len(f.events) == 0 {
+		return domain.Event{}, f.end
+	}
+	ev := f.events[0]
+	f.events = f.events[1:]
+	return ev, nil
+}
+
+func (f *fakeLive) Close() error {
+	f.closed = true
+	return nil
+}
+
+func (f *fakeLive) Lost() (map[domain.Kind]uint64, error) { return f.lost, f.lostErr }
+
+// twoEvents returns a fake source with two events followed by io.EOF.
+func twoEvents() *fakeLive {
+	event := func(pid uint32, name string) domain.Event {
+		return domain.Event{
+			Kind: domain.KindExec,
+			Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+			Exec: &domain.Exec{Proc: domain.ProcKey{PID: pid}, Comm: name, Filename: "/bin/" + name},
+		}
+	}
+	return &fakeLive{events: []domain.Event{event(10, "first"), event(11, "second")}, end: io.EOF}
+}
+
+// testDeps returns dependencies that serve src as the kernel.
+func testDeps(src *fakeLive) deps {
+	return deps{
+		loc:      time.UTC,
+		openLive: func() (liveSource, error) { return src, nil },
+	}
+}
+
+// invoke runs the command line and returns its exit code and output.
+func invoke(d deps, args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	code = run(context.Background(), args, &out, &errOut, d)
+	return code, out.String(), errOut.String()
+}
+
+// readFile returns the contents of a file the test depends on.
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(data)
+}
+
+func TestExitCodes(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+
+	tests := []struct {
+		name   string
+		args   []string
+		code   int
+		stdout string
+		stderr string
+	}{
+		{name: "no arguments", code: exitUsage, stderr: "Usage:"},
+		{name: "unknown command", args: []string{"watch"}, code: exitUsage, stderr: `unknown command "watch"`},
+		{name: "unknown flag", args: []string{"run", "-x"}, code: exitUsage, stderr: "flag provided but not defined"},
+		{name: "run bad output", args: []string{"run", "-output", "xml"}, code: exitUsage, stderr: `unknown output format "xml"`},
+		{name: "replay bad output", args: []string{"replay", "-output", "xml", replayFile}, code: exitUsage, stderr: `unknown output format "xml"`},
+		{name: "run with an argument", args: []string{"run", "now"}, code: exitUsage, stderr: "expected 0 argument(s), got 1"},
+		{name: "record without -o", args: []string{"record"}, code: exitUsage, stderr: "-o FILE is required"},
+		{name: "replay without a file", args: []string{"replay"}, code: exitUsage, stderr: "expected 1 argument(s), got 0"},
+		{name: "command help", args: []string{"replay", "-h"}, code: exitOK, stderr: "-output"},
+		{name: "version", args: []string{"version"}, code: exitOK, stdout: "shellwatch " + version + "\n"},
+		{name: "version flag", args: []string{"--version"}, code: exitOK, stdout: "shellwatch " + version + "\n"},
+		{name: "help", args: []string{"help"}, code: exitOK, stdout: "Usage:"},
+		{name: "help flag", args: []string{"-h"}, code: exitOK, stdout: "Usage:"},
+		{name: "replay missing file", args: []string{"replay", missing}, code: exitError, stderr: "missing.jsonl"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := deps{
+				loc: time.UTC,
+				openLive: func() (liveSource, error) {
+					t.Error("the kernel source was opened")
+					return nil, errors.New("not expected")
+				},
+			}
+			code, stdout, stderr := invoke(d, tt.args...)
+			if code != tt.code {
+				t.Errorf("exit code = %d, want %d (stderr: %s)", code, tt.code, stderr)
+			}
+			if !strings.Contains(stdout, tt.stdout) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout, tt.stdout)
+			}
+			if !strings.Contains(stderr, tt.stderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.stderr)
+			}
+		})
+	}
+}
+
+func TestReplay(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "text", args: []string{"replay", replayFile}, want: replayOutput},
+		{name: "jsonl", args: []string{"replay", "-output", "jsonl", replayFile}, want: replayFile},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, stdout, stderr := invoke(deps{loc: time.UTC}, tt.args...)
+			if code != exitOK {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			if want := readFile(t, tt.want); stdout != want {
+				t.Errorf("stdout = %q\nwant     %q", stdout, want)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q, want nothing", stderr)
+			}
+		})
+	}
+}
+
+// TestReplayStdin replaces os.Stdin, so it must not run in parallel.
+func TestReplayStdin(t *testing.T) {
+	f, err := os.Open(replayFile)
+	if err != nil {
+		t.Fatalf("open the recording: %v", err)
+	}
+	defer f.Close() //nolint:errcheck // read-only file
+	stdin := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = stdin })
+
+	code, stdout, stderr := invoke(deps{loc: time.UTC}, "replay", "-")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+	if want := readFile(t, replayOutput); stdout != want {
+		t.Errorf("stdout = %q\nwant     %q", stdout, want)
+	}
+}
+
+func TestReplayBadRecording(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.jsonl")
+	if err := os.WriteFile(path, []byte("nonsense\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, stderr := invoke(deps{loc: time.UTC}, "replay", path)
+	if code != exitError || !strings.Contains(stderr, "line 1:") {
+		t.Errorf("exit code = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestRun(t *testing.T) {
+	for _, format := range []string{formatText, formatJSONL} {
+		t.Run(format, func(t *testing.T) {
+			src := twoEvents()
+			code, stdout, stderr := invoke(testDeps(src), "run", "-output", format)
+			if code != exitOK {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			if strings.Count(stdout, "\n") != 2 || !strings.Contains(stdout, "/bin/first") || !strings.Contains(stdout, "/bin/second") {
+				t.Errorf("stdout = %q", stdout)
+			}
+			if !strings.Contains(stderr, "2 event(s)") || strings.Contains(stderr, "WARNING") {
+				t.Errorf("stderr = %q", stderr)
+			}
+			if !src.closed {
+				t.Error("the source was not closed")
+			}
+		})
+	}
+}
+
+func TestRecordToFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.jsonl")
+	src := twoEvents()
+
+	code, stdout, stderr := invoke(testDeps(src), "record", "-o", path)
+	if code != exitOK {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want nothing", stdout)
+	}
+	got := readFile(t, path)
+	if strings.Count(got, "\n") != 2 || !strings.Contains(got, "/bin/first") || !strings.Contains(got, "/bin/second") {
+		t.Errorf("recording = %q", got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("mode = %o, want 600", mode)
+	}
+	if !src.closed {
+		t.Error("the source was not closed")
+	}
+}
+
+// TestRecordNeverWritesThroughAnExistingPath covers a sensor run as root with
+// an output path somebody else got to first.
+func TestRecordNeverWritesThroughAnExistingPath(t *testing.T) {
+	dir := t.TempDir()
+
+	existing := filepath.Join(dir, "old.jsonl")
+	if err := os.WriteFile(existing, []byte("keep me\n"), 0o644); err != nil { //nolint:gosec // the loose mode is the point
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "target")
+	dangling := filepath.Join(dir, "dangling.jsonl")
+	if err := os.Symlink(target, dangling); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.jsonl")
+	if err := os.Symlink(existing, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{existing, dangling, link} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			src := twoEvents()
+			code, _, stderr := invoke(testDeps(src), "record", "-o", path)
+			if code != exitError || !strings.Contains(stderr, "already exists") {
+				t.Errorf("exit code = %d, stderr = %q, want a refusal", code, stderr)
+			}
+			if !src.closed {
+				t.Error("the source was not closed")
+			}
+			if len(src.events) != 2 {
+				t.Error("events were read although there was nowhere to write them")
+			}
+		})
+	}
+	if got := readFile(t, existing); got != "keep me\n" {
+		t.Errorf("the existing file now holds %q", got)
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the target of the dangling link was created (err = %v)", err)
+	}
+}
+
+func TestRecordToAMissingDirectory(t *testing.T) {
+	src := twoEvents()
+	path := filepath.Join(t.TempDir(), "missing", "out.jsonl")
+
+	code, _, stderr := invoke(testDeps(src), "record", "-o", path)
+	if code != exitError || !strings.Contains(stderr, "shellwatch record:") {
+		t.Errorf("exit code = %d, stderr = %q", code, stderr)
+	}
+	if !src.closed {
+		t.Error("the source was not closed")
+	}
+}
+
+func TestRecordToStdout(t *testing.T) {
+	code, stdout, stderr := invoke(testDeps(twoEvents()), "record", "-o", "-")
+	if code != exitOK || strings.Count(stdout, "\n") != 2 {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+}
+
+func TestLiveProblems(t *testing.T) {
+	broken := errors.New("ring broke")
+
+	tests := []struct {
+		name   string
+		change func(*fakeLive)
+		code   int
+		stderr string
+	}{
+		{
+			name:   "lost events",
+			change: func(f *fakeLive) { f.lost = map[domain.Kind]uint64{domain.KindExec: 3} },
+			code:   exitOK,
+			stderr: "shellwatch: WARNING: the kernel dropped events because the ring was full: 3 exec\n",
+		},
+		{
+			name:   "loss counters unreadable",
+			change: func(f *fakeLive) { f.lostErr = errors.New("no map") },
+			code:   exitOK,
+			stderr: "could not read the loss counters: no map",
+		},
+		{
+			name:   "source error",
+			change: func(f *fakeLive) { f.end = broken },
+			code:   exitError,
+			stderr: "read event: ring broke",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := twoEvents()
+			tt.change(src)
+			code, _, stderr := invoke(testDeps(src), "run")
+			if code != tt.code || !strings.Contains(stderr, tt.stderr) {
+				t.Errorf("exit code = %d, stderr = %q", code, stderr)
+			}
+		})
+	}
+}
+
+func TestOpenLiveFails(t *testing.T) {
+	d := deps{
+		loc:      time.UTC,
+		openLive: func() (liveSource, error) { return nil, ebpfsource.ErrPrivileges },
+	}
+	out := filepath.Join(t.TempDir(), "out.jsonl")
+	for _, args := range [][]string{{"run"}, {"record", "-o", "-"}, {"record", "-o", out}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, stdout, stderr := invoke(d, args...)
+			if code != exitError || stdout != "" {
+				t.Errorf("exit code = %d, stdout = %q", code, stdout)
+			}
+			if !strings.Contains(stderr, ebpfsource.ErrPrivileges.Error()) {
+				t.Errorf("stderr = %q, want it to print %v", stderr, ebpfsource.ErrPrivileges)
+			}
+		})
+	}
+	// A run that could not start must not leave an empty recording behind.
+	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a recording was created although nothing was recorded (err = %v)", err)
+	}
+}

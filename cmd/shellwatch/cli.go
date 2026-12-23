@@ -1,0 +1,284 @@
+/*
+ * @file cli.go
+ * @brief The command line: parses arguments, assembles the adapters each command needs and maps the outcome to
+ *        an exit code.
+ * @author Santiago Caicedo
+ */
+
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/santyxswc/shellwatch/internal/adapters/console"
+	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
+	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
+	"github.com/santyxswc/shellwatch/internal/app"
+	"github.com/santyxswc/shellwatch/internal/domain"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+// Exit codes of the command.
+const (
+	exitOK    = 0
+	exitError = 1
+	exitUsage = 2
+)
+
+// Output formats of the commands that print events.
+const (
+	formatText  = "text"
+	formatJSONL = "jsonl"
+)
+
+const usage = `shellwatch watches a Linux host from the kernel with eBPF.
+
+Usage:
+  shellwatch run     [-output text|jsonl]          print kernel events as they happen
+  shellwatch record  -o FILE                        record kernel events to FILE ("-" for stdout)
+  shellwatch replay  [-output text|jsonl] FILE      read a recording ("-" for stdin); needs no privileges
+  shellwatch version
+
+run and record load eBPF programs, which needs CAP_BPF and CAP_PERFMON (or root)
+on a kernel 5.15 or newer with BTF.
+`
+
+// liveSource is the kernel event source as the commands use it.
+type liveSource interface {
+	app.EventSource
+	Lost() (map[domain.Kind]uint64, error)
+}
+
+// deps holds what the commands need from outside the process, so tests can
+// replace it.
+type deps struct {
+	openLive func() (liveSource, error)
+	// loc is the time zone of the timestamps in text output.
+	loc *time.Location
+}
+
+// liveDeps returns the dependencies of the real command.
+func liveDeps() deps {
+	return deps{
+		loc: time.Local,
+		openLive: func() (liveSource, error) {
+			src, err := ebpfsource.Open(ebpfsource.Options{})
+			if err != nil {
+				// Return an untyped nil: a nil *Source inside the interface
+				// would not compare equal to nil.
+				return nil, err
+			}
+			return src, nil
+		},
+	}
+}
+
+// run executes the command line and returns the exit code.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	switch cmd, rest := args[0], args[1:]; cmd {
+	case "run":
+		return cmdRun(ctx, rest, stdout, stderr, d)
+	case "record":
+		return cmdRecord(ctx, rest, stdout, stderr, d)
+	case "replay":
+		return cmdReplay(ctx, rest, stdout, stderr, d)
+	case "version", "-version", "--version":
+		fmt.Fprintf(stdout, "shellwatch %s\n", version)
+		return exitOK
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(stdout, usage)
+		return exitOK
+	default:
+		fmt.Fprintf(stderr, "shellwatch: unknown command %q\n\n%s", cmd, usage)
+		return exitUsage
+	}
+}
+
+// newFlagSet returns a flag set that reports errors to stderr instead of
+// exiting the process.
+func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet("shellwatch "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
+// parseFlags parses args and requires exactly wantArgs positional arguments.
+// It returns false when the command line is not usable; the reason has
+// already been printed.
+func parseFlags(fs *flag.FlagSet, args []string, wantArgs int, stderr io.Writer) (ok bool, code int) {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return false, exitOK
+		}
+		return false, exitUsage
+	}
+	if fs.NArg() != wantArgs {
+		fmt.Fprintf(stderr, "%s: expected %d argument(s), got %d\n", fs.Name(), wantArgs, fs.NArg())
+		return false, exitUsage
+	}
+	return true, exitOK
+}
+
+// newSink returns the sink for an output format.
+func newSink(format string, w io.Writer, loc *time.Location) (app.EventSink, error) {
+	switch format {
+	case formatText:
+		return console.NewWriter(w, loc), nil
+	case formatJSONL:
+		return eventlog.NewWriter(w), nil
+	default:
+		return nil, fmt.Errorf("unknown output format %q (want %s or %s)", format, formatText, formatJSONL)
+	}
+}
+
+// cmdRun prints live kernel events.
+func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
+	fs := newFlagSet("run", stderr)
+	format := fs.String("output", formatText, "output format: text or jsonl")
+	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
+		return code
+	}
+	sink, err := newSink(*format, stdout, d.loc)
+	if err != nil {
+		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
+		return exitUsage
+	}
+	return pumpLive(ctx, "run", stderr, d, func() (app.EventSink, func(), error) {
+		return sink, func() {}, nil
+	})
+}
+
+// cmdRecord writes live kernel events to a recording.
+func cmdRecord(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
+	fs := newFlagSet("record", stderr)
+	out := fs.String("o", "", "file to record to, or - for stdout (required)")
+	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
+		return code
+	}
+	if *out == "" {
+		fmt.Fprintln(stderr, "shellwatch record: -o FILE is required")
+		return exitUsage
+	}
+
+	return pumpLive(ctx, "record", stderr, d, func() (app.EventSink, func(), error) {
+		if *out == "-" {
+			return eventlog.NewWriter(stdout), func() {}, nil
+		}
+		f, err := createRecording(*out)
+		if err != nil {
+			return nil, nil, err
+		}
+		return eventlog.NewWriter(f), func() {
+			_ = f.Sync()
+			_ = f.Close()
+		}, nil
+	})
+}
+
+// createRecording creates the file a recording is written to.
+//
+// The sensor runs as root and the path may be in a directory other users can
+// write to. O_EXCL refuses any path that already exists, including a symbolic
+// link someone planted there, so recording can neither clobber a file nor be
+// steered into writing somewhere else. Recordings hold what ran on the machine,
+// so the file is private to the user who made it.
+func createRecording(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the path is the operator's own argument
+	if errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("%s already exists; recordings are never overwritten", path)
+	}
+	return f, err
+}
+
+// pumpLive opens the kernel source, then the sink, and moves events from one
+// to the other until the process is asked to stop. The sink is opened second
+// so that a run that cannot load its programs leaves no output behind.
+func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func() (app.EventSink, func(), error)) int {
+	src, err := d.openLive()
+	if err != nil {
+		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
+		return exitError
+	}
+	defer src.Close() //nolint:errcheck // nothing useful to do with a detach error on exit
+
+	sink, closeSink, err := openSink()
+	if err != nil {
+		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
+		return exitError
+	}
+	defer closeSink()
+
+	n, pumpErr := app.Pump(ctx, src, sink)
+	reportLosses(src, stderr)
+	if pumpErr != nil {
+		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, pumpErr)
+		return exitError
+	}
+	fmt.Fprintf(stderr, "shellwatch %s: %d event(s)\n", name, n)
+	return exitOK
+}
+
+// reportLosses tells the operator when the kernel dropped records: output with
+// holes in it must not look complete.
+func reportLosses(src liveSource, stderr io.Writer) {
+	lost, err := src.Lost()
+	if err != nil {
+		fmt.Fprintf(stderr, "shellwatch: could not read the loss counters: %v\n", err)
+		return
+	}
+	if len(lost) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(lost))
+	for kind, n := range lost {
+		parts = append(parts, fmt.Sprintf("%d %s", n, kind))
+	}
+	sort.Strings(parts)
+	fmt.Fprintf(stderr, "shellwatch: WARNING: the kernel dropped events because the ring was full: %s\n",
+		strings.Join(parts, ", "))
+}
+
+// cmdReplay prints the events of a recording.
+func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
+	fs := newFlagSet("replay", stderr)
+	format := fs.String("output", formatText, "output format: text or jsonl")
+	if ok, code := parseFlags(fs, args, 1, stderr); !ok {
+		return code
+	}
+	sink, err := newSink(*format, stdout, d.loc)
+	if err != nil {
+		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
+		return exitUsage
+	}
+
+	in := io.Reader(os.Stdin)
+	if path := fs.Arg(0); path != "-" {
+		f, err := os.Open(path) //nolint:gosec // the path is the operator's own argument
+		if err != nil {
+			fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
+			return exitError
+		}
+		defer f.Close() //nolint:errcheck // read-only file
+		in = f
+	}
+
+	if _, err := app.Pump(ctx, eventlog.NewReader(in), sink); err != nil {
+		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
+		return exitError
+	}
+	return exitOK
+}
