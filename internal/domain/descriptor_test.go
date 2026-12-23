@@ -127,3 +127,15 @@ func TestSocketIsConnectedWhenItHasARemoteEndWithAPort(t *testing.T) {
 		})
 	}
 }
+
+func TestTheKindsOfFileHaveNames(t *testing.T) {
+	for kind, want := range map[FileType]string{
+		FileNone: "closed", FileRegular: "file", FileDir: "directory", FileChar: "character_device",
+		FileBlock: "block_device", FilePipe: "pipe", FileSocket: "socket", FileLink: "symbolic_link", FileOther: "other",
+		FileOther + 1: "file_type(9)", 255: "file_type(255)",
+	} {
+		if got := kind.String(); got != want {
+			t.Errorf("FileType(%d) = %q, want %q", uint8(kind), got, want)
+		}
+	}
+}

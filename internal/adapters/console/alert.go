@@ -32,7 +32,8 @@ func (c *Writer) Alert(a detect.Alert) error {
 	// What the process runs: the execution that was seen, or else the path of
 	// the image of a process that was already running.
 	if a.Filename != "" || a.ExePath == "" {
-		fmt.Fprintf(&b, " file=%s%s args=%s", quote(a.Filename), image(a.Filename, a.ExeName), quoteAll(a.Args))
+		fmt.Fprintf(&b, " file=%s%s%s args=%s%s", quote(a.Filename), cut(a.FilenameTruncated), image(a.Filename, a.ExeName),
+			quoteAll(a.Args), cut(a.ArgsTruncated))
 	} else {
 		b.WriteString(" exe=" + quote(a.ExePath))
 	}

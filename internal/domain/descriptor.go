@@ -6,7 +6,10 @@
 
 package domain
 
-import "net/netip"
+import (
+	"fmt"
+	"net/netip"
+)
 
 // StdioFDs is the number of descriptors reported with every process: standard
 // input, output and error.
@@ -58,6 +61,27 @@ const (
 	// FileOther is anything the mode does not name.
 	FileOther
 )
+
+// fileTypeNames are the names of the kinds of file.
+var fileTypeNames = [...]string{
+	FileNone:    "closed",
+	FileRegular: "file",
+	FileDir:     "directory",
+	FileChar:    "character_device",
+	FileBlock:   "block_device",
+	FilePipe:    "pipe",
+	FileSocket:  "socket",
+	FileLink:    "symbolic_link",
+	FileOther:   "other",
+}
+
+// String returns the name of the kind of file.
+func (t FileType) String() string {
+	if int(t) < len(fileTypeNames) {
+		return fileTypeNames[t]
+	}
+	return fmt.Sprintf("file_type(%d)", uint8(t))
+}
 
 // Descriptor is what a file descriptor of a process referred to at the instant
 // of an event. The zero value is a closed descriptor.

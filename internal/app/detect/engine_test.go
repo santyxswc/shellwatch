@@ -804,3 +804,32 @@ func TestAForkedChildIsJudgedByTheImageOfItsCreator(t *testing.T) {
 		})
 	}
 }
+
+func TestAnAlertSaysWhatDidNotFit(t *testing.T) {
+	cutExec := func(fds [3]domain.Descriptor) domain.Event {
+		ev := execEv(kidKey, shKey, "/usr/bin/bash", fds)
+		ev.Exec.FilenameTruncated, ev.Exec.ArgsTruncated = true, true
+		return ev
+	}
+	tests := []struct {
+		name   string
+		events []domain.Event
+		last   domain.Event
+		cut    bool
+	}{
+		{name: "from the execution", last: cutExec(netAll), cut: true},
+		{name: "from the table", events: []domain.Event{cutExec(quiet)}, last: codeEv(kidKey), cut: true},
+		{name: "inside another execution", events: []domain.Event{cutExec(quiet)}, last: codeEv(kidKey, duringExec)},
+		{name: "a whole execution", last: execEv(kidKey, shKey, "/usr/bin/bash", netAll)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSensor(Options{})
+			s.none(t, tt.events...)
+			got := s.one(t, tt.last)
+			if got.FilenameTruncated != tt.cut || got.ArgsTruncated != tt.cut {
+				t.Errorf("filename cut %t and arguments cut %t, want both %t", got.FilenameTruncated, got.ArgsTruncated, tt.cut)
+			}
+		})
+	}
+}

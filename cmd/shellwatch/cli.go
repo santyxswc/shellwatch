@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,7 +23,9 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/config"
 	"github.com/santyxswc/shellwatch/internal/adapters/console"
 	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
+	"github.com/santyxswc/shellwatch/internal/adapters/ecs"
 	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
+	"github.com/santyxswc/shellwatch/internal/adapters/hostinfo"
 	"github.com/santyxswc/shellwatch/internal/app"
 	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/app/proctable"
@@ -42,22 +45,26 @@ const (
 // Output formats of the commands that print events.
 const (
 	formatText  = "text"
+	formatECS   = "ecs"
 	formatJSONL = "jsonl"
 )
 
 const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
-  shellwatch run     [-output text|jsonl] [-show KINDS] [-exceptions FILE]
+  shellwatch run     [-output text|ecs|jsonl] [-show KINDS] [-exceptions FILE]
                                                                 watch the kernel and print alerts as they happen
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
-  shellwatch replay  [-output text|jsonl] [-show KINDS] FILE    read a recording ("-" for stdin); needs no privileges
+  shellwatch replay  [-output text|ecs|jsonl] [-show KINDS] FILE
+                                                                read a recording ("-" for stdin); needs no privileges
   shellwatch doctor  [-output text|json]                        say whether the sensor can run on this machine, and why not
   shellwatch version
 
 Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, holdings,
-creds, code, helpers, loss, or all. Without -show it shows losses only. jsonl output and
+creds, code, helpers, loss, or all. Without -show it shows losses only. ecs output
+is for the tools that collect logs: alerts and losses, one JSON object per line,
+with the names of the Elastic Common Schema. See docs/alerts.md. jsonl output and
 recordings carry every event and no alerts: replaying them gives the alerts again.
 
 -exceptions names a YAML file that says which programs, by the identity of
@@ -117,6 +124,8 @@ type deps struct {
 	hostFacts func() (app.HostFacts, error)
 	// loadExceptions reads a file of exceptions.
 	loadExceptions func(path string) (*config.Exceptions, error)
+	// origin says which machine this is and gives the run an id of its own.
+	origin func() ecs.Origin
 }
 
 // liveDeps returns the dependencies of the real command.
@@ -124,6 +133,10 @@ func liveDeps() deps {
 	return deps{
 		loc:       time.Local,
 		hostFacts: liveDoctorFacts,
+		origin: func() ecs.Origin {
+			hostname, bootID := hostinfo.Identity()
+			return ecs.Origin{Version: version, Run: rand.Text(), Hostname: hostname, BootID: bootID}
+		},
 		loadExceptions: func(path string) (*config.Exceptions, error) {
 			return config.LoadExceptions(path, config.Options{})
 		},
@@ -199,41 +212,57 @@ const showDefault = "loss"
 // showAll is the value of -show that prints every kind of event.
 const showAll = "all"
 
-// newSink returns the sink for an output format. show chooses the kinds of
-// event that text output prints; the other formats always carry everything,
-// but a value that means nothing is refused for them too.
-//
-// engine is the detection engine behind the sink, for the totals of a run. It
-// is nil for a format that carries no alerts. except is what the engine is to
-// stay silent about, and may be nil. asker is who the engine's questions to
-// the kernel go to.
-func newSink(format, show string, w io.Writer, loc *time.Location, except *detect.Exceptions, asker app.Asker) (sink app.EventSink, engine *detect.Engine, err error) {
-	all := strings.TrimSpace(show) == showAll
+// output is what a command that prints was asked for.
+type output struct {
+	// format is the output format. show chooses the kinds of event that text
+	// output prints; the other formats carry what they carry, but a value that
+	// means nothing is refused for them too.
+	format, show string
+	w            io.Writer
+	loc          *time.Location
+	// except is what the engine is to stay silent about, and may be nil.
+	except *detect.Exceptions
+	// asker is who the engine's questions to the kernel go to. It is nil in a
+	// replay: the answers are in the recording already.
+	asker app.Asker
+	// origin is where ecs output says that the alerts come from.
+	origin ecs.Origin
+}
+
+// newSink returns the sink for an output. engine is the detection engine
+// behind it, for the totals of a run. It is nil for a format that carries no
+// alerts.
+func newSink(o output) (sink app.EventSink, engine *detect.Engine, err error) {
+	all := strings.TrimSpace(o.show) == showAll
 	var kinds []domain.Kind
 	if !all {
-		if kinds, err = parseKinds(show); err != nil {
+		if kinds, err = parseKinds(o.show); err != nil {
 			return nil, nil, err
 		}
 	}
-	switch format {
+	switch o.format {
 	case formatText:
 		// The table and the engine see every event, whatever is printed: a
 		// process that is shown is explained by others that are not.
 		table := proctable.New(proctable.Options{})
-		out := console.NewWriter(w, loc).WithProcesses(table)
+		out := console.NewWriter(o.w, o.loc).WithProcesses(table)
 		if !all {
 			out.Only(kinds...)
 		}
-		engine = detect.New(table, detect.Options{Exceptions: except})
-		return app.NewTracker(table, app.NewDetector(engine, out, out).Asking(asker)), engine, nil
+		engine = detect.New(table, detect.Options{Exceptions: o.except})
+		return app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine, nil
+	case formatECS:
+		table := proctable.New(proctable.Options{})
+		out := ecs.NewWriter(o.w, o.origin)
+		engine = detect.New(table, detect.Options{Exceptions: o.except})
+		return app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine, nil
 	case formatJSONL:
-		if asker == nil {
-			// A replay: the answers are in the recording already.
-			return eventlog.NewWriter(w), nil, nil
+		if o.asker == nil {
+			return eventlog.NewWriter(o.w), nil, nil
 		}
-		return asking(eventlog.NewWriter(w), asker), nil, nil
+		return asking(eventlog.NewWriter(o.w), o.asker), nil, nil
 	default:
-		return nil, nil, fmt.Errorf("unknown output format %q (want %s or %s)", format, formatText, formatJSONL)
+		return nil, nil, fmt.Errorf("unknown output format %q (want %s, %s or %s)", o.format, formatText, formatECS, formatJSONL)
 	}
 }
 
@@ -291,13 +320,13 @@ func parseKinds(list string) ([]domain.Kind, error) {
 // cmdRun prints live kernel events.
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("run", stderr)
-	format := fs.String("output", formatText, "output format: text or jsonl")
+	format := fs.String("output", formatText, "output format: text, ecs or jsonl")
 	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	exceptions := fs.String("exceptions", "", "YAML file of exceptions")
 	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
 		return code
 	}
-	if *exceptions != "" && *format != formatText {
+	if *exceptions != "" && *format == formatJSONL {
 		fmt.Fprintf(stderr, "shellwatch run: -exceptions is about alerts, and %s output carries none\n", *format)
 		return exitUsage
 	}
@@ -313,7 +342,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 		except = loaded.Set
 	}
 	asker := &lateAsker{}
-	sink, engine, err := newSink(*format, *show, stdout, d.loc, except, asker)
+	sink, engine, err := newSink(output{format: *format, show: *show, w: stdout, loc: d.loc, except: except, asker: asker, origin: d.origin()})
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
 		return exitUsage
@@ -423,14 +452,15 @@ func reportLosses(src liveSource, stderr io.Writer) {
 // cmdReplay prints the events of a recording.
 func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("replay", stderr)
-	format := fs.String("output", formatText, "output format: text or jsonl")
+	format := fs.String("output", formatText, "output format: text, ecs or jsonl")
 	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	if ok, code := parseFlags(fs, args, 1, stderr); !ok {
 		return code
 	}
 	// A recording is replayed without exceptions: they name files by the
 	// identity they have on one machine, and a recording can come from another.
-	sink, _, err := newSink(*format, *show, stdout, d.loc, nil, nil)
+	// Nor does it say which machine that was.
+	sink, _, err := newSink(output{format: *format, show: *show, w: stdout, loc: d.loc, origin: ecs.Origin{Version: version}})
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
 		return exitUsage

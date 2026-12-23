@@ -234,6 +234,13 @@ type Alert struct {
 	Args     []string
 	ExeName  string
 	ExePath  string
+	// FilenameTruncated and ArgsTruncated say that those did not fit in the
+	// record they came in.
+	FilenameTruncated bool
+	ArgsTruncated     bool
+	// Helper is set when the kernel started the subject by itself, to run a
+	// program that no process asked for.
+	Helper bool
 	// Creds is the change of credentials the alert is about, for a rule that
 	// reads one. It is nil for the others.
 	Creds *domain.Creds

@@ -160,6 +160,23 @@ func TestAFileOfAHelperGoesToP5AndNotToP3(t *testing.T) {
 	}
 }
 
+func TestAnAlertSaysThatTheKernelStartedItsSubject(t *testing.T) {
+	s := newSensor(Options{})
+	s.none(t, configured())
+	if got := s.one(t, helperEv(kidKey, "/tmp/evil", quiet)); !got.Helper {
+		t.Errorf("alert of an execution = %+v, want Helper", got)
+	}
+	if got := s.one(t, helperCodeEv(key(12, 1))); !got.Helper {
+		t.Errorf("alert of a file of code = %+v, want Helper", got)
+	}
+	if got := s.one(t, execEv(key(13, 1), kworker, "/bin/sh", netAll)); got.Helper {
+		t.Errorf("alert of an execution by a process = %+v, want no Helper", got)
+	}
+	if got := s.one(t, codeEv(key(14, 1))); got.Helper {
+		t.Errorf("alert of code of a process = %+v, want no Helper", got)
+	}
+}
+
 func TestAHelperSeenAtItsFileAndAtItsExecutionGivesOneAlert(t *testing.T) {
 	s := newSensor(Options{})
 	s.none(t, configured())

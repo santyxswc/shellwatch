@@ -38,6 +38,8 @@ Algunos programas están en uno de esos estados a propósito: un servicio que in
 $ sudo bin/shellwatch run -exceptions /etc/shellwatch/exceptions.yaml
 ```
 
+Para las herramientas que recogen registros, `-output ecs` escribe cada alerta como una línea de JSON con los nombres de campo del Elastic Common Schema: el proceso y su padre, el archivo, los dos extremos de la conexión, la regla y la técnica de MITRE ATT&CK. [docs/alerts.md](docs/alerts.md)
+
 En vivo, el sensor calla hasta que algo va mal. `-show` añade los eventos con los que trabaja:
 
 ```console
@@ -188,7 +190,6 @@ Junto a las detecciones: la [matriz de evasión](docs/evasion.md), que crece con
 - Lo que el kernel tiene configurado para arrancar por su cuenta se lee cuando arranca el sensor. Después de un cambio de `core_pattern`, como el que hace la instalación de un gestor de fallos, hay que volver a arrancar el sensor. [docs/evasion.md](docs/evasion.md#the-unexpected-helper)
 - Un exploit que cambia un programa de root en la caché de páginas no se ve: ahí todos los cambios de credenciales son de los que el kernel permite. Uno que escribe encima de sus propias credenciales en la memoria del kernel se ve cuando crea un proceso, ejecuta un programa o termina, no en el instante en que lo hace. [docs/evasion.md](docs/evasion.md#the-unearned-privilege)
 - El código ajeno se ve cuando está en un archivo: una biblioteca, un programa o un script que se ejecuta. El código máquina inyectado en un proceso, y un script que un intérprete abre por su cuenta, no se ven. [docs/evasion.md](docs/evasion.md#the-foreign-code)
-- Las alertas se imprimen como texto. Todavía no hay una salida para máquinas.
 - La ruta de una ejecución es la que se le pasó a `execve`, así que puede ser relativa; el archivo que de verdad se ejecuta se identifica por dispositivo e inodo. Los argumentos se cortan a 512 bytes y las rutas a 255, y el corte queda marcado.
 - Los argumentos de los procesos que ya estaban corriendo cuando arrancó el sensor se leen de `/proc`, donde el propio proceso puede reescribirlos, y solo sus primeros 512 bytes.
 - Los descriptores 0, 1 y 2 se leen cuando se crea un proceso, cuando ejecuta y cuando arranca el sensor. Uno que cambia en medio no se ve hasta el siguiente de esos momentos, así que un programa que pone un socket en sus propios descriptores y nunca crea un proceso no se detecta hasta que ejecuta su primer programa. [docs/evasion.md](docs/evasion.md)
