@@ -1,6 +1,7 @@
 /*
  * @file doc_test.go
- * @brief Keeps the table of techniques in the documentation equal to what the scripts of the corpus declare.
+ * @brief Keeps the tables in the documentation equal to what the scripts of the corpus and of the benign suite
+ *        declare.
  * @author Santiago Caicedo
  */
 
@@ -14,41 +15,50 @@ import (
 	"testing"
 )
 
-// update rewrites the table in the documentation instead of checking it:
-// go test ./test/corpus/ -run TestDocumentedTableIsCurrent -update
-var update = flag.Bool("update", false, "rewrite the table of techniques in docs/corpus.md")
+// update rewrites the tables in the documentation instead of checking them:
+// go test ./test/corpus/ -run TestDocumented -update
+var update = flag.Bool("update", false, "rewrite the tables in docs/corpus.md and docs/benign.md")
 
-// The table sits between these two lines of the document.
-const (
-	tableBegin = "<!-- corpus:begin -->\n"
-	tableEnd   = "<!-- corpus:end -->\n"
-)
+// current checks that the text between two marker lines of a document is the
+// table given, or writes it there when asked to update.
+func current(t *testing.T, document, marker, want string) {
+	t.Helper()
+	begin, end := "<!-- "+marker+":begin -->\n", "<!-- "+marker+":end -->\n"
+	doc := filepath.Join("..", "..", "docs", document)
+	data, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	from, to := strings.Index(text, begin), strings.Index(text, end)
+	if from < 0 || to < from {
+		t.Fatalf("%s has no table between %q and %q", doc, strings.TrimSpace(begin), strings.TrimSpace(end))
+	}
+	from += len(begin)
+
+	if text[from:to] == want {
+		return
+	}
+	if !*update {
+		t.Fatalf("the table in %s is not what the scripts declare; run: go test ./test/corpus/ -run TestDocumented -update", doc)
+	}
+	if err := os.WriteFile(doc, []byte(text[:from]+want+text[to:]), 0o644); err != nil { //nolint:gosec // a document of the repository
+		t.Fatal(err)
+	}
+}
 
 func TestDocumentedTableIsCurrent(t *testing.T) {
 	list, err := All()
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := filepath.Join("..", "..", "docs", "corpus.md")
-	data, err := os.ReadFile(doc)
+	current(t, "corpus.md", "corpus", Table(list))
+}
+
+func TestDocumentedScenariosAreCurrent(t *testing.T) {
+	list, err := Scenarios()
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(data)
-	begin, end := strings.Index(text, tableBegin), strings.Index(text, tableEnd)
-	if begin < 0 || end < begin {
-		t.Fatalf("%s has no table between %q and %q", doc, strings.TrimSpace(tableBegin), strings.TrimSpace(tableEnd))
-	}
-	begin += len(tableBegin)
-
-	want := Table(list)
-	if text[begin:end] == want {
-		return
-	}
-	if !*update {
-		t.Fatalf("the table in %s is not what the scripts declare; run: go test ./test/corpus/ -run TestDocumentedTableIsCurrent -update", doc)
-	}
-	if err := os.WriteFile(doc, []byte(text[:begin]+want+text[end:]), 0o644); err != nil { //nolint:gosec // a document of the repository
-		t.Fatal(err)
-	}
+	current(t, "benign.md", "benign", ScenarioTable(list))
 }

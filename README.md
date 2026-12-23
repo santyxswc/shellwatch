@@ -135,6 +135,8 @@ The detection is run against an [attack corpus](docs/corpus.md): 50 ways of gett
 
 Every one of the 50 gives the expected verdict on each kernel of the matrix; `make lab` runs them, and so does [a workflow](.github/workflows/lab.yml), in virtual machines, on the runner and with the attacks inside a container. What gets past the sensor, and why, is in [docs/evasion.md](docs/evasion.md).
 
+The other side is measured too. A [benign suite](docs/benign.md) of 17 scenarios of ordinary work runs next to the sensor: ssh with and without a terminal, scp, rsync, git and ansible over ssh, `curl | sh`, a clone and a build as a CI job does them, `make -j`, `npm install`, tmux, services made with socat and rsync, and building and entering containers with Docker. Nothing is raised about any of them once two programs have an exception: the two that sshd hands every connection to, which is exactly the shape the detection looks for, and a service started the way inetd starts one.
+
 ## Where it is going
 
 | Detection | What is checked | State |
@@ -149,7 +151,7 @@ Alongside the detections: the [evasion matrix](docs/evasion.md), which grows wit
 
 ## Limitations today
 
-- One detection so far. A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert until an [exception](docs/exceptions.md) is written for it.
+- One detection so far. A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert until an [exception](docs/exceptions.md) is written for it. sshd is such a service, and needs two; [the example file](examples/exceptions.yaml) has them.
 - An exception takes the identity of a program when the sensor starts. After an upgrade replaces the program the sensor has to be restarted, and a program inside a container cannot be named yet.
 - A shell that reaches the network through a pipe, a terminal or a local socket held by another process has no network socket of its own and is not detected yet. That is the next detection. Seven techniques of the corpus measure it.
 - Alerts are printed as text. A machine-readable output for them is not there yet.

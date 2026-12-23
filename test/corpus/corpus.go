@@ -126,16 +126,27 @@ func load(fsys fs.FS) ([]Technique, error) {
 	return list, nil
 }
 
-// parse reads the header of a script. It is strict: a field it does not know
-// is an error, so a misspelt expectation cannot turn into no expectation.
+// parse reads the header of a technique. It is strict: a field it does not
+// know is an error, so a misspelt expectation cannot turn into no expectation.
 func parse(file string, data []byte) (Technique, error) {
 	t := Technique{Name: strings.TrimSuffix(file, ".sh"), Script: data}
+	fields, err := header(data)
+	if err != nil {
+		return t, err
+	}
+	return t, t.fill(file, fields)
+}
+
+// header reads the fields of the comment a script starts with: "@name value"
+// as in every source file, and "name: value" for the rest. It is strict about
+// their form, and leaves it to the caller to say which fields there are.
+func header(data []byte) (map[string]string, error) {
 	switch {
 	case !bytes.HasPrefix(data, []byte("#!/bin/sh\n")):
-		return t, errors.New("the first line is not #!/bin/sh")
+		return nil, errors.New("the first line is not #!/bin/sh")
 	case bytes.ContainsRune(data, '\r'):
 		// The kernel would look for an interpreter named "sh\r".
-		return t, errors.New("the lines end with a carriage return")
+		return nil, errors.New("the lines end with a carriage return")
 	}
 	fields := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -153,24 +164,24 @@ func parse(file string, data []byte) (Technique, error) {
 		}
 		key, value, ok := strings.Cut(text, " ")
 		if !ok {
-			return t, fmt.Errorf("line %d has a name and no value", n)
+			return nil, fmt.Errorf("line %d has a name and no value", n)
 		}
 		// "@file NAME" as in every source file, "name: value" for the rest.
 		if !strings.HasPrefix(key, "@") {
 			if !strings.HasSuffix(key, ":") {
-				return t, fmt.Errorf("line %d: %q is not followed by a colon", n, key)
+				return nil, fmt.Errorf("line %d: %q is not followed by a colon", n, key)
 			}
 			key = strings.TrimSuffix(key, ":")
 		}
 		if _, dup := fields[key]; dup {
-			return t, fmt.Errorf("line %d gives %q a second time", n, key)
+			return nil, fmt.Errorf("line %d gives %q a second time", n, key)
 		}
 		fields[key] = strings.TrimSpace(value)
 	}
 	if err := sc.Err(); err != nil {
-		return t, err
+		return nil, err
 	}
-	return t, t.fill(file, fields)
+	return fields, nil
 }
 
 // fill sets the fields of a technique from its header and checks them.

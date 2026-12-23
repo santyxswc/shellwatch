@@ -47,10 +47,13 @@ A path is only how the operator names a program. When the sensor starts, each pa
 - **Another file at the same path is not.** Mounting something over the path, or starting a process in a mount namespace where the path leads elsewhere, gives a different file, and it is not matched.
 - **Only files that root controls.** The executable, and the program named in `descends_from`, must belong to root and be writable by nobody else. This is checked when the file is loaded, where it is an error, and again on every event with what the kernel says about the file that is running. The second check matters on filesystems where two files can share a device and an inode number, as on btrfs subvolumes and on overlayfs: a file made by another user never passes for the one that was meant.
 - **The program alone is never enough.** The same program can be started by anyone. So an exception must also say where it is expected: below which program, in which control group, or both.
+- **A file that is many programs is excepted as a whole.** BusyBox is one file whatever name it is run by, and so are the core utilities on systems that ship them as one program. An exception for one of those names is an exception for all of them in that place.
 
 `descends_from` looks at every process the subject descends from, as far as the sensor knows them. If the chain has a hole because events were lost, the exception does not apply and the alert is raised: an exception fails towards the alert.
 
 Choose an ancestor that says something. Nearly everything descends from the init system, and a great deal descends from a shell, so naming one of them narrows nothing. The program that hands out the connection, such as `xinetd` or a job runner, is the useful one.
+
+The ancestor can be a program that anyone may start, and sshd is one: a user can run an sshd of their own, and it is the same file as the one of the system. Where that is so, name the control group of the service too. The [benign suite](benign.md#the-exception-for-sshd) measures both cases, and [`examples/exceptions.yaml`](../examples/exceptions.yaml) has the entries for sshd, which needs two.
 
 `cgroup` is compared with the path of the control group in the unified hierarchy. A group is named by whoever may create it. Groups under `/system.slice` are created by systemd as root; a pattern under `/user.slice` names groups that users make for themselves, and deserves the reason it is given.
 

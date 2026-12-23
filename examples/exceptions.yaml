@@ -16,6 +16,25 @@ exceptions:
     executable: /usr/sbin/in.tftpd
     descends_from: /usr/sbin/xinetd
 
+  # sshd. The listener starts sshd-session for every connection with the
+  # connection as its standard input, and sshd-session starts sshd-auth the
+  # same way until the user is known (OpenSSH 10; sshd-session alone from 9.8).
+  # Both need an entry. sshd can be started by any user, so the entries name
+  # the control group of the service as well as the lineage: the unit is
+  # ssh.service on Debian and Ubuntu, and the programs are in /usr/lib/openssh.
+  - id: sshd-session
+    rule: R1
+    reason: sshd starts sshd-session on every connection it accepts, with the connection as its standard input
+    executable: /usr/lib/ssh/sshd-session
+    descends_from: /usr/bin/sshd
+    cgroup: /system.slice/sshd.service
+  - id: sshd-auth
+    rule: R1
+    reason: sshd-session starts sshd-auth with the connection as its standard input until the user is known
+    executable: /usr/lib/ssh/sshd-auth
+    descends_from: /usr/bin/sshd
+    cgroup: /system.slice/sshd.service
+
   # A service that systemd starts once per connection (Accept=yes with
   # StandardInput=socket). Each connection gets a unit of its own under the
   # slice, so the control group is given as "everything below the slice".

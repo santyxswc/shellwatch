@@ -1,9 +1,9 @@
 name: Lab
 
-# The attack corpus against the sensor: in a virtual machine on every kernel of
-# the matrix, on the kernel of the runner, and with every technique inside a
-# container while the sensor watches from the host. It runs every week, when
-# asked, and on changes to what decides the verdicts.
+# The attack corpus and the benign suite against the sensor: in a virtual
+# machine on every kernel of the matrix, on the kernel of the runner, and with
+# every technique inside a container while the sensor watches from the host.
+# It runs every week, when asked, and on changes to what decides the verdicts.
 on:
   schedule:
     - cron: "41 4 * * 3"
@@ -15,6 +15,7 @@ on:
       - "internal/app/detect/**"
       - "internal/app/proctable/**"
       - "internal/adapters/ebpfsource/**"
+      - "internal/adapters/config/**"
       - "Makefile"
       - ".github/workflows/lab.yml"
 
@@ -26,9 +27,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Programs the techniques use that the runner image does not bring. A
-  # technique whose program is missing is reported as not run.
-  LAB_PACKAGES: gawk gdb inetutils-telnet ncat netcat-openbsd php-cli ruby socat zsh
+  # Programs the techniques and the scenarios use that the runner image may
+  # not bring. One whose program is missing is reported as not run.
+  LAB_PACKAGES: >-
+    ansible-core gawk gdb inetutils-telnet ncat netcat-openbsd openssh-server
+    php-cli rsync ruby socat tmux zsh
 
 jobs:
   vm:
@@ -77,13 +80,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Run the corpus on the kernel of the runner
-        run: make lab-host-root LAB_REPORT="${RUNNER_TEMP}/corpus.md"
+        run: make lab-host-root LAB_REPORT="${RUNNER_TEMP}/corpus.md" BENIGN_REPORT="${RUNNER_TEMP}/benign.md"
       - name: Show the results
         if: always()
         run: |
-          if [ -f "${RUNNER_TEMP}/corpus.md" ]; then
-            cat "${RUNNER_TEMP}/corpus.md" >> "${GITHUB_STEP_SUMMARY}"
-          fi
+          for report in corpus benign; do
+            if [ -f "${RUNNER_TEMP}/${report}.md" ]; then
+              { cat "${RUNNER_TEMP}/${report}.md"; echo; } >> "${GITHUB_STEP_SUMMARY}"
+            fi
+          done
 
   container:
     name: Corpus (container)
@@ -96,15 +101,25 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The techniques run inside the image; the scenarios run on the runner.
+      - name: Install the programs the scenarios use
+        run: |
+          read -r -a packages <<< "${LAB_PACKAGES}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Build the image with the programs the techniques use
         run: make lab-image
       # The sensor runs on the host, as it is deployed, and every technique
       # runs inside a container of the image.
       - name: Run the corpus inside containers
-        run: make lab-host-root LAB_IMAGE=shellwatch-corpus LAB_REPORT="${RUNNER_TEMP}/corpus.md"
+        run: >-
+          make lab-host-root LAB_IMAGE=shellwatch-corpus
+          LAB_REPORT="${RUNNER_TEMP}/corpus.md" BENIGN_REPORT="${RUNNER_TEMP}/benign.md"
       - name: Show the results
         if: always()
         run: |
-          if [ -f "${RUNNER_TEMP}/corpus.md" ]; then
-            cat "${RUNNER_TEMP}/corpus.md" >> "${GITHUB_STEP_SUMMARY}"
-          fi
+          for report in corpus benign; do
+            if [ -f "${RUNNER_TEMP}/${report}.md" ]; then
+              { cat "${RUNNER_TEMP}/${report}.md"; echo; } >> "${GITHUB_STEP_SUMMARY}"
+            fi
+          done
