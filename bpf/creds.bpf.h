@@ -3,7 +3,8 @@
  * @file creds.bpf.h
  * @brief Reports the changes of credentials that give a task more than it had: a user id that
  * becomes root, and capabilities that it was not permitted. Whether the old credentials allowed
- * the change is decided in user space.
+ * the change is decided in user space. Reports as well the credentials that nobody installed: the
+ * last ones that were are remembered for each task and compared.
  * @author Santiago Caicedo
  */
 #ifndef SHELLWATCH_CREDS_BPF_H
@@ -51,9 +52,14 @@ static __always_inline bool sw_maps_root(const struct user_namespace *ns)
 	return false;
 }
 
-/* sw_fill_cred writes the ids and the capabilities of a set of credentials. */
-static __always_inline void sw_fill_cred(struct sw_cred *c, const struct cred *cred)
+/*
+ * sw_fill_cred writes the ids and the capabilities of a set of credentials. It is a function of
+ * its own, as the others here that are not inlined: a BPF program has 512 bytes of stack, and what
+ * a function uses is given back when it returns.
+ */
+static __noinline int sw_fill_cred(struct sw_cred *c, const struct cred *cred)
 {
+	__builtin_memset(c, 0, sizeof(*c));
 	c->uid = BPF_CORE_READ(cred, uid.val);
 	c->euid = BPF_CORE_READ(cred, euid.val);
 	c->suid = BPF_CORE_READ(cred, suid.val);
@@ -71,6 +77,7 @@ static __always_inline void sw_fill_cred(struct sw_cred *c, const struct cred *c
 	c->userns_level = BPF_CORE_READ(cred, user_ns, level);
 	if (sw_maps_root(BPF_CORE_READ(cred, user_ns)))
 		c->flags |= SW_CRED_MAPS_ROOT;
+	return 0;
 }
 
 /*
@@ -95,18 +102,180 @@ static __always_inline bool sw_gains(const struct sw_cred *old, const struct sw_
 	return ((new->cap_effective | new->cap_permitted) & ~old->cap_permitted) != 0;
 }
 
-/* What an execution prepared, noted down until it installs its credentials. */
-struct sw_exec_note {
-	__u64 cred; /* address of the credentials it is going to install */
+/* What is remembered about a task for as long as it lives. */
+struct sw_task_note {
+	/* The credentials it is known to have, and the address of the object they are in. */
+	__u64 cred;
+	struct sw_cred known;
+	/* What the last execution prepared: the address of the credentials, until they are seen
+	 * to be installed, and the program they are for, once that is settled. */
+	__u64 exec_cred;
 	struct sw_program program;
+	__u8 program_known;
+	__u8 _pad[7];
 };
+
+/*
+ * SW_EXEC_INSTALLED takes the place of the address of the credentials that an execution prepared
+ * once they are installed. No object has it. The memory of that one may be given later to other
+ * credentials, which would then pass for the ones of the execution.
+ */
+#define SW_EXEC_INSTALLED 1
 
 struct {
 	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
 	__uint(map_flags, BPF_F_NO_PREALLOC);
 	__type(key, int);
-	__type(value, struct sw_exec_note);
-} sw_exec_notes SEC(".maps");
+	__type(value, struct sw_task_note);
+} sw_task_notes SEC(".maps");
+
+/*
+ * sw_differ reports whether two sets of credentials say something else. The last word is left out:
+ * whether root has an id in the user namespace changes when the map of the namespace is written,
+ * which happens after the namespace is made.
+ */
+static __always_inline bool sw_differ(const struct sw_cred *a, const struct sw_cred *b)
+{
+	const __u64 *x = (const __u64 *)a;
+	const __u64 *y = (const __u64 *)b;
+	int i;
+
+	for (i = 0; i < offsetof(struct sw_cred, flags) / sizeof(__u64); i++) {
+		if (x[i] != y[i])
+			return true;
+	}
+	return false;
+}
+
+/* sw_remember notes down the credentials a task has, or is about to have. */
+static __always_inline void sw_remember(struct sw_task_note *note, const struct cred *cred,
+					const struct sw_cred *value)
+{
+	note->cred = (__u64)cred;
+	note->known = *value;
+}
+
+/*
+ * sw_fill_program says that the credentials of a record are the ones an execution prepared, and for
+ * which program. note is null when there was no memory for it. Then, or when the kernel skipped
+ * the hook that settles the program, the record says that it is not known, and user space decides.
+ */
+static __always_inline void sw_fill_program(struct sw_creds_event *e, struct sw_task_note *note)
+{
+	e->flags |= SW_CREDS_IN_EXECVE;
+	if (note && note->program_known)
+		e->program = note->program;
+	else
+		e->flags |= SW_CREDS_PROGRAM_UNKNOWN;
+}
+
+/*
+ * sw_check compares the credentials a task has with the ones it is known to have, and sends a
+ * record when nobody installed the difference.
+ *
+ * Once installed, credentials are never changed by the kernel: a change is a new object. So other
+ * contents in the same object are a write to kernel memory, whatever they say. Another object is
+ * reported only if it gives something, because this program can miss an installation: the kernel
+ * skips a tracing program that is already running on the same CPU. If what was missed is the
+ * installation of what an execution prepared, the object is that one, and the record says so.
+ */
+static __always_inline void sw_check(struct sw_task_note *note, struct task_struct *task,
+				     const struct cred *cred, const struct sw_cred *now)
+{
+	struct sw_creds_event *e;
+	bool in_place = note->cred == (__u64)cred;
+
+	if (!note->cred || !sw_differ(&note->known, now))
+		return;
+	if (!in_place && !sw_gains(&note->known, now))
+		return;
+
+	e = bpf_ringbuf_reserve(&sw_events, sizeof(*e), 0);
+	if (!e) {
+		sw_count_lost(SW_EVENT_CREDS);
+		return;
+	}
+	__builtin_memset(e, 0, sizeof(*e));
+	e->hdr.ts_ns = bpf_ktime_get_boot_ns();
+	e->hdr.kind = SW_EVENT_CREDS;
+	sw_fill_task(&e->task, task);
+	e->before = note->known;
+	e->after = *now;
+	e->flags = SW_CREDS_FOUND;
+	if (in_place) {
+		e->flags |= SW_CREDS_IN_PLACE;
+	} else if (note->exec_cred == (__u64)cred) {
+		sw_fill_program(e, note);
+	}
+	bpf_ringbuf_submit(e, 0);
+}
+
+/*
+ * sw_look checks the credentials of a task that is not changing them, and remembers what it has
+ * from now on. A task that was never seen before is taken as it is.
+ *
+ * A task has two pointers to its credentials: what others may do to it, and what it may do. They
+ * are the same but while the kernel acts for it with those of somebody else, and it creates
+ * threads in that state, never a process. So for a process the ones it acts with are looked at.
+ */
+static __noinline int sw_look(struct task_struct *task, bool whole_process)
+{
+	struct sw_task_note *note;
+	const struct cred *cred;
+	struct sw_cred now;
+
+	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!note)
+		return 0;
+	cred = whole_process ? BPF_CORE_READ(task, cred) : BPF_CORE_READ(task, real_cred);
+	sw_fill_cred(&now, cred);
+	sw_check(note, task, cred, &now);
+	sw_remember(note, cred, &now);
+	return 0;
+}
+
+/*
+ * sw_meet notes down the credentials of a task that was running before the hooks were attached,
+ * and trusts them. One that a hook has seen already is left alone: it is running, and what is
+ * read here may be older than what the hook wrote.
+ */
+static __always_inline void sw_meet(struct task_struct *task)
+{
+	struct sw_task_note *note;
+	const struct cred *cred;
+	struct sw_cred now;
+
+	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!note || note->cred)
+		return;
+	cred = BPF_CORE_READ(task, real_cred);
+	sw_fill_cred(&now, cred);
+	if (!note->cred)
+		sw_remember(note, cred, &now);
+}
+
+/*
+ * sw_exec_prepares runs when an execution begins, as soon as it has an object for the credentials
+ * it is going to install. It is the same one until then. Which program they are for is settled
+ * later, and noted down by the next hook. This one is here so that both have to be skipped for an
+ * execution to go unnoticed.
+ */
+SEC("fentry/security_bprm_creds_for_exec")
+int BPF_PROG(sw_exec_prepares, struct linux_binprm *bprm)
+{
+	struct task_struct *task = bpf_get_current_task_btf();
+	struct sw_task_note *note;
+
+	/* Before what the previous execution prepared is forgotten. */
+	sw_look(task, false);
+
+	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!note)
+		return 0;
+	note->exec_cred = (__u64)BPF_CORE_READ(bprm, cred);
+	note->program_known = 0;
+	return 0;
+}
 
 /*
  * sw_exec_creds runs when an execution has settled which file its privileges come from, and has
@@ -119,49 +288,25 @@ int BPF_PROG(sw_exec_creds, struct linux_binprm *bprm, const struct file *file)
 	struct task_struct *task = bpf_get_current_task_btf();
 	const struct cred *cred = BPF_CORE_READ(bprm, cred);
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
-	struct sw_exec_note *note;
+	struct sw_task_note *note;
 
-	note = bpf_task_storage_get(&sw_exec_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (!note)
 		return 0;
-	note->cred = (__u64)cred;
+	note->exec_cred = (__u64)cred;
 	note->program.file.ino = BPF_CORE_READ(inode, i_ino);
 	note->program.file.dev = BPF_CORE_READ(inode, i_sb, s_dev);
 	note->program.owner = BPF_CORE_READ(inode, i_uid.val);
 	note->program.mode = BPF_CORE_READ(inode, i_mode);
 	note->program.runs_as = BPF_CORE_READ(cred, euid.val);
+	note->program_known = 1;
 	return 0;
-}
-
-/*
- * sw_fill_program says whether new is what an execution prepared, and by which program. Being
- * inside execve is not enough: the code of an exploit can run there too, and what it installs are
- * other credentials than the ones the execution prepared.
- */
-static __always_inline void sw_fill_program(struct sw_creds_event *e, struct task_struct *task,
-					    const struct cred *new)
-{
-	struct sw_exec_note *note;
-
-	if (!BPF_CORE_READ_BITFIELD_PROBED(task, in_execve))
-		return;
-	note = bpf_task_storage_get(&sw_exec_notes, task, NULL, 0);
-	if (!note) {
-		/* There was no memory for the note. Say so, and let user space decide. */
-		e->flags |= SW_CREDS_IN_EXECVE | SW_CREDS_PROGRAM_UNKNOWN;
-		return;
-	}
-	if (note->cred != (__u64) new)
-		return;
-	e->flags |= SW_CREDS_IN_EXECVE;
-	e->program = note->program;
 }
 
 /*
  * sw_creds runs when the kernel is about to install new credentials on the current task, which
  * is the one path the kernel itself takes to change them: the set*id calls, capset, the execution
- * of a set-user-ID program. The old ones are still in place, so both are read here, at the same
- * instant.
+ * of any program. The old ones are still in place, so both are read here, at the same instant.
  *
  * Most changes give something up, or change nothing that matters here, and are not sent.
  */
@@ -169,19 +314,28 @@ SEC("fentry/commit_creds")
 int BPF_PROG(sw_creds, struct cred *new)
 {
 	struct task_struct *task = bpf_get_current_task_btf();
-	struct sw_cred before = {};
-	struct sw_cred after = {};
+	const struct cred *old = BPF_CORE_READ(task, real_cred);
+	struct sw_cred before;
+	struct sw_cred after;
+	struct sw_task_note *note;
 	struct sw_creds_event *e;
 
-	sw_fill_cred(&before, BPF_CORE_READ(task, real_cred));
+	sw_fill_cred(&before, old);
 	sw_fill_cred(&after, new);
+
+	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (note) {
+		/* What it had must be what it was given. */
+		sw_check(note, task, old, &before);
+		sw_remember(note, new, &after);
+	}
 	if (!sw_gains(&before, &after))
-		return 0;
+		goto out;
 
 	e = bpf_ringbuf_reserve(&sw_events, sizeof(*e), 0);
 	if (!e) {
 		sw_count_lost(SW_EVENT_CREDS);
-		return 0;
+		goto out;
 	}
 	__builtin_memset(e, 0, sizeof(*e));
 
@@ -190,9 +344,17 @@ int BPF_PROG(sw_creds, struct cred *new)
 	sw_fill_task(&e->task, task);
 	e->before = before;
 	e->after = after;
-	sw_fill_program(e, task, new);
+	/*
+	 * Being inside execve is not enough: the code of an exploit can run there too, and what it
+	 * installs are other credentials than the ones the execution prepared.
+	 */
+	if (note ? note->exec_cred == (__u64) new : BPF_CORE_READ_BITFIELD_PROBED(task, in_execve))
+		sw_fill_program(e, note);
 
 	bpf_ringbuf_submit(e, 0);
+out:
+	if (note && note->exec_cred == (__u64) new)
+		note->exec_cred = SW_EXEC_INSTALLED;
 	return 0;
 }
 

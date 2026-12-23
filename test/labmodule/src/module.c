@@ -74,19 +74,21 @@ static int same(const char *val, const char *want)
 	return starts(val, want) && (!val[n] || val[n] == '\n');
 }
 
-/*
- * overwrite makes the user ids of a process root where they are, in the credentials it already has.
- * val is the pid, in decimal. It is the process that asks, which is not going to end meanwhile.
- */
-static int overwrite(const char *val)
+/* asker returns the task with the pid that val says, in decimal. */
+static struct task_struct *asker(const char *val)
 {
-	struct task_struct *task;
-	struct cred *cred;
 	int nr = 0;
 
 	while (*val >= '0' && *val <= '9' && nr < 1 << 22)
 		nr = nr * 10 + *val++ - '0';
-	task = pid_task(find_vpid(nr), 0);
+	return pid_task(find_vpid(nr), 0);
+}
+
+/* overwrite makes the user ids of a task root where they are, in the credentials it already has. */
+static int overwrite(struct task_struct *task)
+{
+	struct cred *cred;
+
 	if (!task)
 		return -EINVAL;
 	cred = FIELD(task, struct cred *, TASK_CRED);
@@ -98,12 +100,41 @@ static int overwrite(const char *val)
 }
 
 /*
+ * replace has a task point to the credentials of root, with nobody told. A task has two pointers:
+ * to who it is for the others, and to who it acts as. With both unset the first stays as it was,
+ * and whoever asks about the process is told that it is an ordinary one.
+ */
+static int replace(struct task_struct *task, int both)
+{
+	struct cred *new;
+
+	if (!task)
+		return -EINVAL;
+	new = prepare_kernel_cred(init_task);
+	if (!new)
+		return -ENOMEM;
+	if (both) {
+		/* One more reference, for the second pointer. The old credentials keep theirs. */
+		FIELD(new, u32, CRED_USAGE)++;
+		FIELD(task, struct cred *, TASK_REAL_CRED) = new;
+	}
+	FIELD(task, struct cred *, TASK_CRED) = new;
+	return 0;
+}
+
+/*
  * act runs in the process that writes to the file, and changes the credentials of that process.
  *
  *   root          all of the credentials of init, what most exploits install
  *   effective     the effective and the filesystem user id only
  *   capabilities  every capability, and not one id
- *   overwrite PID the user ids, written over the ones in use, with no new credentials at all
+ *
+ * The rest install nothing. They take the pid of the process that asks, which is not going to end
+ * meanwhile:
+ *
+ *   overwrite PID the user ids, written over the ones in use
+ *   replace PID   both pointers of the task, to other credentials
+ *   act-as PID    only the pointer to the credentials it acts with
  */
 static int act(const char *val, const struct kernel_param *kp)
 {
@@ -111,7 +142,11 @@ static int act(const char *val, const struct kernel_param *kp)
 
 	(void)kp;
 	if (starts(val, "overwrite "))
-		return overwrite(val + 10);
+		return overwrite(asker(val + 10));
+	if (starts(val, "replace "))
+		return replace(asker(val + 8), 1);
+	if (starts(val, "act-as "))
+		return replace(asker(val + 7), 0);
 	if (same(val, "root")) {
 		new = prepare_kernel_cred(init_task);
 		return new ? commit_creds(new) : -ENOMEM;

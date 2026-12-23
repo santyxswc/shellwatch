@@ -33,8 +33,8 @@
           "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
         },
         "rule": {
-          "description": "The rule the exception applies to: R1, the direct shell, where the executable is the program that has the connection on its standard descriptors, R2, the relayed shell, where it is the program that holds the connection and drives the shell, or P1, the unearned privilege, where it is the program whose process gained it.",
-          "enum": ["R1", "R2", "P1"]
+          "description": "The rule the exception applies to: R1, the direct shell, where the executable is the program that has the connection on its standard descriptors, R2, the relayed shell, where it is the program that holds the connection and drives the shell, P1, the unearned privilege, where it is the program whose process gained it, or P2, the tampered credentials, where it is the program whose process has them.",
+          "enum": ["R1", "R2", "P1", "P2"]
         },
         "reason": {
           "description": "Why this is legitimate. One line of printable text.",

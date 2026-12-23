@@ -46,6 +46,8 @@ enum sw_event_kind {
 /* Bits of sw_creds_event.flags. */
 #define SW_CREDS_IN_EXECVE	 (1U << 0) /* they are the ones an execution prepared */
 #define SW_CREDS_PROGRAM_UNKNOWN (1U << 1) /* of a program that could not be noted down */
+#define SW_CREDS_FOUND		 (1U << 2) /* found changed, not installed */
+#define SW_CREDS_IN_PLACE	 (1U << 3) /* and in the same object as before */
 
 /*
  * Identity of a process. The kernel reuses pids, so a pid alone cannot key anything that outlives
@@ -191,6 +193,9 @@ struct sw_program {
 /*
  * A task was given credentials that hold more than the ones it had. Sent from the one function
  * the kernel changes credentials through, before the change, with both sets.
+ *
+ * With SW_CREDS_FOUND, nobody installed them: they are other than the last ones that were, and that
+ * was noticed later. before is what was installed and after what is there now.
  */
 struct sw_creds_event {
 	struct sw_event_hdr hdr;

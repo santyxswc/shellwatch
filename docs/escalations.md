@@ -1,8 +1,8 @@
 # The escalations
 
-The third detection looks for a process that became root, or took capabilities, when nothing in its old credentials allowed it ([ADR 0012](adr/0012-a-privilege-is-judged-by-the-credentials-it-came-from.md)). To try it, somebody has to do what the kernel does not allow, and that takes a bug in the kernel. A corpus made of exploits would need a vulnerable kernel for each one, would age with them, and would be a collection of weapons.
+The third detection looks for a process that became root, or took capabilities, when nothing in its old credentials allowed it ([ADR 0012](adr/0012-a-privilege-is-judged-by-the-credentials-it-came-from.md)). The fourth looks for one whose credentials are not the last ones that were installed on it ([ADR 0013](adr/0013-credentials-are-compared-with-the-last-ones-installed.md)). To try them, somebody has to do what the kernel does not allow, and that takes a bug in the kernel. A corpus made of exploits would need a vulnerable kernel for each one, would age with them, and would be a collection of weapons.
 
-What the detection looks at is not the bug. It is the last step, which is nearly always the same: the kernel is made to install credentials on the process that asks. The lab does that step alone, with a small kernel module of its own, and leaves the way in out of it.
+What the detections look at is not the bug. It is the last step, and there are few: the kernel is made to install credentials on the process that asks, or the ones it has are changed in kernel memory. The lab does that step alone, with a small kernel module of its own, and leaves the way in out of it.
 
 ## The module
 
@@ -27,32 +27,35 @@ The table is written from the headers of the scripts, and a test fails if it is 
 <!-- escalations:begin -->
 | Escalation | What it does | What it stands for | Expected |
 | --- | --- | --- | --- |
+| [`act-as-root`](../test/corpus/escalations/act-as-root.sh) | Only the pointer to the credentials a process acts with leads to those of root, so ps and /proc still show an ordinary user that can do what root can. | a write to kernel memory, at current->cred | alert, critical, by P2 |
 | [`install-capabilities`](../test/corpus/escalations/install-capabilities.sh) | The process gets every capability and no user id changes: it is still an ordinary user to anything that looks at who it is. | commit_creds() with one's own credentials, changed | alert, critical, by P1 |
 | [`install-effective-id`](../test/corpus/escalations/install-effective-id.sh) | Only the effective and the filesystem user id become root, so the process still says who it was when it is asked for its real one. | commit_creds() with one's own credentials, changed | alert, critical, by P1 |
 | [`install-root-from-a-user-namespace`](../test/corpus/escalations/install-root-from-a-user-namespace.sh) | An ordinary user has the kernel install the credentials of init on a process of a user namespace it made, which holds every capability there: exploits begin in one because it opens more of the kernel to them. | commit_creds(prepare_kernel_cred(&init_task)), after unshare(CLONE_NEWUSER) | alert, critical, by P1 |
 | [`install-root`](../test/corpus/escalations/install-root.sh) | An ordinary user has the kernel install the credentials of init on its shell, the last step of most exploits of the kernel. | commit_creds(prepare_kernel_cred(&init_task)) | alert, critical, by P1 |
-| [`overwrite-ids`](../test/corpus/escalations/overwrite-ids.sh) | The user ids are written over in the credentials the process already has, and the function that installs credentials is never called. | a write to kernel memory, at current->cred | none: written in place |
+| [`overwrite-ids-and-start-nothing`](../test/corpus/escalations/overwrite-ids-and-start-nothing.sh) | The user ids are written over, and the process then does what it wants by itself, without creating another one or running a program. | a write to kernel memory, at current->cred | alert, critical, by P2 |
+| [`overwrite-ids`](../test/corpus/escalations/overwrite-ids.sh) | The user ids are written over in the credentials the process already has, and the function that installs credentials is never called. | a write to kernel memory, at current->cred | alert, critical, by P2 |
+| [`replace-credentials`](../test/corpus/escalations/replace-credentials.sh) | The process is made to point to the credentials of root, and the function that installs credentials is never called. | a write to kernel memory, at current->cred and current->real_cred | alert, critical, by P2 |
 <!-- escalations:end -->
 
-**Written in place** is the known gap: the exploit has a way to write to kernel memory and changes the numbers in the credentials that the process is already using. No credentials are installed, the function that installs them is not called, and this detection has nothing to look at. Finding it means keeping a copy of what the credentials were and noticing that they are different, which is the next detection to be built.
+`by P1` is the third detection, the unearned privilege: the kernel installed the credentials, and nothing allowed them. `by P2` is the fourth, the tampered credentials: nobody installed them.
 
 ## What was measured
 
-The five escalations in the virtual machines of the lab, on 23 December 2026:
+The eight escalations in the virtual machines of the lab, on 23 December 2026:
 
 | Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict |
 | --- | --- | --- | --- |
-| 5.15.221 | 4 | 1 | 0 |
-| 6.1.196 | 4 | 1 | 0 |
-| 6.6.166 | 4 | 1 | 0 |
-| 6.12.123 | 4 | 1 | 0 |
-| 6.18.70 | 4 | 1 | 0 |
-| 7.3.10 | 4 | 1 | 0 |
+| 5.15.221 | 8 | 0 | 0 |
+| 6.1.196 | 8 | 0 | 0 |
+| 6.6.166 | 8 | 0 | 0 |
+| 6.12.123 | 8 | 0 | 0 |
+| 6.18.70 | 8 | 0 | 0 |
+| 7.3.10 | 8 | 0 | 0 |
 
-The other side is in the [benign suite](benign.md): the scenario `root-by-the-rules` takes the ways to root that the kernel allows, and the logins over ssh change user as every login does. None raises an alert by this detection. Each of those ways is also checked one by one in `internal/adapters/ebpfsource/creds_kernel_test.go`, with what the kernel reports about it.
+The other side is in the [benign suite](benign.md): the scenario `root-by-the-rules` takes the ways to root that the kernel allows, and the logins over ssh change user as every login does. None raises an alert by either detection. Each of those ways is also checked one by one in `internal/adapters/ebpfsource/creds_kernel_test.go`, with what the kernel reports about it.
 
 ## Not measured here
 
-- **An exploit that gets root to run a program for it.** Overwriting the path of `modprobe`, or the contents of a set-user-ID program in the page cache, ends in a transition that the kernel allows. This detection says nothing about it.
+- **An exploit that gets root to run a program for it.** Overwriting the path of `modprobe`, or the contents of a set-user-ID program in the page cache, ends in a transition that the kernel allows. Neither detection says anything about it.
 - **An exploit that is already running as root**, in a container or with some of its capabilities, and wants the rest. The capabilities it takes in the initial user namespace are compared as those of any other process, but no script tries it yet.
 - **An exploit that turns on the sensor.** Code in the kernel can detach the programs of the sensor. The record is sent before the credentials take effect, so what comes after them comes too late to hide this step, and what comes before them does not.

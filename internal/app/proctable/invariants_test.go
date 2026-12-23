@@ -153,6 +153,8 @@ func (d *decoder) event() domain.Event {
 			Process: d.process(),
 			Old:     domain.Cred{UID: ids[d.next(2)], EUID: ids[d.next(2)]},
 			New:     domain.Cred{UID: ids[d.next(2)], EUID: ids[d.next(2)]},
+			Found:   d.next(2) == 1,
+			InPlace: d.next(2) == 1,
 		}
 	}
 	return ev

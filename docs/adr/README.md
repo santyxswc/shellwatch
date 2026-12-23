@@ -16,5 +16,6 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0010](0010-the-other-end-of-a-file-is-asked-for.md) | The other end of a file is asked for when it is needed, and the answer is an event |
 | [0011](0011-a-relayed-shell-is-a-shell-whose-two-sides-lead-to-a-connection.md) | A relayed shell is a shell started to read its commands from a pipe or a terminal whose two sides lead to a connection |
 | [0012](0012-a-privilege-is-judged-by-the-credentials-it-came-from.md) | A privilege is judged by the credentials it came from, not by the program that has it |
+| [0013](0013-credentials-are-compared-with-the-last-ones-installed.md) | Credentials are compared with the last ones that were installed on the task |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

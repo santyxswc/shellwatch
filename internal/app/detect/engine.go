@@ -270,14 +270,19 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 	return e.raise(ev, p, f, line)
 }
 
-// gained runs the rule that reads a change of credentials, and returns the
+// gained runs the rule that reads a change of credentials, one for those that
+// were installed and one for those that were not, and returns the
 // alert if what it found is news.
 func (e *Engine) gained(ev domain.Event) []Alert {
 	p := &ev.Creds.Process
 	if p.Key.IsZero() {
 		return nil
 	}
-	f, ok := unearned(ev.Creds)
+	check := unearned
+	if ev.Creds.Found {
+		check = tampered
+	}
+	f, ok := check(ev.Creds)
 	if !ok {
 		return nil
 	}
@@ -429,12 +434,13 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		return a
 	}
 	self := &line[0]
+	// While an execution installs its credentials, the process already runs
+	// another image than the one it was last seen to start, and what that one
+	// is called comes in the event of the execution, after this one. If the
+	// credentials were found later, that event has already come.
+	executing := ev.Creds != nil && ev.Creds.InExec && !ev.Creds.Found
 	switch {
-	case ev.Exec != nil:
-	case ev.Creds != nil && ev.Creds.InExec:
-		// The process already runs another image than the one it was last
-		// seen to start, and what that one is called comes in the event of
-		// the execution, after this one.
+	case ev.Exec != nil, executing:
 	default:
 		a.Filename, a.Args, a.ExeName = self.Filename, self.Args, self.ExeName
 	}
@@ -443,7 +449,7 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 	for i := range line {
 		a.Lineage[i] = Ancestor{Key: line[i].Key, Comm: line[i].Comm, ExePath: line[i].ExePath}
 	}
-	if ev.Creds != nil && ev.Creds.InExec {
+	if executing {
 		// Nor is the path of the file it ran before that of the one it runs.
 		a.ExePath, a.Lineage[0].ExePath = "", ""
 	}

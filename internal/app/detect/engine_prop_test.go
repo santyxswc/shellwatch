@@ -106,6 +106,7 @@ func (d *decoder) creds() *domain.Creds {
 		Process: d.process(), Old: d.cred(), New: d.cred(), InExec: d.next(2) == 1,
 		Program:        domain.Program{File: d.file(), Mode: modes[d.next(len(modes))], RunsAs: runsAs[d.next(len(runsAs))]},
 		ProgramUnknown: d.next(8) == 1,
+		Found:          d.next(3) == 1, InPlace: d.next(2) == 1,
 	}
 }
 

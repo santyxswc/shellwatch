@@ -126,7 +126,7 @@ type Program struct {
 // before the change, with both sets read at the same instant.
 //
 // A change that gives something up, or nothing that matters here, is not
-// reported.
+// reported. One that nobody made is, whatever it gives: see Found.
 type Creds struct {
 	// Process is the process as it was just before the change. Inside the
 	// execution of a program its image is already the new one.
@@ -138,9 +138,19 @@ type Creds struct {
 	// others while it is executing one is not in this case.
 	InExec  bool
 	Program Program
-	// ProgramUnknown is set when the kernel had no memory to note down which
-	// program it was. Program is empty then.
+	// ProgramUnknown is set when the sensor could not note down which program
+	// it was, because the kernel had no memory for the note or skipped the
+	// hook. Program is empty then.
 	ProgramUnknown bool
+	// Found is set when nobody installed the new credentials: the process
+	// was found to have others than the last ones it was given, when it
+	// created a process, ended, or was given more. Old is what was installed
+	// and New what was found. InPlace is set when they are the same object
+	// of the kernel with other contents. When they are another one, InExec
+	// and Program say whether it is the one that the last execution of the
+	// process prepared, whose installation was then missed.
+	Found   bool
+	InPlace bool
 }
 
 // Gained returns the capabilities of the machine that the new credentials

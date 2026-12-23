@@ -29,9 +29,9 @@ exceptions:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
-| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), or `P1`, the [unearned privilege](#exceptions-for-an-unearned-privilege) |
+| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), or `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege) |
 | `reason` | yes | Why this is legitimate, in one line |
-| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1` the one whose process gained the privilege |
+| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1` and `P2` the one whose process has the privilege |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
 | `cgroup` | one of the two | The control group it must be in: a path, or a path followed by `/*` for every group below it |
 
@@ -80,7 +80,7 @@ A web terminal, an agent that pipes each job into a shell and a remote-managemen
 
 ## Exceptions for an unearned privilege
 
-The third detection raises its alert about a process that became root, or took capabilities, when nothing in its old credentials allowed it. `sudo`, `su` and every other program that becomes root by the rules of the kernel raise nothing, so none of them needs an exception.
+The third detection raises its alert about a process that became root, or took capabilities, when nothing in its old credentials allowed it, and the fourth about one whose credentials are not the last ones that were installed on it. `sudo`, `su` and every other program that becomes root by the rules of the kernel raise nothing, so none of them needs an exception.
 
 No program is known that needs one. A kernel module that changes the credentials of a process on purpose would, and the exception names the program that asks the module for it.
 

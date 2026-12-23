@@ -26,6 +26,8 @@ int sw_snapshot(struct bpf_iter__task *ctx)
 	/* The iterator calls once more with no task when it is done. */
 	if (!task)
 		return 0;
+	/* Every thread has credentials of its own. */
+	sw_meet(task);
 	if (!sw_is_process(task))
 		return 0;
 	/*
