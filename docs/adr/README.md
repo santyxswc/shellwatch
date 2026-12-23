@@ -12,5 +12,6 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0006](0006-kernel-types-from-the-test-matrix.md) | Generate the kernel type header from a kernel of the test matrix, named by digest |
 | [0007](0007-direct-shell-is-a-state-of-the-standard-descriptors.md) | A direct shell is any internet socket on a standard descriptor that is not listening, whatever the program is called |
 | [0008](0008-one-alert-per-incident.md) | Group signals into incidents rooted at a process, and alert when one opens or gets worse |
+| [0009](0009-exceptions-by-file-identity.md) | An exception names a program by the identity of its executable and by where it runs |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

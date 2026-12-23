@@ -45,8 +45,6 @@ type shellwatchSwExecEvent struct {
 	_        structs.HostLayout
 	Hdr      shellwatchSwEventHdr
 	Task     shellwatchSwTask
-	ExeOwner uint32
-	ExeMode  uint32
 	Flags    uint32
 	ArgsLen  uint32
 	Filename [256]int8
@@ -115,6 +113,8 @@ type shellwatchSwTask struct {
 	Proc     shellwatchSwProcKey
 	Parent   shellwatchSwProcKey
 	Exe      shellwatchSwFileId
+	ExeOwner uint32
+	ExeMode  uint32
 	CgroupId uint64
 	Uid      uint32
 	Euid     uint32

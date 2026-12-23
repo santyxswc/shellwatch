@@ -549,3 +549,95 @@ func TestTheSameStreamGivesTheSameAlerts(t *testing.T) {
 		t.Fatal("test bug: the stream raises nothing worth comparing")
 	}
 }
+
+// running sets the file that the process of a fork, exec or snapshot runs, one
+// that only root can change, and the control group of the prelude.
+func running(ev domain.Event, file domain.FileID) domain.Event {
+	var p *domain.Process
+	switch {
+	case ev.Fork != nil:
+		p = &ev.Fork.Process
+	case ev.Exec != nil:
+		p = &ev.Exec.Process
+	default:
+		p = &ev.Snapshot.Process
+	}
+	p.Exe, p.ExeOwner, p.ExeMode, p.CgroupID = file, 0, trustedMode, 7
+	return ev
+}
+
+// toolInContainer returns the exceptions that cover the tool in the container
+// of the prelude.
+func toolInContainer(t *testing.T) *Exceptions {
+	t.Helper()
+	return exceptionSet(t, covering(func(ex *Exception) { ex.Cgroup = groupPath }))
+}
+
+func TestAnExceptedFindingRaisesNothingAndOpensNoIncident(t *testing.T) {
+	stream := append(prelude(),
+		running(execEv(kidKey, shKey, "/usr/bin/tool", netAll), toolFile),
+		// What an excepted process starts is not under suspicion.
+		running(forkEv(grdKey, kidKey, quiet), toolFile),
+	)
+
+	x := toolInContainer(t)
+	s := newSensor(Options{Exceptions: x})
+	s.none(t, stream...)
+	s.check(t, Stats{Excepted: 1}, 0)
+	if len(s.engine.members) != 0 || len(s.engine.pids) != 0 {
+		t.Errorf("members %v and pids %v of an excepted finding", s.engine.members, s.engine.pids)
+	}
+	if got, want := x.Hits(), []Hit{{ID: "tool", Count: 1}}; !slices.Equal(got, want) {
+		t.Errorf("Hits() = %v, want %v", got, want)
+	}
+
+	// The same stream without the exception is an alert.
+	plain := newSensor(Options{})
+	var alerts []Alert
+	for _, ev := range stream {
+		alerts = append(alerts, plain.apply(ev)...)
+	}
+	if len(alerts) != 1 || alerts[0].Process.Key != kidKey {
+		t.Fatalf("alerts without exceptions = %+v, want one on the tool", alerts)
+	}
+	plain.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1}, 1)
+}
+
+func TestEveryKindOfProcessEventCanBeExcepted(t *testing.T) {
+	s := newSensor(Options{Exceptions: toolInContainer(t)})
+	s.none(t, prelude()...)
+	s.none(t,
+		running(snapEv(kidKey, shKey, "/usr/bin/tool", netAll), toolFile),
+		running(forkEv(grdKey, kidKey, netAll), toolFile),
+		running(execEv(otherKey, shKey, "/usr/bin/tool", netAll), toolFile),
+	)
+	s.check(t, Stats{Excepted: 3}, 0)
+}
+
+func TestAnExceptedProcessThatGoesBeyondTheExceptionAlerts(t *testing.T) {
+	s := newSensor(Options{Exceptions: toolInContainer(t)})
+	s.none(t, prelude()...)
+	s.none(t, running(execEv(kidKey, shKey, "/usr/bin/tool", netAll), toolFile))
+
+	got := s.one(t, running(execEv(kidKey, shKey, "/bin/sh", netAll), otherFile))
+	if got.Incident != 1 || got.Change != Opened || got.Root != kidKey || got.Signals != 1 {
+		t.Errorf("alert = %+v, want incident 1 opened by the shell", got)
+	}
+	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Excepted: 1}, 1)
+}
+
+func TestAnExceptedFindingAddsNothingToAnIncident(t *testing.T) {
+	s := newSensor(Options{Exceptions: toolInContainer(t)})
+	s.none(t, prelude()...)
+	s.one(t, running(execEv(shKey, initKey, "/usr/bin/nc", netIn), otherFile))
+
+	// The child was never seen being created, so only a signal would tie it to
+	// the incident of its creator.
+	s.none(t, running(execEv(kidKey, shKey, "/usr/bin/tool", netAll), toolFile))
+	if _, held := s.engine.members[kidKey]; held {
+		t.Error("an excepted finding made its process a member")
+	}
+	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Excepted: 1}, 1)
+	s.none(t, exitEv(shKey))
+	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Closed: 1, Excepted: 1}, 0)
+}

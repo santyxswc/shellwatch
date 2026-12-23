@@ -15,9 +15,11 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/santyxswc/shellwatch/internal/adapters/config"
 	"github.com/santyxswc/shellwatch/internal/adapters/console"
 	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
 	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
@@ -46,7 +48,8 @@ const (
 const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
-  shellwatch run     [-output text|jsonl] [-show KINDS]        watch the kernel and print alerts as they happen
+  shellwatch run     [-output text|jsonl] [-show KINDS] [-exceptions FILE]
+                                                                watch the kernel and print alerts as they happen
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
   shellwatch replay  [-output text|jsonl] [-show KINDS] FILE    read a recording ("-" for stdin); needs no privileges
   shellwatch doctor  [-output text|json]                        say whether the sensor can run on this machine, and why not
@@ -56,6 +59,11 @@ Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, loss, or all.
 Without -show it shows losses only. jsonl output and recordings carry every event
 and no alerts: replaying them gives the alerts again.
+
+-exceptions names a YAML file that says which programs, by the identity of
+their executable and where they run, are expected to trip a rule. The file must
+belong to root, or to the user the sensor runs as, and be writable by nobody
+else. See docs/exceptions.md.
 
 run and record load eBPF programs, which needs CAP_BPF and CAP_PERFMON (or root)
 on a kernel 5.15 or newer with BTF.
@@ -75,6 +83,8 @@ type deps struct {
 	loc *time.Location
 	// hostFacts collects what doctor looks at.
 	hostFacts func() (app.HostFacts, error)
+	// loadExceptions reads a file of exceptions.
+	loadExceptions func(path string) (*config.Exceptions, error)
 }
 
 // liveDeps returns the dependencies of the real command.
@@ -82,6 +92,9 @@ func liveDeps() deps {
 	return deps{
 		loc:       time.Local,
 		hostFacts: liveDoctorFacts,
+		loadExceptions: func(path string) (*config.Exceptions, error) {
+			return config.LoadExceptions(path, config.Options{})
+		},
 		openLive: func() (liveSource, error) {
 			src, err := ebpfsource.Open(ebpfsource.Options{})
 			if err != nil {
@@ -159,8 +172,9 @@ const showAll = "all"
 // but a value that means nothing is refused for them too.
 //
 // engine is the detection engine behind the sink, for the totals of a run. It
-// is nil for a format that carries no alerts.
-func newSink(format, show string, w io.Writer, loc *time.Location) (sink app.EventSink, engine *detect.Engine, err error) {
+// is nil for a format that carries no alerts. except is what the engine is to
+// stay silent about, and may be nil.
+func newSink(format, show string, w io.Writer, loc *time.Location, except *detect.Exceptions) (sink app.EventSink, engine *detect.Engine, err error) {
 	all := strings.TrimSpace(show) == showAll
 	var kinds []domain.Kind
 	if !all {
@@ -177,7 +191,7 @@ func newSink(format, show string, w io.Writer, loc *time.Location) (sink app.Eve
 		if !all {
 			out.Only(kinds...)
 		}
-		engine = detect.New(table, detect.Options{})
+		engine = detect.New(table, detect.Options{Exceptions: except})
 		return app.NewTracker(table, app.NewDetector(engine, out, out)), engine, nil
 	case formatJSONL:
 		return eventlog.NewWriter(w), nil, nil
@@ -193,7 +207,35 @@ func totals(engine *detect.Engine) string {
 		return ""
 	}
 	s := engine.Stats()
-	return fmt.Sprintf(", %d alert(s) in %d incident(s)", s.Alerts, s.Opened)
+	out := fmt.Sprintf(", %d alert(s) in %d incident(s)", s.Alerts, s.Opened)
+	if s.Excepted > 0 {
+		out += fmt.Sprintf(", %d signal(s) covered by an exception", s.Excepted)
+	}
+	return out
+}
+
+// loadExceptions reads the file of exceptions of a run and tells the operator
+// what was loaded: the hash of the file, so that it can be told later which
+// exceptions the sensor ran with, and what was left out.
+func loadExceptions(path string, stderr io.Writer, d deps) (*config.Exceptions, error) {
+	loaded, err := d.loadExceptions(path)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(stderr, "shellwatch run: %d exception(s) from %s, sha256 %s\n", loaded.Set.Len(), strconv.Quote(path), loaded.SHA256)
+	for _, s := range loaded.Skipped {
+		fmt.Fprintf(stderr, "shellwatch run: exception %s left out: %s\n", s.ID, strconv.Quote(s.Why))
+	}
+	return loaded, nil
+}
+
+// reportExceptions says how many times each exception applied. An exception
+// that never applies is worth removing, and one that applies all the time is
+// worth a second look.
+func reportExceptions(set *detect.Exceptions, stderr io.Writer) {
+	for _, hit := range set.Hits() {
+		fmt.Fprintf(stderr, "shellwatch run: exception %s applied %d time(s)\n", hit.ID, hit.Count)
+	}
 }
 
 // parseKinds parses a comma-separated list of kinds of event.
@@ -214,17 +256,37 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 	fs := newFlagSet("run", stderr)
 	format := fs.String("output", formatText, "output format: text or jsonl")
 	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
+	exceptions := fs.String("exceptions", "", "YAML file of exceptions")
 	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
 		return code
 	}
-	sink, engine, err := newSink(*format, *show, stdout, d.loc)
+	if *exceptions != "" && *format != formatText {
+		fmt.Fprintf(stderr, "shellwatch run: -exceptions is about alerts, and %s output carries none\n", *format)
+		return exitUsage
+	}
+	// The file is read before anything is loaded into the kernel: a sensor
+	// that cannot tell what it was asked to ignore must not start.
+	var except *detect.Exceptions
+	if *exceptions != "" {
+		loaded, err := loadExceptions(*exceptions, stderr, d)
+		if err != nil {
+			fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
+			return exitError
+		}
+		except = loaded.Set
+	}
+	sink, engine, err := newSink(*format, *show, stdout, d.loc, except)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
 		return exitUsage
 	}
-	return pumpLive(ctx, "run", stderr, d, func() (app.EventSink, func(), error) {
+	code := pumpLive(ctx, "run", stderr, d, func() (app.EventSink, func(), error) {
 		return sink, func() {}, nil
 	}, func() string { return totals(engine) })
+	if code == exitOK {
+		reportExceptions(except, stderr)
+	}
+	return code
 }
 
 // cmdRecord writes live kernel events to a recording.
@@ -326,7 +388,9 @@ func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	if ok, code := parseFlags(fs, args, 1, stderr); !ok {
 		return code
 	}
-	sink, _, err := newSink(*format, *show, stdout, d.loc)
+	// A recording is replayed without exceptions: they name files by the
+	// identity they have on one machine, and a recording can come from another.
+	sink, _, err := newSink(*format, *show, stdout, d.loc, nil)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
 		return exitUsage

@@ -1,103 +1,103 @@
-09:25:29.638309 cgroup id=1 path="/" existing
-09:25:29.638351 snapshot pid=1 ppid=0 uid=0 euid=0 comm="init" exe="/oldroot/init" stdio=[console console console]
-09:25:29.638354 snapshot pid=2 ppid=0 uid=0 euid=0 comm="kthreadd" kernel-thread
-09:25:29.638358 snapshot pid=3 ppid=2 uid=0 euid=0 comm="pool_workqueue_" kernel-thread
-09:25:29.638362 snapshot pid=4 ppid=2 uid=0 euid=0 comm="kworker/R-kvfre" kernel-thread
-09:25:29.638365 snapshot pid=5 ppid=2 uid=0 euid=0 comm="kworker/R-rcu_g" kernel-thread
-09:25:29.638367 snapshot pid=6 ppid=2 uid=0 euid=0 comm="kworker/R-sync_" kernel-thread
-09:25:29.638370 snapshot pid=7 ppid=2 uid=0 euid=0 comm="kworker/R-slub_" kernel-thread
-09:25:29.638371 snapshot pid=8 ppid=2 uid=0 euid=0 comm="kworker/R-netns" kernel-thread
-09:25:29.638374 snapshot pid=9 ppid=2 uid=0 euid=0 comm="kworker/R-quota" kernel-thread
-09:25:29.638376 snapshot pid=10 ppid=2 uid=0 euid=0 comm="kworker/0:0" kernel-thread
-09:25:29.638377 snapshot pid=11 ppid=2 uid=0 euid=0 comm="kworker/0:1" kernel-thread
-09:25:29.638378 snapshot pid=12 ppid=2 uid=0 euid=0 comm="kworker/0:0H" kernel-thread
-09:25:29.638381 snapshot pid=13 ppid=2 uid=0 euid=0 comm="kworker/u8:0" kernel-thread
-09:25:29.638382 snapshot pid=14 ppid=2 uid=0 euid=0 comm="kworker/R-mm_pe" kernel-thread
-09:25:29.638384 snapshot pid=15 ppid=2 uid=0 euid=0 comm="rcu_tasks_kthre" kernel-thread
-09:25:29.638385 snapshot pid=16 ppid=2 uid=0 euid=0 comm="rcu_tasks_rude_" kernel-thread
-09:25:29.638386 snapshot pid=17 ppid=2 uid=0 euid=0 comm="rcu_tasks_trace" kernel-thread
-09:25:29.638387 snapshot pid=18 ppid=2 uid=0 euid=0 comm="ksoftirqd/0" kernel-thread
-09:25:29.638391 snapshot pid=19 ppid=2 uid=0 euid=0 comm="rcu_preempt" kernel-thread
-09:25:29.638392 snapshot pid=20 ppid=2 uid=0 euid=0 comm="rcu_exp_par_gp_" kernel-thread
-09:25:29.638393 snapshot pid=21 ppid=2 uid=0 euid=0 comm="rcu_exp_gp_kthr" kernel-thread
-09:25:29.638394 snapshot pid=22 ppid=2 uid=0 euid=0 comm="migration/0" kernel-thread
-09:25:29.638396 snapshot pid=23 ppid=2 uid=0 euid=0 comm="cpuhp/0" kernel-thread
-09:25:29.638397 snapshot pid=24 ppid=2 uid=0 euid=0 comm="cpuhp/1" kernel-thread
-09:25:29.638399 snapshot pid=25 ppid=2 uid=0 euid=0 comm="migration/1" kernel-thread
-09:25:29.638400 snapshot pid=26 ppid=2 uid=0 euid=0 comm="ksoftirqd/1" kernel-thread
-09:25:29.638401 snapshot pid=27 ppid=2 uid=0 euid=0 comm="kworker/1:0" kernel-thread
-09:25:29.638410 snapshot pid=28 ppid=2 uid=0 euid=0 comm="kworker/1:0H" kernel-thread
-09:25:29.638412 snapshot pid=29 ppid=2 uid=0 euid=0 comm="kdevtmpfs" kernel-thread
-09:25:29.638413 snapshot pid=30 ppid=2 uid=0 euid=0 comm="kworker/R-inet_" kernel-thread
-09:25:29.638414 snapshot pid=31 ppid=2 uid=0 euid=0 comm="kauditd" kernel-thread
-09:25:29.638416 snapshot pid=32 ppid=2 uid=0 euid=0 comm="kworker/u8:1" kernel-thread
-09:25:29.638417 snapshot pid=33 ppid=2 uid=0 euid=0 comm="oom_reaper" kernel-thread
-09:25:29.638418 snapshot pid=34 ppid=2 uid=0 euid=0 comm="kworker/R-write" kernel-thread
-09:25:29.638419 snapshot pid=35 ppid=2 uid=0 euid=0 comm="kworker/u8:2" kernel-thread
-09:25:29.638421 snapshot pid=36 ppid=2 uid=0 euid=0 comm="kcompactd0" kernel-thread
-09:25:29.638422 snapshot pid=37 ppid=2 uid=0 euid=0 comm="kworker/R-kbloc" kernel-thread
-09:25:29.638423 snapshot pid=38 ppid=2 uid=0 euid=0 comm="irq/9-acpi" kernel-thread
-09:25:29.638424 snapshot pid=39 ppid=2 uid=0 euid=0 comm="kworker/1:1" kernel-thread
-09:25:29.638426 snapshot pid=40 ppid=2 uid=0 euid=0 comm="kworker/R-ib-co" kernel-thread
-09:25:29.638427 snapshot pid=41 ppid=2 uid=0 euid=0 comm="kworker/u9:0" kernel-thread
-09:25:29.638432 snapshot pid=42 ppid=2 uid=0 euid=0 comm="kworker/R-ib-co" kernel-thread
-09:25:29.638433 snapshot pid=43 ppid=2 uid=0 euid=0 comm="kworker/R-ib_mc" kernel-thread
-09:25:29.638434 snapshot pid=44 ppid=2 uid=0 euid=0 comm="kworker/R-ib_nl" kernel-thread
-09:25:29.638435 snapshot pid=45 ppid=2 uid=0 euid=0 comm="kworker/0:1H" kernel-thread
-09:25:29.638436 snapshot pid=46 ppid=2 uid=0 euid=0 comm="kswapd0" kernel-thread
-09:25:29.638438 snapshot pid=47 ppid=2 uid=0 euid=0 comm="kworker/R-acpi_" kernel-thread
-09:25:29.638439 snapshot pid=48 ppid=2 uid=0 euid=0 comm="hwrng" kernel-thread
-09:25:29.638440 snapshot pid=49 ppid=2 uid=0 euid=0 comm="kworker/R-iw_cm" kernel-thread
-09:25:29.638442 snapshot pid=50 ppid=2 uid=0 euid=0 comm="kworker/R-rdma_" kernel-thread
-09:25:29.638443 snapshot pid=51 ppid=2 uid=0 euid=0 comm="kworker/1:1H" kernel-thread
-09:25:29.638444 snapshot pid=52 ppid=2 uid=0 euid=0 comm="kworker/R-mld" kernel-thread
-09:25:29.638446 snapshot pid=53 ppid=2 uid=0 euid=0 comm="kworker/R-ipv6_" kernel-thread
-09:25:29.638447 snapshot pid=54 ppid=2 uid=0 euid=0 comm="kworker/R-kstrp" kernel-thread
-09:25:29.638449 snapshot pid=60 ppid=1 uid=0 euid=0 comm="capture.sh" exe="/usr/bin/bash" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:29.638451 snapshot pid=63 ppid=60 uid=0 euid=0 comm="python3" exe="/usr/bin/python3.14" stdio=[null chr(249:2) chr(249:2)]
-09:25:29.638454 snapshot pid=64 ppid=60 uid=0 euid=0 comm="shellwatch" exe="/tmp/shellwatch" stdio=[null chr(249:2) chr(249:2)]
-09:25:29.638456 snapshot pid=68 ppid=60 uid=0 euid=0 comm="sleep" exe="/usr/bin/sleep" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.612061 exit pid=68 status=0
-09:25:30.612842 fork pid=72 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.614433 exec pid=72 ppid=60 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "ls"]
-09:25:30.619460 exit pid=72 status=0
-09:25:30.620047 fork pid=73 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.621218 exec pid=73 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "sh"]
-09:25:30.627478 fork pid=74 ppid=73 uid=0 euid=0 comm="sh" stdio=[chr(249:2) null chr(249:2)]
-09:25:30.628631 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "sh" "uname"]
-09:25:30.631245 exit pid=74 status=0
-09:25:30.633954 exec pid=73 ppid=60 uid=0 euid=0 comm="id" file="/usr/bin/id" args=["id" "-u"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "id"]
-09:25:30.636225 exit pid=73 status=0
-09:25:30.637546 fork pid=75 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.638246 exec pid=75 ppid=60 uid=0 euid=0 comm="mkdir" file="/usr/bin/mkdir" args=["mkdir" "/sys/fs/cgroup/demo"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "mkdir"]
-09:25:30.640483 cgroup id=24 path="/demo"
-09:25:30.640613 exit pid=75 status=0
-09:25:30.640927 fork pid=76 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.641876 exec pid=76 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "echo $$ > /sys/fs/cgroup/demo/cgroup.procs; exec /usr/bin/env true"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sh"]
-09:25:30.655580 exec pid=76 ppid=60 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "env"]
-09:25:30.660809 exec pid=76 ppid=60 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "true"]
-09:25:30.662224 exit pid=76 status=0
-09:25:30.662548 fork pid=77 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.663390 exec pid=77 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sh"]
-09:25:30.667050 exit pid=77 status=3
-09:25:30.667520 fork pid=78 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.668328 exec pid=78 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "kill -TERM $$"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sh"]
-09:25:30.672034 exit pid=78 signal=15
-09:25:30.673623 fork pid=79 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.674362 exec pid=79 ppid=60 uid=0 euid=0 comm="bash" file="/bin/bash" args=["/bin/bash" "-c" "/usr/bin/env true 0<>/dev/tcp/127.0.0.1/4444 1>&0 2>&0"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "bash"]
-09:25:30.678120 fork pid=80 ppid=79 uid=0 euid=0 comm="bash" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.679510 exec pid=80 ppid=79 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444] lineage=["init" "capture.sh" "bash" "env"]
-09:25:30.679510 alert incident=1 change=opened severity=high rule=R1 name=direct-shell pid=80 ppid=79 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444] peer=127.0.0.1:4444 lineage=["init" "capture.sh" "bash" "env"] why=["standard input and output are a TCP socket connected to 127.0.0.1 port 4444"]
-09:25:30.681622 exec pid=80 ppid=79 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] stdio=[tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444] lineage=["init" "capture.sh" "bash" "true"]
-09:25:30.682866 exit pid=80 status=0
-09:25:30.683280 exit pid=79 status=0
-09:25:30.684162 fork pid=81 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.685054 exec pid=81 ppid=60 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.2"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sleep"]
-09:25:30.888272 exit pid=81 status=0
-09:25:30.890323 fork pid=82 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.891267 exec pid=82 ppid=60 uid=0 euid=0 comm="rmdir" file="/usr/bin/rmdir" args=["rmdir" "/sys/fs/cgroup/demo"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "rmdir"]
-09:25:30.892603 cgroup_gone id=24
-09:25:30.892686 exit pid=82 status=0
-09:25:30.893308 fork pid=83 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
-09:25:30.893912 exec pid=83 ppid=60 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.5"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sleep"]
-09:25:31.396273 exit pid=83 status=0
+10:04:46.403363 cgroup id=1 path="/" existing
+10:04:46.403430 snapshot pid=1 ppid=0 uid=0 euid=0 comm="init" exe="/oldroot/init" stdio=[console console console]
+10:04:46.403435 snapshot pid=2 ppid=0 uid=0 euid=0 comm="kthreadd" kernel-thread
+10:04:46.403441 snapshot pid=3 ppid=2 uid=0 euid=0 comm="pool_workqueue_" kernel-thread
+10:04:46.403448 snapshot pid=4 ppid=2 uid=0 euid=0 comm="kworker/R-kvfre" kernel-thread
+10:04:46.403453 snapshot pid=5 ppid=2 uid=0 euid=0 comm="kworker/R-rcu_g" kernel-thread
+10:04:46.403458 snapshot pid=6 ppid=2 uid=0 euid=0 comm="kworker/R-sync_" kernel-thread
+10:04:46.403460 snapshot pid=7 ppid=2 uid=0 euid=0 comm="kworker/R-slub_" kernel-thread
+10:04:46.403462 snapshot pid=8 ppid=2 uid=0 euid=0 comm="kworker/R-netns" kernel-thread
+10:04:46.403466 snapshot pid=9 ppid=2 uid=0 euid=0 comm="kworker/R-quota" kernel-thread
+10:04:46.403467 snapshot pid=10 ppid=2 uid=0 euid=0 comm="kworker/0:0" kernel-thread
+10:04:46.403469 snapshot pid=11 ppid=2 uid=0 euid=0 comm="kworker/0:1" kernel-thread
+10:04:46.403471 snapshot pid=12 ppid=2 uid=0 euid=0 comm="kworker/0:0H" kernel-thread
+10:04:46.403482 snapshot pid=13 ppid=2 uid=0 euid=0 comm="kworker/u8:0" kernel-thread
+10:04:46.403484 snapshot pid=14 ppid=2 uid=0 euid=0 comm="kworker/R-mm_pe" kernel-thread
+10:04:46.403486 snapshot pid=15 ppid=2 uid=0 euid=0 comm="rcu_tasks_kthre" kernel-thread
+10:04:46.403487 snapshot pid=16 ppid=2 uid=0 euid=0 comm="rcu_tasks_rude_" kernel-thread
+10:04:46.403489 snapshot pid=17 ppid=2 uid=0 euid=0 comm="rcu_tasks_trace" kernel-thread
+10:04:46.403490 snapshot pid=18 ppid=2 uid=0 euid=0 comm="ksoftirqd/0" kernel-thread
+10:04:46.403496 snapshot pid=19 ppid=2 uid=0 euid=0 comm="rcu_preempt" kernel-thread
+10:04:46.403498 snapshot pid=20 ppid=2 uid=0 euid=0 comm="rcu_exp_par_gp_" kernel-thread
+10:04:46.403499 snapshot pid=21 ppid=2 uid=0 euid=0 comm="rcu_exp_gp_kthr" kernel-thread
+10:04:46.403501 snapshot pid=22 ppid=2 uid=0 euid=0 comm="migration/0" kernel-thread
+10:04:46.403502 snapshot pid=23 ppid=2 uid=0 euid=0 comm="cpuhp/0" kernel-thread
+10:04:46.403504 snapshot pid=24 ppid=2 uid=0 euid=0 comm="cpuhp/1" kernel-thread
+10:04:46.403505 snapshot pid=25 ppid=2 uid=0 euid=0 comm="migration/1" kernel-thread
+10:04:46.403507 snapshot pid=26 ppid=2 uid=0 euid=0 comm="ksoftirqd/1" kernel-thread
+10:04:46.403510 snapshot pid=27 ppid=2 uid=0 euid=0 comm="kworker/1:0" kernel-thread
+10:04:46.403512 snapshot pid=28 ppid=2 uid=0 euid=0 comm="kworker/1:0H" kernel-thread
+10:04:46.403513 snapshot pid=29 ppid=2 uid=0 euid=0 comm="kdevtmpfs" kernel-thread
+10:04:46.403515 snapshot pid=30 ppid=2 uid=0 euid=0 comm="kworker/R-inet_" kernel-thread
+10:04:46.403517 snapshot pid=31 ppid=2 uid=0 euid=0 comm="kauditd" kernel-thread
+10:04:46.403518 snapshot pid=32 ppid=2 uid=0 euid=0 comm="kworker/u8:1" kernel-thread
+10:04:46.403520 snapshot pid=33 ppid=2 uid=0 euid=0 comm="oom_reaper" kernel-thread
+10:04:46.403521 snapshot pid=34 ppid=2 uid=0 euid=0 comm="kworker/u8:2" kernel-thread
+10:04:46.403523 snapshot pid=35 ppid=2 uid=0 euid=0 comm="kworker/R-write" kernel-thread
+10:04:46.403525 snapshot pid=36 ppid=2 uid=0 euid=0 comm="kcompactd0" kernel-thread
+10:04:46.403526 snapshot pid=37 ppid=2 uid=0 euid=0 comm="kworker/R-kbloc" kernel-thread
+10:04:46.403528 snapshot pid=38 ppid=2 uid=0 euid=0 comm="irq/9-acpi" kernel-thread
+10:04:46.403529 snapshot pid=39 ppid=2 uid=0 euid=0 comm="kworker/1:1" kernel-thread
+10:04:46.403531 snapshot pid=40 ppid=2 uid=0 euid=0 comm="kworker/R-ib-co" kernel-thread
+10:04:46.403535 snapshot pid=41 ppid=2 uid=0 euid=0 comm="kworker/u9:0" kernel-thread
+10:04:46.403536 snapshot pid=42 ppid=2 uid=0 euid=0 comm="kworker/R-ib-co" kernel-thread
+10:04:46.403538 snapshot pid=43 ppid=2 uid=0 euid=0 comm="kworker/R-ib_mc" kernel-thread
+10:04:46.403539 snapshot pid=44 ppid=2 uid=0 euid=0 comm="kworker/R-ib_nl" kernel-thread
+10:04:46.403540 snapshot pid=45 ppid=2 uid=0 euid=0 comm="kworker/1:1H" kernel-thread
+10:04:46.403542 snapshot pid=46 ppid=2 uid=0 euid=0 comm="kswapd0" kernel-thread
+10:04:46.403543 snapshot pid=47 ppid=2 uid=0 euid=0 comm="kworker/R-acpi_" kernel-thread
+10:04:46.403544 snapshot pid=48 ppid=2 uid=0 euid=0 comm="kworker/0:1H" kernel-thread
+10:04:46.403546 snapshot pid=49 ppid=2 uid=0 euid=0 comm="hwrng" kernel-thread
+10:04:46.403547 snapshot pid=50 ppid=2 uid=0 euid=0 comm="kworker/R-iw_cm" kernel-thread
+10:04:46.403548 snapshot pid=51 ppid=2 uid=0 euid=0 comm="kworker/R-rdma_" kernel-thread
+10:04:46.403550 snapshot pid=52 ppid=2 uid=0 euid=0 comm="kworker/R-mld" kernel-thread
+10:04:46.403551 snapshot pid=53 ppid=2 uid=0 euid=0 comm="kworker/R-ipv6_" kernel-thread
+10:04:46.403552 snapshot pid=54 ppid=2 uid=0 euid=0 comm="kworker/R-kstrp" kernel-thread
+10:04:46.403555 snapshot pid=60 ppid=1 uid=0 euid=0 comm="capture.sh" exe="/usr/bin/bash" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:46.403559 snapshot pid=63 ppid=60 uid=0 euid=0 comm="python3" exe="/usr/bin/python3.14" stdio=[null chr(249:2) chr(249:2)]
+10:04:46.403561 snapshot pid=64 ppid=60 uid=0 euid=0 comm="shellwatch" exe="/tmp/shellwatch" stdio=[null chr(249:2) chr(249:2)]
+10:04:46.403564 snapshot pid=68 ppid=60 uid=0 euid=0 comm="sleep" exe="/usr/bin/sleep" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.314061 exit pid=68 status=0
+10:04:47.314874 fork pid=71 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.316370 exec pid=71 ppid=60 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "ls"]
+10:04:47.320983 exit pid=71 status=0
+10:04:47.321519 fork pid=72 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.322720 exec pid=72 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "sh"]
+10:04:47.328927 fork pid=73 ppid=72 uid=0 euid=0 comm="sh" stdio=[chr(249:2) null chr(249:2)]
+10:04:47.330002 exec pid=73 ppid=72 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "sh" "uname"]
+10:04:47.332646 exit pid=73 status=0
+10:04:47.335225 exec pid=72 ppid=60 uid=0 euid=0 comm="id" file="/usr/bin/id" args=["id" "-u"] stdio=[chr(249:2) null chr(249:2)] lineage=["init" "capture.sh" "id"]
+10:04:47.337291 exit pid=72 status=0
+10:04:47.339140 fork pid=74 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.340199 exec pid=74 ppid=60 uid=0 euid=0 comm="mkdir" file="/usr/bin/mkdir" args=["mkdir" "/sys/fs/cgroup/demo"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "mkdir"]
+10:04:47.344980 cgroup id=24 path="/demo"
+10:04:47.345129 exit pid=74 status=0
+10:04:47.345687 fork pid=75 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.346898 exec pid=75 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "echo $$ > /sys/fs/cgroup/demo/cgroup.procs; exec /usr/bin/env true"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sh"]
+10:04:47.362320 exec pid=75 ppid=60 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "env"]
+10:04:47.366578 exec pid=75 ppid=60 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "true"]
+10:04:47.368185 exit pid=75 status=0
+10:04:47.368612 fork pid=76 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.369440 exec pid=76 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sh"]
+10:04:47.375550 exit pid=76 status=3
+10:04:47.376054 fork pid=77 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.376983 exec pid=77 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "kill -TERM $$"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sh"]
+10:04:47.381718 exit pid=77 signal=15
+10:04:47.383219 fork pid=78 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.384221 exec pid=78 ppid=60 uid=0 euid=0 comm="bash" file="/bin/bash" args=["/bin/bash" "-c" "/usr/bin/env true 0<>/dev/tcp/127.0.0.1/4444 1>&0 2>&0"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "bash"]
+10:04:47.389130 fork pid=79 ppid=78 uid=0 euid=0 comm="bash" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.390951 exec pid=79 ppid=78 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[tcp:127.0.0.1:49522->127.0.0.1:4444 tcp:127.0.0.1:49522->127.0.0.1:4444 tcp:127.0.0.1:49522->127.0.0.1:4444] lineage=["init" "capture.sh" "bash" "env"]
+10:04:47.390951 alert incident=1 change=opened severity=high rule=R1 name=direct-shell pid=79 ppid=78 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[tcp:127.0.0.1:49522->127.0.0.1:4444 tcp:127.0.0.1:49522->127.0.0.1:4444 tcp:127.0.0.1:49522->127.0.0.1:4444] peer=127.0.0.1:4444 lineage=["init" "capture.sh" "bash" "env"] why=["standard input and output are a TCP socket connected to 127.0.0.1 port 4444"]
+10:04:47.393498 exec pid=79 ppid=78 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] stdio=[tcp:127.0.0.1:49522->127.0.0.1:4444 tcp:127.0.0.1:49522->127.0.0.1:4444 tcp:127.0.0.1:49522->127.0.0.1:4444] lineage=["init" "capture.sh" "bash" "true"]
+10:04:47.395021 exit pid=79 status=0
+10:04:47.395516 exit pid=78 status=0
+10:04:47.396570 fork pid=80 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.397567 exec pid=80 ppid=60 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.2"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sleep"]
+10:04:47.600681 exit pid=80 status=0
+10:04:47.602630 fork pid=82 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.647315 exec pid=82 ppid=60 uid=0 euid=0 comm="rmdir" file="/usr/bin/rmdir" args=["rmdir" "/sys/fs/cgroup/demo"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "rmdir"]
+10:04:47.649380 cgroup_gone id=24
+10:04:47.649521 exit pid=82 status=0
+10:04:47.650352 fork pid=83 ppid=60 uid=0 euid=0 comm="capture.sh" stdio=[chr(249:2) chr(249:2) chr(249:2)]
+10:04:47.651221 exec pid=83 ppid=60 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.5"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "sleep"]
+10:04:48.154392 exit pid=83 status=0

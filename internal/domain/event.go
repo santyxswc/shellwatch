@@ -131,8 +131,12 @@ type Process struct {
 	// Comm is the short task name the kernel keeps, at most 15 bytes.
 	Comm string
 	// Exe identifies the file the process is running. It is zero for a kernel
-	// thread.
+	// thread. For a script it is the interpreter.
 	Exe FileID
+	// ExeOwner is the user id that owns that file and ExeMode its mode bits,
+	// set-user-ID and set-group-ID included.
+	ExeOwner uint32
+	ExeMode  uint32
 	// KernelThread is set for a thread of the kernel itself.
 	KernelThread bool
 	// CgroupID identifies the control group, in the unified hierarchy, that
@@ -164,10 +168,6 @@ type Exec struct {
 	// ArgsTruncated is set when the arguments did not fit in the record; the
 	// last element may then be cut short.
 	ArgsTruncated bool
-	// ExeOwner is the user id that owns the file in Process.Exe and ExeMode
-	// its mode bits, set-user-ID and set-group-ID included.
-	ExeOwner uint32
-	ExeMode  uint32
 }
 
 // Fork is a new process, described as it was when the kernel finished creating

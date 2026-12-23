@@ -65,6 +65,8 @@ func wireTask(comm string, flags uint32) shellwatchSwTask {
 		Proc:     shellwatchSwProcKey{Pid: 42, StartNs: 1000},
 		Parent:   shellwatchSwProcKey{Pid: 7, StartNs: 500},
 		Exe:      shellwatchSwFileId{Dev: 8, Ino: 900},
+		ExeOwner: 33,
+		ExeMode:  0o104755,
 		CgroupId: 77,
 		Uid:      1000,
 		Euid:     1001,
@@ -152,6 +154,8 @@ func wantProcess(comm string, kernelThread bool) domain.Process {
 		EUID:         1001,
 		Comm:         comm,
 		Exe:          domain.FileID{Dev: 8, Ino: 900},
+		ExeOwner:     33,
+		ExeMode:      0o104755,
 		KernelThread: kernelThread,
 		CgroupID:     77,
 		MntNS:        4026531841,
@@ -164,12 +168,10 @@ func wantProcess(comm string, kernelThread bool) domain.Process {
 // marked as used.
 func wireExec(filename, args string, flags uint32) shellwatchSwExecEvent {
 	rec := shellwatchSwExecEvent{
-		Hdr:      wireHdr(shellwatchSwEventKindSW_EVENT_EXEC),
-		Task:     wireTask("ls", 0),
-		ExeOwner: 33,
-		ExeMode:  0o104755,
-		Flags:    flags,
-		ArgsLen:  uint32(len(args)), //nolint:gosec // test arguments are short
+		Hdr:     wireHdr(shellwatchSwEventKindSW_EVENT_EXEC),
+		Task:    wireTask("ls", 0),
+		Flags:   flags,
+		ArgsLen: uint32(len(args)), //nolint:gosec // test arguments are short
 	}
 	fill(rec.Filename[:], filename)
 	fill(rec.Args[:], args)
@@ -217,8 +219,6 @@ func wantExec(filename string, args []string, filenameCut, argsCut bool) domain.
 		FilenameTruncated: filenameCut,
 		Args:              args,
 		ArgsTruncated:     argsCut,
-		ExeOwner:          33,
-		ExeMode:           0o104755,
 	}
 	return ev
 }

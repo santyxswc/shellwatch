@@ -1,0 +1,26 @@
+# Exceptions for shellwatch: programs that are expected to trip a rule.
+#
+# Use it with:  shellwatch run -exceptions /etc/shellwatch/exceptions.yaml
+#
+# The file must belong to root, or to the user the sensor runs as, and nobody
+# else may be able to write to it. The format is described in docs/exceptions.md
+# and docs/exceptions.schema.json.
+version: 1
+
+exceptions:
+  # A TFTP server started by xinetd for every request. xinetd hands it the
+  # socket of the client as standard input, which is what R1 looks for.
+  - id: tftpd-under-xinetd
+    rule: R1
+    reason: xinetd starts in.tftpd with the socket of the client as its standard input
+    executable: /usr/sbin/in.tftpd
+    descends_from: /usr/sbin/xinetd
+
+  # A service that systemd starts once per connection (Accept=yes with
+  # StandardInput=socket). Each connection gets a unit of its own under the
+  # slice, so the control group is given as "everything below the slice".
+  - id: git-daemon-per-connection
+    rule: R1
+    reason: git-daemon@.service is started by systemd on the accepted connection, by design
+    executable: /usr/lib/git-core/git-daemon
+    cgroup: /system.slice/system-git\x2ddaemon.slice/*

@@ -30,6 +30,8 @@ type Options struct {
 	// MaxMembers is the number of processes tied to open incidents. Zero means
 	// 65536.
 	MaxMembers int
+	// Exceptions is what was declared legitimate. It may be nil.
+	Exceptions *Exceptions
 }
 
 // Defaults of Options.
@@ -41,10 +43,14 @@ const (
 // Stats counts what the engine did, so that what its alerts do not show can be
 // reported.
 type Stats struct {
-	// Signals counts the times a rule fired, and Alerts the alerts raised.
-	// Most signals join an incident that already said the same.
+	// Signals counts the times a rule fired on something no exception covers,
+	// and Alerts the alerts raised. Most signals join an incident that already
+	// said the same.
 	Signals uint64
 	Alerts  uint64
+	// Excepted counts the times a rule fired on something an exception
+	// covers. Nothing else is done with those.
+	Excepted uint64
 	// Opened and Closed count incidents. One is closed when the last of its
 	// processes exits.
 	Opened uint64
@@ -78,6 +84,7 @@ type incident struct {
 // runs a hundred commands is one alert, and a hundred signals counted in it.
 type Engine struct {
 	procs        Processes
+	except       *Exceptions
 	maxIncidents int
 	maxMembers   int
 
@@ -101,6 +108,7 @@ func New(procs Processes, opts Options) *Engine {
 	}
 	return &Engine{
 		procs:        procs,
+		except:       opts.Exceptions,
 		maxIncidents: opts.MaxIncidents,
 		maxMembers:   opts.MaxMembers,
 		incidents:    list.New(),
@@ -194,6 +202,10 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string) []Ale
 	}
 	f, ok := directShell(p, program)
 	if !ok {
+		return nil
+	}
+	if _, excepted := e.except.match(f.rule, p, line); excepted {
+		e.stats.Excepted++
 		return nil
 	}
 	e.stats.Signals++

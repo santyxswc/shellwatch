@@ -53,13 +53,36 @@ func (d *decoder) descriptor() domain.Descriptor {
 	}
 }
 
+// file returns one of the files that processes run, the zero one included.
+func (d *decoder) file() domain.FileID {
+	files := []domain.FileID{toolFile, runnerFile, otherFile, {}}
+	return files[d.next(len(files))]
+}
+
 // process returns the facts about a process.
 func (d *decoder) process() domain.Process {
 	names := []string{"", "sh", "nc", "python3"}
+	modes := []uint32{trustedMode, trustedMode, trustedMode, 0o100775}
 	return domain.Process{
 		Key: d.key(), Parent: d.key(), Comm: names[d.next(len(names))], KernelThread: d.next(16) == 1,
+		Exe: d.file(), ExeMode: modes[d.next(len(modes))], CgroupID: uint64(d.next(3)), //nolint:gosec // small numbers
 		Stdio: [3]domain.Descriptor{d.descriptor(), d.descriptor(), d.descriptor()},
 	}
+}
+
+// exceptions returns no set, or one that covers part of what the events can
+// describe.
+func (d *decoder) exceptions(tb testing.TB) *Exceptions {
+	tb.Helper()
+	if d.next(2) == 0 {
+		return nil
+	}
+	return exceptionSet(tb,
+		covering(func(ex *Exception) { ex.ID = "by-cgroup" }),
+		covering(func(ex *Exception) {
+			ex.ID, ex.Cgroup, ex.DescendsFrom = "by-lineage", "", &Image{File: runnerFile}
+		}),
+	)
 }
 
 // event returns a fork, exec, exit or snapshot, at times without its payload.
@@ -112,33 +135,53 @@ func checkEngine(tb testing.TB, e *Engine) {
 }
 
 // drive applies the events that data describes to a sensor, checking it after
-// every step, and returns how many alerts were raised.
-func drive(tb testing.TB, data []byte) int {
+// every step, and returns how many alerts were raised and how many findings
+// exceptions covered.
+func drive(tb testing.TB, data []byte) (raised, excepted int) {
 	tb.Helper()
 	d := &decoder{data: data}
-	s := newSensor(Options{MaxIncidents: 1 + d.next(4), MaxMembers: 1 + d.next(6)})
+	opts := Options{MaxIncidents: 1 + d.next(4), MaxMembers: 1 + d.next(6)}
+	opts.Exceptions = d.exceptions(tb)
+	s := newSensor(opts)
+	// The groups the processes can be in: one below /jobs and one outside it.
+	for id, path := range map[uint64]string{1: "/jobs/a", 2: "/elsewhere"} {
+		s.apply(domain.Event{Kind: domain.KindCgroup, Cgroup: &domain.Cgroup{ID: id, Path: path}})
+	}
 	alerts := 0
 	worst := map[uint64]Severity{}
+	var before Stats
 	for len(d.data) > 0 {
 		for _, a := range s.apply(d.event()) {
 			alerts++
-			before, seen := worst[a.Incident]
+			previous, seen := worst[a.Incident]
 			switch {
 			case a.Change != Opened && a.Change != Escalated, (a.Change == Opened) == seen:
 				tb.Fatalf("change %s of incident %d, seen before %t", a.Change, a.Incident, seen)
-			case a.Severity < SeverityLow || a.Severity > SeverityCritical || a.Severity < before:
-				tb.Fatalf("severity %d of incident %d after %d", a.Severity, a.Incident, before)
+			case a.Severity < SeverityLow || a.Severity > SeverityCritical || a.Severity < previous:
+				tb.Fatalf("severity %d of incident %d after %d", a.Severity, a.Incident, previous)
 			case a.Incident == 0 || a.Incident > s.engine.Stats().Opened:
 				tb.Fatalf("incident %d of %d opened", a.Incident, s.engine.Stats().Opened)
 			}
 			worst[a.Incident] = a.Severity
 		}
 		checkEngine(tb, s.engine)
-		if got := s.engine.Stats(); got.Alerts != uint64(alerts) || got.Signals < got.Alerts { //nolint:gosec // a count
+		got := s.engine.Stats()
+		if got.Alerts != uint64(alerts) || got.Signals < got.Alerts { //nolint:gosec // a count
 			tb.Fatalf("Stats() = %+v after %d alerts", got, alerts)
 		}
+		if got.Signals < before.Signals || got.Excepted < before.Excepted {
+			tb.Fatalf("Stats() = %+v went back from %+v", got, before)
+		}
+		var hits uint64
+		for _, h := range opts.Exceptions.Hits() {
+			hits += h.Count
+		}
+		if hits != got.Excepted {
+			tb.Fatalf("%d findings excepted and %d hits counted", got.Excepted, hits)
+		}
+		before = got
 	}
-	return alerts
+	return alerts, int(before.Excepted) //nolint:gosec // a count
 }
 
 // randomBytes returns n bytes from rng.
@@ -152,12 +195,13 @@ func randomBytes(rng *rand.Rand, n int) []byte {
 
 func TestArbitrarySequencesKeepTheEngineWithinItsBounds(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
-	alerts := 0
+	alerts, excepted := 0, 0
 	for range 200 {
-		alerts += drive(t, randomBytes(rng, 3000))
+		raised, covered := drive(t, randomBytes(rng, 3000))
+		alerts, excepted = alerts+raised, excepted+covered
 	}
-	if alerts < 1000 {
-		t.Errorf("only %d alerts: the sequences are not exercising the engine", alerts)
+	if alerts < 1000 || excepted < 100 {
+		t.Errorf("only %d alerts and %d excepted findings: the sequences are not exercising the engine", alerts, excepted)
 	}
 }
 

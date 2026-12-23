@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/santyxswc/shellwatch/internal/adapters/config"
 	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
+	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -122,12 +125,20 @@ func TestExitCodes(t *testing.T) {
 		{name: "unknown kind with jsonl", args: []string{"replay", "-output", "jsonl", "-show", "bogus", replayFile}, code: exitUsage, stderr: `unknown kind of event "bogus"`},
 		{name: "replay bad output", args: []string{"replay", "-output", "xml", replayFile}, code: exitUsage, stderr: `unknown output format "xml"`},
 		{name: "run with an argument", args: []string{"run", "now"}, code: exitUsage, stderr: "expected 0 argument(s), got 1"},
+		{
+			name: "exceptions with jsonl", args: []string{"run", "-output", "jsonl", "-exceptions", missing},
+			code: exitUsage, stderr: "-exceptions is about alerts, and jsonl output carries none",
+		},
+		{name: "exceptions without a file", args: []string{"run", "-exceptions"}, code: exitUsage, stderr: "flag needs an argument"},
+		{name: "replay takes no exceptions", args: []string{"replay", "-exceptions", missing, replayFile}, code: exitUsage, stderr: "flag provided but not defined"},
+		{name: "record takes no exceptions", args: []string{"record", "-exceptions", missing}, code: exitUsage, stderr: "flag provided but not defined"},
 		{name: "record without -o", args: []string{"record"}, code: exitUsage, stderr: "-o FILE is required"},
 		{name: "replay without a file", args: []string{"replay"}, code: exitUsage, stderr: "expected 1 argument(s), got 0"},
 		{name: "command help", args: []string{"replay", "-h"}, code: exitOK, stderr: "-output"},
 		{name: "version", args: []string{"version"}, code: exitOK, stdout: "shellwatch " + version + "\n"},
 		{name: "version flag", args: []string{"--version"}, code: exitOK, stdout: "shellwatch " + version + "\n"},
 		{name: "help", args: []string{"help"}, code: exitOK, stdout: "Usage:"},
+		{name: "help names the exceptions", args: []string{"help"}, code: exitOK, stdout: "[-exceptions FILE]"},
 		{name: "help flag", args: []string{"-h"}, code: exitOK, stdout: "Usage:"},
 		{name: "replay missing file", args: []string{"replay", missing}, code: exitError, stderr: "missing.jsonl"},
 	}
@@ -557,5 +568,150 @@ func TestOpenLiveFails(t *testing.T) {
 	// A run that could not start must not leave an empty recording behind.
 	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a recording was created although nothing was recorded (err = %v)", err)
+	}
+}
+
+// toolFile is the file of the program that the exceptions of these tests are
+// about.
+var toolFile = domain.FileID{Dev: 8, Ino: 500}
+
+// toolShells returns a fake source with the control group of a service and then
+// the two network shells, the first count of which run the tool in that group.
+func toolShells(count int) *fakeLive {
+	src := networkShells()
+	for i := range src.events[:count] {
+		e := src.events[i].Exec
+		e.Exe, e.ExeMode, e.CgroupID = toolFile, 0o100755, 7
+	}
+	group := domain.Event{
+		Kind:   domain.KindCgroup,
+		Time:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Cgroup: &domain.Cgroup{ID: 7, Path: "/system.slice/tool.service", Existing: true},
+	}
+	src.events = append([]domain.Event{group}, src.events...)
+	return src
+}
+
+// loadedExceptions returns what loading a file gives: an exception for the tool
+// in its service, one that nothing matches and one that was left out.
+func loadedExceptions(t *testing.T) *config.Exceptions {
+	t.Helper()
+	exception := func(id, cgroup string) detect.Exception {
+		return detect.Exception{
+			ID: id, Rule: detect.DirectShell, Reason: "expected",
+			Executable: detect.Image{File: toolFile, Path: "/usr/bin/tool"}, Cgroup: cgroup,
+		}
+	}
+	set, err := detect.NewExceptions([]detect.Exception{
+		exception("tool", "/system.slice/tool.service"),
+		exception("unused", "/elsewhere"),
+	})
+	if err != nil {
+		t.Fatalf("NewExceptions: %v", err)
+	}
+	return &config.Exceptions{
+		Set: set, SHA256: "0123abcd",
+		Skipped: []config.Skipped{{ID: "absent", Why: "executable /usr/bin/\x1b does not exist here"}},
+	}
+}
+
+func TestRunWithExceptionsSaysWhatItLoadedAndWhatItCovered(t *testing.T) {
+	const start = `shellwatch run: 2 exception(s) from "my \"file\".yaml", sha256 0123abcd` + "\n" +
+		`shellwatch run: exception absent left out: "executable /usr/bin/\x1b does not exist here"` + "\n"
+
+	tests := []struct {
+		name    string
+		covered int
+		alerts  int
+		end     string
+	}{
+		{
+			name: "nothing covered", covered: 0, alerts: 2,
+			end: "shellwatch run: 3 event(s), 2 alert(s) in 2 incident(s)\n" +
+				"shellwatch run: exception tool applied 0 time(s)\n",
+		},
+		{
+			name: "one covered", covered: 1, alerts: 1,
+			end: "shellwatch run: 3 event(s), 1 alert(s) in 1 incident(s), 1 signal(s) covered by an exception\n" +
+				"shellwatch run: exception tool applied 1 time(s)\n",
+		},
+		{
+			name: "all covered", covered: 2,
+			end: "shellwatch run: 3 event(s), 0 alert(s) in 0 incident(s), 2 signal(s) covered by an exception\n" +
+				"shellwatch run: exception tool applied 2 time(s)\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDeps(toolShells(tt.covered))
+			loaded := loadedExceptions(t)
+			var asked []string
+			d.loadExceptions = func(path string) (*config.Exceptions, error) {
+				asked = append(asked, path)
+				return loaded, nil
+			}
+
+			code, stdout, stderr := invoke(d, "run", "-exceptions", `my "file".yaml`)
+			if code != exitOK {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			if !slices.Equal(asked, []string{`my "file".yaml`}) {
+				t.Errorf("files loaded = %q", asked)
+			}
+			if want := start + tt.end + "shellwatch run: exception unused applied 0 time(s)\n"; stderr != want {
+				t.Errorf("stderr = %q\nwant     %q", stderr, want)
+			}
+			if got := strings.Count(stdout, " alert incident="); got != tt.alerts {
+				t.Errorf("%d alert lines, want %d: %q", got, tt.alerts, stdout)
+			}
+		})
+	}
+}
+
+func TestRunDoesNotStartWhenTheExceptionsCannotBeLoaded(t *testing.T) {
+	broken := errors.New("the file is empty")
+	d := deps{
+		loc: time.UTC,
+		openLive: func() (liveSource, error) {
+			t.Error("the kernel source was opened")
+			return nil, errors.New("not expected")
+		},
+		loadExceptions: func(string) (*config.Exceptions, error) { return nil, broken },
+	}
+
+	code, stdout, stderr := invoke(d, "run", "-exceptions", "bad.yaml")
+	if code != exitError || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q", code, stdout)
+	}
+	if want := "shellwatch run: the file is empty\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+// A run that never started has nothing to say about what its exceptions did.
+func TestRunThatCannotStartReportsNoExceptionCounts(t *testing.T) {
+	loaded := loadedExceptions(t)
+	d := deps{
+		loc:            time.UTC,
+		openLive:       func() (liveSource, error) { return nil, ebpfsource.ErrPrivileges },
+		loadExceptions: func(string) (*config.Exceptions, error) { return loaded, nil },
+	}
+
+	code, _, stderr := invoke(d, "run", "-exceptions", "file.yaml")
+	if code != exitError {
+		t.Errorf("exit code = %d, want %d", code, exitError)
+	}
+	if strings.Contains(stderr, "applied") {
+		t.Errorf("stderr counts what the exceptions did in a run that did not start: %q", stderr)
+	}
+	if !strings.Contains(stderr, ebpfsource.ErrPrivileges.Error()) {
+		t.Errorf("stderr = %q, want the reason the run did not start", stderr)
+	}
+}
+
+func TestTheRealCommandLoadsExceptionsFromTheFileItIsGiven(t *testing.T) {
+	_, err := liveDeps().loadExceptions(filepath.Join(t.TempDir(), "missing.yaml"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error = %v, want it to wrap %v", err, fs.ErrNotExist)
 	}
 }

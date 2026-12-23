@@ -42,7 +42,14 @@ type watcher struct {
 // watch loads the programs and detaches them when the test ends.
 func watch(t *testing.T) *watcher {
 	t.Helper()
-	src, err := Open(Options{})
+	return watchWith(t, Options{}, nil)
+}
+
+// watchWith is watch with options for the source and with exceptions for the
+// engine, which may be nil.
+func watchWith(t *testing.T, opts Options, except *detect.Exceptions) *watcher {
+	t.Helper()
+	src, err := Open(opts)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -52,7 +59,7 @@ func watch(t *testing.T) *watcher {
 		}
 	})
 	table := proctable.New(proctable.Options{})
-	return &watcher{t: t, src: src, table: table, engine: detect.New(table, detect.Options{})}
+	return &watcher{t: t, src: src, table: table, engine: detect.New(table, detect.Options{Exceptions: except})}
 }
 
 // until reads events until one matches.

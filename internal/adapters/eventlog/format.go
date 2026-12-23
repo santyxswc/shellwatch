@@ -27,7 +27,7 @@ import (
 // Version is the format version written to every line. A reader refuses lines
 // of a version it does not know instead of guessing. The format may still
 // change between releases before 1.0, and the number changes with it.
-const Version = 3
+const Version = 4
 
 // record is one line of a recording. Exactly one payload is present: the one
 // named by Kind.
@@ -51,10 +51,13 @@ type procRec struct {
 	StartNs uint64 `json:"start_ns"`
 }
 
-// fileRec is the recorded form of domain.FileID.
-type fileRec struct {
-	Dev uint32 `json:"dev"`
-	Ino uint64 `json:"ino"`
+// exeRec is the recorded form of the file a process runs: its identity, the
+// user that owns it and its mode bits.
+type exeRec struct {
+	Dev   uint32 `json:"dev"`
+	Ino   uint64 `json:"ino"`
+	Owner uint32 `json:"owner"`
+	Mode  uint32 `json:"mode"`
 }
 
 // processRec is the recorded form of domain.Process.
@@ -64,7 +67,7 @@ type processRec struct {
 	UID          uint32  `json:"uid"`
 	EUID         uint32  `json:"euid"`
 	Comm         text    `json:"comm"`
-	Exe          fileRec `json:"exe"`
+	Exe          exeRec  `json:"exe"`
 	KernelThread bool    `json:"kernel_thread,omitempty"`
 	CgroupID     uint64  `json:"cgroup_id"`
 	MntNS        uint32  `json:"mnt_ns"`
@@ -102,8 +105,6 @@ type execRec struct {
 	FilenameTruncated bool   `json:"filename_truncated,omitempty"`
 	Args              []text `json:"args,omitempty"`
 	ArgsTruncated     bool   `json:"args_truncated,omitempty"`
-	ExeOwner          uint32 `json:"exe_owner"`
-	ExeMode           uint32 `json:"exe_mode"`
 }
 
 // exitRec is the recorded form of domain.Exit.
@@ -245,8 +246,6 @@ func toRecord(ev domain.Event) (record, error) {
 				FilenameTruncated: ev.Exec.FilenameTruncated,
 				Args:              toTexts(ev.Exec.Args),
 				ArgsTruncated:     ev.Exec.ArgsTruncated,
-				ExeOwner:          ev.Exec.ExeOwner,
-				ExeMode:           ev.Exec.ExeMode,
 			}
 		}
 	case domain.KindFork:
@@ -322,8 +321,6 @@ func (rec record) toEvent() (domain.Event, error) {
 				FilenameTruncated: rec.Exec.FilenameTruncated,
 				Args:              fromTexts(rec.Exec.Args),
 				ArgsTruncated:     rec.Exec.ArgsTruncated,
-				ExeOwner:          rec.Exec.ExeOwner,
-				ExeMode:           rec.Exec.ExeMode,
 			}
 		}
 	case domain.KindFork:
@@ -442,7 +439,7 @@ func fromProcess(p domain.Process) processRec {
 		UID:          p.UID,
 		EUID:         p.EUID,
 		Comm:         text(p.Comm),
-		Exe:          fileRec(p.Exe),
+		Exe:          exeRec{Dev: p.Exe.Dev, Ino: p.Exe.Ino, Owner: p.ExeOwner, Mode: p.ExeMode},
 		KernelThread: p.KernelThread,
 		CgroupID:     p.CgroupID,
 		MntNS:        p.MntNS,
@@ -526,7 +523,9 @@ func (p processRec) toProcess() (domain.Process, error) {
 		UID:          p.UID,
 		EUID:         p.EUID,
 		Comm:         string(p.Comm),
-		Exe:          domain.FileID(p.Exe),
+		Exe:          domain.FileID{Dev: p.Exe.Dev, Ino: p.Exe.Ino},
+		ExeOwner:     p.Exe.Owner,
+		ExeMode:      p.Exe.Mode,
 		KernelThread: p.KernelThread,
 		CgroupID:     p.CgroupID,
 		MntNS:        p.MntNS,

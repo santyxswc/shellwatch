@@ -161,10 +161,15 @@ static __always_inline void sw_fill_task(struct sw_task *t, struct task_struct *
 	sw_fill_proc_key(&t->proc, task);
 	sw_fill_proc_key(&t->parent, parent);
 
-	/* A kernel thread has no address space, hence no image. */
+	/*
+	 * A kernel thread has no address space, hence no image. For a script the image is its
+	 * interpreter, the file whose code runs.
+	 */
 	if (exe) {
 		t->exe.ino = BPF_CORE_READ(exe, i_ino);
 		t->exe.dev = BPF_CORE_READ(exe, i_sb, s_dev);
+		t->exe_owner = BPF_CORE_READ(exe, i_uid.val);
+		t->exe_mode = BPF_CORE_READ(exe, i_mode);
 	}
 
 	t->cgroup_id = BPF_CORE_READ(task, cgroups, dfl_cgrp, kn, id);
