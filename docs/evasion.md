@@ -15,7 +15,7 @@ The detection is a statement about state: at the moment a process is created, at
 | Listens instead of connecting out | Alert on the accepted connection | [`python-bind`](../test/corpus/r1/python-bind.sh), [`perl-bind`](../test/corpus/r1/perl-bind.sh), [`c-bind`](../test/corpus/r1/c-bind.sh), [`socat-listen-nofork`](../test/corpus/r1/socat-listen-nofork.sh), [`systemd-socket-activate`](../test/corpus/r1/systemd-socket-activate.sh) |
 | Copies the shell under a name that says nothing | Alert, one level lower: `high` and not `critical`. The name of a program adds a level and never decides | [`renamed-shell`](../test/corpus/r1/renamed-shell.sh) |
 | Forges the name in the arguments, for example that of a kernel thread | Alert, `critical`. The arguments are shown and never trusted | [`fake-argv0`](../test/corpus/r1/fake-argv0.sh) |
-| Uses the shell inside a program that is many programs, as BusyBox is, so that the process is named after that program | Alert, `high`. See [below](#the-name-of-a-process) | [`busybox-own-shell`](../test/corpus/r1/busybox-own-shell.sh) |
+| Has the shell execute itself again through `/proc/self/exe`, so that the kernel names the process `exe` | Alert, `high`. See [below](#the-name-of-a-process) | [`proc-self-exe`](../test/corpus/r1/proc-self-exe.sh) |
 | Runs the shell from memory with `memfd_create`, with no file of it on disk | Alert, `high` | [`python-memfd`](../test/corpus/r1/python-memfd.sh) |
 | Runs the dynamic loader and has it load the shell, so that the program executed is `ld.so` | Alert, `high` | [`ld-so-loader`](../test/corpus/r1/ld-so-loader.sh) |
 | Detaches: new session, background, a parent that exits at once | Alert. The lineage is kept from the events, not from who the parent is now | [`bash-detached`](../test/corpus/r1/bash-detached.sh), [`perl-io-system`](../test/corpus/r1/perl-io-system.sh), [`ruby-spawn`](../test/corpus/r1/ruby-spawn.sh) |
@@ -37,10 +37,10 @@ The second row is the price of reading state at three moments instead of followi
 
 ## The name of a process
 
-The name the kernel keeps for a process comes from the file it executed, and the process can change it at any time. Two things seen while running the corpus show how little it says:
+The name the kernel keeps for a process is the last part of the path it executed, and the process can change it afterwards. It says little, and running the corpus on other machines showed how little:
 
-- A BusyBox built to prefer the programs it carries does not run `sh` when asked to: it executes itself again through `/proc/self/exe`. At that instant the kernel calls the process `exe`. BusyBox then renames itself `sh` with `prctl`, which is what `ps` shows afterwards. The same command, `busybox nc HOST PORT -e sh`, is a process named `sh` with one build of BusyBox and one named `exe` with another.
-- `busybox sh` is a shell in a process named `busybox`.
+- A program executed through `/proc/self/exe` is named `exe`, whatever it is. A shell that executes itself again that way, with the connection on its descriptors, is a shell named `exe`.
+- BusyBox does this on its own. Built to prefer the programs it carries, it does not run `sh` when `busybox nc HOST PORT -e sh` asks for it: it executes itself again through `/proc/self/exe`, and renames itself `sh` afterwards with `prctl`, which is what `ps` shows from then on. The same command is a process named `sh` with one build of BusyBox and one named `exe` with another, and the first run of the corpus on the CI runner differed from the run in the container image for exactly that reason.
 
 This is why the name of the program adds one level to an alert and never decides whether there is one. Every case above is an alert: what changes is `high` or `critical`.
 

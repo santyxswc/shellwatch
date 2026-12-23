@@ -65,7 +65,7 @@ The details follow from the drivers:
 
 `internal/adapters/ebpfsource/detect_kernel_test.go` creates each state with ordinary system calls and harmless programs and checks the alert that comes out of the whole pipeline, on every kernel of the test matrix: a program started on a connection, each combination of roles and its severity, a shell, a listening socket with a local socket next to it, a bound datagram socket, and a process that was already running. `test/replays/direct-shell.jsonl` is a recording of two shells that connect back over the loopback, and replaying it must give the same two alerts.
 
-The cases listed as bad above are in the [evasion matrix](../evasion.md), each with its measured result, and the [attack corpus](../corpus.md) runs 49 techniques against the detection on every kernel of the matrix.
+The cases listed as bad above are in the [evasion matrix](../evasion.md), each with its measured result, and the [attack corpus](../corpus.md) runs 50 techniques against the detection on every kernel of the matrix.
 
 ## Pros and Cons of the Options
 

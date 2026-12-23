@@ -123,17 +123,17 @@ Son los kernels estables de kernel.org que publica [cilium/ci-kernels](https://g
 
 ## Contra qué se probó
 
-La detección se corre contra un [corpus de ataques](docs/corpus.md): 49 formas de conseguir una shell por la red, una por script, tomadas de revshells.com, de GTFOBins y de las formas conocidas de esquivar un sensor como este. El laboratorio hace de otro extremo de cada shell y le hace una pregunta, así que una técnica que en realidad no funciona hace fallar la corrida en vez de contar como detectada.
+La detección se corre contra un [corpus de ataques](docs/corpus.md): 50 formas de conseguir una shell por la red, una por script, tomadas de revshells.com, de GTFOBins y de las formas conocidas de esquivar un sensor como este. El laboratorio hace de otro extremo de cada shell y le hace una pregunta, así que una técnica que en realidad no funciona hace fallar la corrida en vez de contar como detectada.
 
 | | Técnicas | Qué dice el sensor |
 | --- | --- | --- |
-| Una shell o un intérprete con la conexión en sus descriptores: bash, zsh, python, perl, ruby, node, php, socat, busybox, C compilado; reversos y de escucha; TCP, UDP, IPv6 y MPTCP | 31 | alerta |
-| Lo mismo, hecho difícil de ver: renombrado, ejecutado desde memoria, ejecutado a través de `ld.so`, dentro de BusyBox, con el nombre falseado, con llamadas al sistema de 32 bits, con el descriptor pasado desde otro proceso, con un socket en escucha que se conecta después | 8 | alerta |
+| Una shell o un intérprete con la conexión en sus descriptores: bash, zsh, python, perl, ruby, node, php, socat, busybox, C compilado; reversos y de escucha; TCP, UDP, IPv6 y MPTCP | 32 | alerta |
+| Lo mismo, hecho difícil de ver: renombrado, ejecutado desde memoria, ejecutado a través de `ld.so`, vuelto a ejecutar como `/proc/self/exe`, con el nombre falseado, con llamadas al sistema de 32 bits, con el descriptor pasado desde otro proceso, con un socket en escucha que se conecta después | 8 | alerta |
 | Una shell retransmitida: tuberías, un pseudoterminal o un socket local, con otro proceso llevando los bytes | 7 | **nada**, hasta la segunda detección |
 | Un implante que no usa shell | 2 | **nada**, fuera de alcance |
 | Una shell a la que solo se le dan órdenes internas | 1 | **nada** hasta su primer programa |
 
-Las 49 dan el veredicto esperado en cada kernel de la matriz; `make lab` las corre, y también [un flujo de trabajo](.github/workflows/lab.yml), en máquinas virtuales, en el runner y con los ataques dentro de un contenedor. Qué se le escapa al sensor, y por qué, está en [docs/evasion.md](docs/evasion.md).
+Las 50 dan el veredicto esperado en cada kernel de la matriz; `make lab` las corre, y también [un flujo de trabajo](.github/workflows/lab.yml), en máquinas virtuales, en el runner y con los ataques dentro de un contenedor. Qué se le escapa al sensor, y por qué, está en [docs/evasion.md](docs/evasion.md).
 
 ## Hacia dónde va
 

@@ -42,7 +42,7 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`bash-fd-5`](../test/corpus/r1/bash-fd-5.sh) | Sh started with the connection opened as descriptor 5 and copied over 0, 1 and 2. | revshells.com, Bash 5 | connecting out, TCP | alert, critical |
 | [`bash-read-line`](../test/corpus/r1/bash-read-line.sh) | Bash reads lines from the connection through cat and runs each one with its output on the connection. | revshells.com, Bash read line | connecting out, TCP | alert, medium |
 | [`busybox-nc-e`](../test/corpus/r1/busybox-nc-e.sh) | The netcat of BusyBox connects and becomes the shell of the system on the connection. | revshells.com, BusyBox nc -e | connecting out, TCP | alert, critical |
-| [`busybox-own-shell`](../test/corpus/r1/busybox-own-shell.sh) | The netcat of BusyBox connects and becomes the shell that BusyBox carries inside, so the process is named after BusyBox, or exe where it runs itself again, and never after a shell. | docs/evasion.md, a shell inside a program that is many programs | connecting out, TCP | alert, high |
+| [`busybox-sh`](../test/corpus/r1/busybox-sh.sh) | Python connects and becomes the shell that BusyBox carries inside, which is the shell of small systems; the process is named busybox. | revshells.com, Python #1, with the shell of BusyBox | connecting out, TCP | alert, critical |
 | [`c-bind`](../test/corpus/r1/c-bind.sh) | A small compiled program listens, accepts one connection and becomes sh on it. | the classic C bind shell | listening, TCP | alert, critical |
 | [`c-dup2-execve`](../test/corpus/r1/c-dup2-execve.sh) | A small compiled program connects, copies the connection over its standard descriptors and becomes sh. | the classic C reverse shell, revshells.com, C | connecting out, TCP | alert, critical |
 | [`c-int80`](../test/corpus/r1/c-int80.sh) | A 32-bit program with no C library makes every system call through the old int 0x80 gate: socket, connect, dup2 and execve of sh. | a way around sensors that hook the 64-bit system call entry points | connecting out, TCP | alert, critical |
@@ -60,6 +60,7 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`perl-socket-exec`](../test/corpus/r1/perl-socket-exec.sh) | Perl connects, reopens its standard descriptors on the connection and becomes sh. | revshells.com, Perl | connecting out, TCP | alert, critical |
 | [`php-exec-fd3`](../test/corpus/r1/php-exec-fd3.sh) | Php connects and runs sh with its descriptors redirected to descriptor 3, where the connection is expected to be. | revshells.com, PHP exec | connecting out, TCP | alert, critical |
 | [`php-proc-open`](../test/corpus/r1/php-proc-open.sh) | Php starts sh with the connection given as the three standard descriptors of the child. | revshells.com, PHP proc_open | connecting out, TCP | alert, critical |
+| [`proc-self-exe`](../test/corpus/r1/proc-self-exe.sh) | Bash opens the connection and executes itself again through /proc/self/exe with the connection on its descriptors, so the kernel names the process exe and not after a shell. | docs/evasion.md, the name of a process | connecting out, TCP | alert, high |
 | [`python-bind`](../test/corpus/r1/python-bind.sh) | Python listens, accepts one connection and starts sh on it. | revshells.com, Python3 Bind | listening, TCP | alert, critical |
 | [`python-exec`](../test/corpus/r1/python-exec.sh) | Python copies the connection over its own descriptors and becomes sh, with no new process. | GTFOBins, python, reverse shell | connecting out, TCP | alert, critical |
 | [`python-fcntl-dupfd`](../test/corpus/r1/python-fcntl-dupfd.sh) | Python puts the connection on its standard descriptors with fcntl and F_DUPFD, never calling dup2 or dup3, and becomes sh. | a way around sensors that watch dup2 and dup3, applied to the python shell | connecting out, TCP | alert, critical |
@@ -92,16 +93,16 @@ The table is written from the headers of the scripts, and a test fails if it is 
 
 ## What was measured
 
-The 49 techniques: 39 expect an alert and 10 expect nothing. These are the results on a workstation, in a virtual machine on each kernel, on 23 December 2026:
+The 50 techniques: 40 expect an alert and 10 expect nothing. These are the results on a workstation, in a virtual machine on each kernel, on 23 December 2026:
 
 | Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict | Not run |
 | --- | --- | --- | --- | --- |
-| 5.15 | 35 | 10 | 0 | 4 |
-| 6.1 | 34 | 10 | 0 | 5 |
-| 6.6 | 34 | 10 | 0 | 5 |
-| 6.12 | 34 | 10 | 0 | 5 |
-| 6.18 | 34 | 10 | 0 | 5 |
-| 7.3 | 34 | 10 | 0 | 5 |
+| 5.15 | 36 | 10 | 0 | 4 |
+| 6.1 | 35 | 10 | 0 | 5 |
+| 6.6 | 35 | 10 | 0 | 5 |
+| 6.12 | 35 | 10 | 0 | 5 |
+| 6.18 | 35 | 10 | 0 | 5 |
+| 7.3 | 35 | 10 | 0 | 5 |
 
 Not run there: the two techniques of PHP and the two of BusyBox, whose programs that machine does not have, and `listening-then-connected` on the kernels that do not allow it. The Lab workflow has every program, and publishes the table of each of its runs in the summary of the run.
 

