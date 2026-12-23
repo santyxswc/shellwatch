@@ -32,7 +32,21 @@ $ bin/shellwatch replay -output jsonl events.jsonl
 
 Una grabación es JSON Lines con versión de formato, escrita solo en ASCII imprimible, de modo que un nombre de archivo hostil no puede colar en ella una secuencia de escape de terminal ni un carácter que reordene el texto. El lector acepta una línea solo en la forma exacta en que el escritor la produce, y así no queda espacio para que dos herramientas lean la misma línea de forma distinta. `record` nunca escribe a través de una ruta que ya existe. La reproducción pasa por el mismo código que los eventos en vivo, y eso permite probar en CI toda la lógica que está por encima del kernel sin kernel y sin root. Cuando el kernel tuvo que descartar eventos porque el ring buffer estaba lleno, `run` y `record` lo dicen: una salida con huecos no debe parecer completa.
 
-Requisitos para ejecutar: Linux en x86-64, kernel 5.15 o superior con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root.
+Requisitos para ejecutar: Linux en x86-64, kernel 5.15 o superior con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root. `doctor` los comprueba, y con privilegios además carga los programas, sin engancharlos, para demostrar que el verificador de este kernel los acepta:
+
+```console
+$ sudo bin/shellwatch doctor
+[ok]   Architecture             x86-64
+[ok]   Kernel release           "6.12.123" is 5.15 or newer
+[ok]   Kernel BTF               /sys/kernel/btf/vmlinux exists
+[ok]   Capabilities             CAP_SYS_ADMIN is effective
+...
+[ok]   Sensor programs          the kernel verifier accepts them
+
+The sensor can run here.
+```
+
+Termina con estado 1 y nombra la comprobación fallida cuando el sensor no puede correr, de modo que un despliegue pueda negarse a arrancar a ciegas en lugar de descubrirlo después.
 
 ## Cómo está construido
 

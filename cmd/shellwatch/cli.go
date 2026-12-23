@@ -47,6 +47,7 @@ Usage:
   shellwatch run     [-output text|jsonl]          print kernel events as they happen
   shellwatch record  -o FILE                        record kernel events to FILE ("-" for stdout)
   shellwatch replay  [-output text|jsonl] FILE      read a recording ("-" for stdin); needs no privileges
+  shellwatch doctor  [-output text|json]            say whether the sensor can run on this machine, and why not
   shellwatch version
 
 run and record load eBPF programs, which needs CAP_BPF and CAP_PERFMON (or root)
@@ -65,12 +66,15 @@ type deps struct {
 	openLive func() (liveSource, error)
 	// loc is the time zone of the timestamps in text output.
 	loc *time.Location
+	// hostFacts collects what doctor looks at.
+	hostFacts func() (app.HostFacts, error)
 }
 
 // liveDeps returns the dependencies of the real command.
 func liveDeps() deps {
 	return deps{
-		loc: time.Local,
+		loc:       time.Local,
+		hostFacts: liveDoctorFacts,
 		openLive: func() (liveSource, error) {
 			src, err := ebpfsource.Open(ebpfsource.Options{})
 			if err != nil {
@@ -94,6 +98,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) i
 		return cmdRun(ctx, rest, stdout, stderr, d)
 	case "record":
 		return cmdRecord(ctx, rest, stdout, stderr, d)
+	case "doctor":
+		return cmdDoctor(rest, stdout, stderr, d.hostFacts)
 	case "replay":
 		return cmdReplay(ctx, rest, stdout, stderr, d)
 	case "version", "-version", "--version":
