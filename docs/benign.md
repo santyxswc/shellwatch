@@ -38,6 +38,7 @@ This table is written from the headers of the scripts; a test fails when the two
 | [`make-jobs`](../test/corpus/benign/make-jobs.sh) | A build with make running several jobs at once. | nothing | nothing |
 | [`nc-client`](../test/corpus/benign/nc-client.sh) | A request sent with nc from a pipeline, and the answer read back. | nothing | nothing |
 | [`npm-install`](../test/corpus/benign/npm-install.sh) | A project installed with npm, which runs the script the project asks for once it is installed. | nothing | nothing |
+| [`root-by-the-rules`](../test/corpus/benign/root-by-the-rules.sh) | An ordinary user becomes root with a set-user-ID program and is asked for a password by su, and makes a user namespace where it is root; root gives up its privileges for a command. | nothing | nothing |
 | [`rsync-daemon`](../test/corpus/benign/rsync-daemon.sh) | A directory fetched from an rsync daemon, which serves each connection from a process of its own. | nothing | nothing |
 | [`rsync-over-ssh`](../test/corpus/benign/rsync-over-ssh.sh) | A directory synchronised with rsync over ssh. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
 | [`scp-copy`](../test/corpus/benign/scp-copy.sh) | A file copied to another machine with scp. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
@@ -51,13 +52,13 @@ This table is written from the headers of the scripts; a test fails when the two
 
 ## What was measured
 
-The 19 scenarios, as the Lab workflow ran them on 23 December 2026. Each row is one place; the columns count scenarios.
+The 20 scenarios, as the Lab workflow ran them on 23 December 2026. Each row is one place; the columns count scenarios.
 
 | Where | Kernel | Quiet as they are | Alerts by design, none with the exceptions | Any other alert | Not run |
 | --- | --- | --- | --- | --- | --- |
-| Virtual machine | 5.15.221, 6.1.196, 6.6.166, 6.12.123, 6.18.70, 7.3.10 | 8 | 8 | 0 | 3 |
-| The CI runner | 7.0.0-1021-aws | 8 | 9 | 0 | 2 |
-| The CI runner, with the container image | 7.0.0-1024-azure | 10 | 9 | 0 | 0 |
+| Virtual machine | 5.15.221, 6.1.196, 6.6.166, 6.12.123, 6.18.70, 7.3.10 | 9 | 8 | 0 | 3 |
+| The CI runner | 7.0.0-1021-aws | 9 | 9 | 0 | 2 |
+| The CI runner, with the container image | 7.0.0-1024-azure | 11 | 9 | 0 | 0 |
 
 The alerts by design are `high`. The first detection raises one about the program that is handed the connection: `sshd-session` in the eight scenarios that go through sshd, and the program of the echo service. In two of those eight, the login and the script sent to `sh -s`, the second detection raises one more, about the shell that `sshd-session` drives. Four exceptions silence them all: `sshd-session` and `sshd-auth` below `sshd` and the program of the echo service below what starts it, for the first detection, and `sshd-session` below `sshd` as a relay, for the second.
 
@@ -71,6 +72,7 @@ What was not run somewhere cannot be done there, and the scenario says so: the t
 - **A shell that was sent its script and left alone is seen or not by a matter of milliseconds.** When a script is piped to `ssh host sh -s` and the stream is closed, sshd closes its end of the pipe of the shell as soon as it has passed the script on. From then on nobody holds the other end of what the shell reads, and whether the sensor asks before or after is a race. The scenario of the suite keeps the stream open while the work goes on, which is the case that does not depend on it; the exception covers both.
 - **A terminal that nobody drives from the network raises nothing.** The shells of tmux sit on pseudo-terminals as the shell of a login does. The second detection asks who holds the other side, finds a process with no connection, and says nothing. The same goes for the shell that `curl … | sh | tee` starts: what it reads comes from a process with a connection and what it writes goes to one without.
 - **A service that carries the bytes itself raises nothing.** socat with `fork` and an rsync daemon serve each connection from a process of its own that keeps the socket on another descriptor. Only a program that gets the socket as its standard descriptors is a signal.
+- **Becoming root by the rules raises nothing.** A set-user-ID program run by an ordinary user, `su`, a user namespace where that user is root, and every change of user that a login over ssh makes go through the same function of the kernel as an [escalation](escalations.md). The third detection says nothing about any of them, and needs no exception.
 - **Everything else is silent as it is**: a clone over HTTP followed by a build, `make -j`, `npm install` with its script, a client of nc, and building and entering containers with Docker.
 
 ## The exception for sshd
@@ -83,7 +85,7 @@ Not measured here: a machine where logging in moves the session into a control g
 
 ## What this is not
 
-Nineteen scenarios are not a measure of how often the sensor is wrong on a real machine. They are the ordinary things most likely to look like a shell over the network, kept as a test so that a change to the detection that makes one of them loud fails the build. Running the sensor for days on a machine in use is a separate measurement, and it has not been done yet.
+Twenty scenarios are not a measure of how often the sensor is wrong on a real machine. They are the ordinary things most likely to look like a shell over the network, kept as a test so that a change to the detection that makes one of them loud fails the build. Running the sensor for days on a machine in use is a separate measurement, and it has not been done yet.
 
 ## Adding a scenario
 

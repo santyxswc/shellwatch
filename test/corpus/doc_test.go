@@ -17,7 +17,7 @@ import (
 
 // update rewrites the tables in the documentation instead of checking them:
 // go test ./test/corpus/ -run TestDocumented -update
-var update = flag.Bool("update", false, "rewrite the tables in docs/corpus.md and docs/benign.md")
+var update = flag.Bool("update", false, "rewrite the tables in docs/corpus.md, docs/escalations.md and docs/benign.md")
 
 // current checks that the text between two marker lines of a document is the
 // table given, or writes it there when asked to update.
@@ -53,6 +53,14 @@ func TestDocumentedTableIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	current(t, "corpus.md", "corpus", Table(list))
+}
+
+func TestDocumentedEscalationsAreCurrent(t *testing.T) {
+	list, err := Escalations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current(t, "escalations.md", "escalations", EscalationTable(list))
 }
 
 func TestDocumentedScenariosAreCurrent(t *testing.T) {

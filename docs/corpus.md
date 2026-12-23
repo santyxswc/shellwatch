@@ -2,7 +2,7 @@
 
 A detection is worth what it was tried against. The corpus is that: ways of getting a shell over the network, one per script, taken from what attackers actually use ([revshells.com](https://www.revshells.com/), [GTFOBins](https://gtfobins.github.io/), MITRE ATT&CK) and from the list of ways around a sensor like this one. Every script says in its header what the sensor is expected to answer, and the lab runs all of them against the real sensor and checks it.
 
-A technique the sensor misses belongs here as much as one it catches. It is written down with the verdict `none` and the reason, so that what is missed is measured, and stays measured when the code changes. [evasion.md](evasion.md) reads the results from the side of the attacker.
+A technique the sensor misses belongs here as much as one it catches. It is written down with the verdict `none` and the reason, so that what is missed is measured, and stays measured when the code changes. [evasion.md](evasion.md) reads the results from the side of the attacker. Ways of taking privileges are a corpus of their own, in [escalations.md](escalations.md).
 
 ## Running it
 

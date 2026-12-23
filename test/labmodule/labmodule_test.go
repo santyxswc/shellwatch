@@ -1,0 +1,92 @@
+//go:build linux && amd64
+
+/*
+ * @file labmodule_test.go
+ * @brief The module of the lab must refuse every machine but the throwaway ones, and there it must do what it says.
+ * @author Santiago Caicedo
+ */
+
+package labmodule
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// kernelTestsEnv is set by the targets that run tests in a virtual machine.
+const kernelTestsEnv = "SHELLWATCH_KERNEL_TESTS"
+
+func TestTheModuleIsRefusedOutsideAThrowawayMachine(t *testing.T) {
+	if throwaway() == nil {
+		t.Skip("this is a throwaway machine")
+	}
+	dir := t.TempDir()
+	m, err := Load(dir)
+	if m != nil || !errors.Is(err, ErrNotAThrowawayVM) {
+		t.Fatalf("Load = %v, %v; want %v", m, err, ErrNotAThrowawayVM)
+	}
+	left, err := os.ReadDir(dir)
+	if err != nil || len(left) != 0 {
+		t.Errorf("Load left %v behind (%v), want nothing: it must refuse before it builds", left, err)
+	}
+}
+
+func TestEachActGivesWhatItSays(t *testing.T) {
+	if err := throwaway(); err != nil {
+		if os.Getenv(kernelTestsEnv) != "" && os.Geteuid() == 0 {
+			t.Skipf("only in a virtual machine of the tests: %v", err)
+		}
+		t.Skip("needs a virtual machine; run `make test-vm`")
+	}
+	m, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := m.Unload(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	const user = 12345
+	// What the shell sees of itself afterwards, read without starting a
+	// program: the four user ids and the effective capabilities.
+	const show = `while read -r key a b c d; do case $key in Uid:) echo "$a $b $c $d";; CapEff:) echo "$a";; esac; done < /proc/$$/status`
+	none := strings.Repeat("0", 16)
+	for _, tt := range []struct {
+		act, ids string
+		capable  bool
+	}{
+		{act: "", ids: "12345 12345 12345 12345"},
+		{act: ActRoot, ids: "0 0 0 0", capable: true},
+		{act: ActEffective, ids: "12345 0 12345 0"},
+		{act: ActCapabilities, ids: "12345 12345 12345 12345", capable: true},
+		{act: ActOverwrite + " $$", ids: "0 0 0 0"},
+	} {
+		t.Run("act "+tt.act, func(t *testing.T) {
+			script := show
+			if tt.act != "" {
+				script = fmt.Sprintf("echo %s > %s || exit 1; %s", tt.act, Trigger, show)
+			}
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Dir = "/"
+			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: user, Gid: user}}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			ids, caps, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+			if ids != tt.ids || (caps != none) != tt.capable {
+				t.Errorf("ids %q and capabilities %q, want %q and capable = %v", ids, caps, tt.ids, tt.capable)
+			}
+		})
+	}
+	if err := os.WriteFile(Trigger, []byte("nonsense"), 0); !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("an act it does not know gives %v, want %v", err, syscall.EINVAL)
+	}
+}

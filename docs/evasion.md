@@ -1,6 +1,6 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its two detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network, and last the [unearned privilege](#the-unearned-privilege). The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
 
 ## The direct shell
 
@@ -103,6 +103,28 @@ The second detection is about a shell that never holds the connection. It asks t
 | Starts the shell, gives it only built-in commands, and connects the relay later than the first looks | **No alert for up to a minute and a half**, which is the longest time between two looks at a shell that creates no process | `TestAShellRelayedOnOneSideOnlyIsLookedAtAgainAndAgain` |
 
 The first three rows are the price of not walking the tables of open files for every process of every pipeline. The list of who is asked about is made from what the attacker chooses, a name and a command line, and each can be chosen to stay off it. What the list buys is the table above it and a [benign suite](benign.md) that is quiet: a detection that asked about everything would be about every program driven from the network, which is how most services work.
+
+## The unearned privilege
+
+The third detection compares the credentials that the kernel is about to install on a process with the ones it has, and asks whether the kernel's own rules allow the change ([ADR 0012](adr/0012-a-privilege-is-judged-by-the-credentials-it-came-from.md)). The scripts are the [escalations](escalations.md), where a kernel module stands for the exploit.
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Has the kernel install the credentials of init | Alert, `critical` | [`install-root`](../test/corpus/escalations/install-root.sh) |
+| Does it from a user namespace of its own, where the process already holds `CAP_SETUID` and every other capability | Alert, `critical`. The capability counts only where the root of the machine has an id, and no process may go back to the initial namespace | [`install-root-from-a-user-namespace`](../test/corpus/escalations/install-root-from-a-user-namespace.sh) |
+| Changes only the effective id, so that the real one still says who it was | Alert, `critical`. Any of the four user ids counts | [`install-effective-id`](../test/corpus/escalations/install-effective-id.sh) |
+| Takes the capabilities and leaves every id alone | Alert, `critical`. Capabilities grow only in the execution of a program | [`install-capabilities`](../test/corpus/escalations/install-capabilities.sh) |
+| Runs the exploit under the name of a program that becomes root for a living, or from inside one | The name is not looked at. A process that is not root yet is judged by its credentials whatever it runs | `TestAPrivilegeNothingAllowedIsACriticalFinding` |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Writes over the ids of the credentials in use, in kernel memory | **No alert.** Nothing is installed, so there is nothing to compare. A detection that keeps a copy of the credentials is the next to be built | [`overwrite-ids`](../test/corpus/escalations/overwrite-ids.sh) |
+| Has root run a program of its choice: through the path of `modprobe`, or by changing a set-user-ID program in the page cache | **No alert.** Every transition there is one the kernel allows | not measured |
+| Starts from a process that is root already | **No alert.** Root may take any id. Only capabilities it was not permitted would count | not measured |
 
 ## Not an evasion, but worth knowing
 
