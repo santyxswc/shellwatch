@@ -83,7 +83,11 @@ const (
 )
 
 func TestWhichProgramsThatGiveRootAreUntrusted(t *testing.T) {
-	ofUser := func(p *domain.Program) { p.Owner = 1000 }
+	// Without the set-user-ID bit: with it the kernel would have run it as
+	// that user.
+	ofUser := func(p *domain.Program) { p.Owner, p.Mode = 1000, p.Mode&^domain.ModeSetUID }
+	// On a mount that maps ids, where user 1000 on disk is root.
+	mapped := func(p *domain.Program) { p.Owner, p.Group = 1000, 1000 }
 	openToAll := func(p *domain.Program) { p.Mode |= 0o002 }
 	openToGroup := func(p *domain.Program) { p.Group, p.Mode = 50, p.Mode|0o020 }
 	dirOfUser := func(p *domain.Program) { p.DirOwner = 1000 }
@@ -115,6 +119,13 @@ func TestWhichProgramsThatGiveRootAreUntrusted(t *testing.T) {
 			why: "every user can write to " + dir},
 		{name: "in a directory a group can write",
 			program: sound(inDir(groupDir), func(p *domain.Program) { p.DirGroup = 50 })},
+		{name: "of root on a mount that maps ids", program: sound(mapped)},
+		{name: "of root on a mount that maps ids, in a directory of the same", program: sound(mapped, dirOfUser)},
+		{name: "of root on a mount that maps ids, in a directory of another user",
+			program:  sound(mapped, func(p *domain.Program) { p.DirOwner = 2000 }),
+			severity: SeverityHigh, why: dir + " belongs to user 2000, and not to root"},
+		{name: "of root on a mount that maps ids, that every user can write", program: sound(mapped, openToAll),
+			severity: SeverityCritical, why: "every user can write to " + program},
 		{name: "of a user in a directory of a user", program: sound(ofUser, dirOfUser), severity: SeverityCritical,
 			why: program + " belongs to user 1000, and not to root"},
 	}
@@ -161,7 +172,7 @@ func TestOnlyTheCapabilitiesThatLeadToRootMakeAProgramMatter(t *testing.T) {
 }
 
 func TestWhatP4DoesNotLookAt(t *testing.T) {
-	bad := sound(func(p *domain.Program) { p.Owner = 1000 })
+	bad := sound(func(p *domain.Program) { p.Mode |= 0o002 })
 	unknown := executed(user(), user(heldRootIDs), bad)
 	unknown.ProgramUnknown = true
 	notExec := executed(user(), user(heldRootIDs), bad)
@@ -215,7 +226,7 @@ func TestAnUntrustedProgramRaisesAnAlertOfItsOwn(t *testing.T) {
 func TestAChangeThatP1FindsIsRaisedByP4AsWellInOneIncident(t *testing.T) {
 	s := newSensor(Options{})
 	// The real id changes too, which no set-user-ID program does.
-	ev := untrustedEv(kidKey, sound(func(p *domain.Program) { p.Owner = 1000 }))
+	ev := untrustedEv(kidKey, sound(func(p *domain.Program) { p.Mode |= 0o002 }))
 	ev.Creds.New = user(rootIDs)
 	alerts := s.apply(ev)
 	if len(alerts) != 2 {
@@ -232,7 +243,7 @@ func TestAnExceptionForP1DoesNotHideAnUntrustedProgram(t *testing.T) {
 	x := exceptionSet(t, covering(func(ex *Exception) { ex.Rule, ex.Cgroup = UnearnedPrivilege, groupPath }))
 	s := newSensor(Options{Exceptions: x})
 	s.none(t, append(prelude(), seenRunning(kidKey))...)
-	ev := untrustedEv(kidKey, sound(func(p *domain.Program) { p.Owner = 1000 }))
+	ev := untrustedEv(kidKey, sound(func(p *domain.Program) { p.Mode |= 0o002 }))
 	ev.Creds.New = user(rootIDs)
 	got := s.one(t, ev)
 	if got.Rule != UntrustedProgram || !slices.Equal(got.Rules, []Rule{UntrustedProgram}) || x.Hits()[0].Count != 1 {
@@ -242,7 +253,7 @@ func TestAnExceptionForP1DoesNotHideAnUntrustedProgram(t *testing.T) {
 
 func TestAMissedExecutionOfAnUntrustedProgramIsFoundByP4(t *testing.T) {
 	s := newSensor(Options{})
-	ev := untrustedEv(kidKey, sound(func(p *domain.Program) { p.Owner = 1000 }))
+	ev := untrustedEv(kidKey, sound(func(p *domain.Program) { p.Mode |= 0o002 }))
 	ev.Creds.Found = true
 	if got := s.one(t, ev); got.Rule != UntrustedProgram {
 		t.Errorf("alert = %+v, want P4", got)

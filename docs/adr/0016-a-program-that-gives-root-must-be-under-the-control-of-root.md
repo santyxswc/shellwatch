@@ -38,6 +38,8 @@ A system is installed with its programs of this kind owned by root, in directori
 * **`critical`**: the program belongs to somebody other than root, or somebody else can write it. A program of root has no reason to be like that. Writing to a file takes its bit and its capabilities away, so this is not about changing it. It is about who made it.
 * **`high`**: the program is as it should be, and its directory belongs to somebody else, or everybody can write there. It is the shape of a planted copy, but also that of a program that somebody built in their home and gave to root by hand.
 
+On a mount that maps ids a file can belong to root and be written on disk as the file of another user. The kernel runs a set-user-ID program as its owner, so if it runs as root and the disk says somebody else, that is how root is written there, and it is taken as root for the program and for its directory.
+
 A directory that a group can write is not reported. `/usr/local/bin` belongs to the group `staff` on some systems.
 
 **The rule.** It is called `untrusted-program`, or P4. It is checked for every change of credentials, whatever P1 says about it, so an exception for one does not hide the other.
@@ -48,12 +50,14 @@ A directory that a group can write is not reported. `/usr/local/bin` belongs to 
 * Good, because the alert has the path of the program. `program=` is the file to remove.
 * Bad, because a copy that is planted in `/usr/bin` looks like any other program there. To put it there one must be root, and what is needed then is a check of the files of the packages, which other tools do.
 * Bad, because only the nearest directory is looked at. A directory of root made inside one of a user passes.
+* Bad, because a program with capabilities on a mount that maps ids is judged by the owner on disk. Nothing in the record says who that is on the mount.
 * Bad, because a set-user-ID program that is not of root gives the privileges of another user, and that is not looked at.
 * Neutral, because a critical finding cannot be excepted. An exception names a file by its identity, and only files under the control of root have one that can be trusted ([ADR 0009](0009-exceptions-by-file-identity.md)). The way to accept such a program is to give it to root.
 
 ### Confirmation
 
 * `TestAProgramThatGivesRootMustBeUnderTheControlOfRoot` runs programs of several owners, in directories of several kinds, with the bit and with capabilities.
+* `TestASetUserIDProgramOnAMountThatMapsIDsIsReportedWithTheUserItRunsAs` runs one on a mount that maps ids, and nothing may be raised.
 * The [escalations](../escalations.md) `run-planted-program` and `run-capable-program`.
 * The set-user-ID programs of the system in the tests of [ADR 0015](0015-code-with-given-privileges-must-be-of-root.md), about which nothing may be raised.
 

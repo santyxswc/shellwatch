@@ -47,13 +47,20 @@ func untrusted(c *domain.Creds) (finding, bool) {
 		return finding{}, false
 	}
 	p := &c.Program
+	// A set-user-ID program runs as its owner. If that is root and the file
+	// system says somebody else, the mount maps ids, and that somebody is how
+	// root is written there. Only root can make such a mount.
+	var root uint32
+	if p.Mode&domain.ModeSetUID != 0 && p.RunsAs == 0 {
+		root = p.Owner
+	}
 	f := finding{rule: UntrustedProgram, severity: SeverityCritical}
-	why := outsider("that program", p.Owner, p.Group, p.Mode, 0)
+	why := outsider("that program", p.Owner, p.Group, p.Mode, root)
 	if why == "" {
 		f.severity = SeverityHigh
 		// A group that may write there was given that by root, as staff is in
 		// /usr/local on some systems.
-		if why = outsider("the directory that program is in", p.DirOwner, 0, p.DirMode, 0); why == "" {
+		if why = outsider("the directory that program is in", p.DirOwner, 0, p.DirMode, root); why == "" {
 			return finding{}, false
 		}
 	}
