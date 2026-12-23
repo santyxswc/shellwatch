@@ -452,8 +452,10 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 	}
 	if ev.Exec != nil {
 		a.Filename, a.Args, a.ExeName = ev.Exec.Filename, ev.Exec.Args, ev.Exec.ExeName
+		a.FilenameTruncated, a.ArgsTruncated = ev.Exec.FilenameTruncated, ev.Exec.ArgsTruncated
 	}
 	a.Creds, a.Code = ev.Creds, ev.Code
+	a.Helper = ev.Exec != nil && ev.Exec.Helper || ev.Code != nil && ev.Code.Helper
 	if len(line) == 0 {
 		return a
 	}
@@ -468,6 +470,7 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 	case ev.Exec != nil, executing:
 	default:
 		a.Filename, a.Args, a.ExeName = self.Filename, self.Args, self.ExeName
+		a.FilenameTruncated, a.ArgsTruncated = self.FilenameTruncated, self.ArgsTruncated
 	}
 	a.ExePath, a.Cgroup, a.Container = self.ExePath, self.Cgroup, self.ContainerID
 	a.Lineage = make([]Ancestor, len(line))

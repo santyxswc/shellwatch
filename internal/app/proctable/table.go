@@ -92,6 +92,10 @@ type Entry struct {
 	// chosen by the watched process and must be escaped before being shown.
 	Filename string
 	Args     []string
+	// FilenameTruncated and ArgsTruncated say that those did not fit in the
+	// record they came in.
+	FilenameTruncated bool
+	ArgsTruncated     bool
 	// ExeName is the name of the file of the image in its directory, as the
 	// latest exec seen gave it. Unlike Filename it is not what the caller
 	// wrote: a link of another name does not change it.
@@ -140,7 +144,10 @@ type node struct {
 	args     []string
 	exeName  string
 	exePath  string
-	exited   bool
+	// filenameCut and argsCut are set when those did not fit in the record.
+	filenameCut bool
+	argsCut     bool
+	exited      bool
 	// inferred is set when the exit was deduced rather than seen, so that the
 	// exit code is still to be learned.
 	inferred bool
@@ -275,10 +282,14 @@ func (t *Table) Stats() Stats {
 func (t *Table) entry(n *node) Entry {
 	cgroup, container := t.groups.resolve(n.proc.CgroupID)
 	return Entry{
-		Process:     n.proc,
-		Origin:      n.origin,
-		Filename:    n.filename,
-		Args:        slices.Clone(n.args),
+		Process:  n.proc,
+		Origin:   n.origin,
+		Filename: n.filename,
+		Args:     slices.Clone(n.args),
+
+		FilenameTruncated: n.filenameCut,
+		ArgsTruncated:     n.argsCut,
+
 		ExeName:     n.exeName,
 		ExePath:     n.exePath,
 		Cgroup:      cgroup,
@@ -295,8 +306,8 @@ func (t *Table) fork(f *domain.Fork) {
 	n := &node{proc: f.Process, origin: OriginFork}
 	if creator := t.nodes[f.Parent]; creator != nil {
 		// Sharing the slice is safe: no node ever writes into one.
-		n.filename, n.args, n.exePath = creator.filename, creator.args, creator.exePath
-		n.exeName = creator.exeName
+		n.filename, n.args, n.exeName, n.exePath = creator.filename, creator.args, creator.exeName, creator.exePath
+		n.filenameCut, n.argsCut = creator.filenameCut, creator.argsCut
 	}
 	t.insert(n)
 }
@@ -315,7 +326,7 @@ func (t *Table) snapshot(s *domain.Snapshot) {
 		return
 	}
 	// The event belongs to the caller, who may reuse its slice.
-	t.insert(&node{proc: s.Process, origin: OriginSnapshot, exePath: s.ExePath, args: slices.Clone(s.Args)})
+	t.insert(&node{proc: s.Process, origin: OriginSnapshot, exePath: s.ExePath, args: slices.Clone(s.Args), argsCut: s.ArgsTruncated})
 }
 
 func (t *Table) exec(e *domain.Exec) {
@@ -338,7 +349,10 @@ func (t *Table) exec(e *domain.Exec) {
 	args := slices.Clone(e.Args)
 
 	if n == nil {
-		t.insert(&node{proc: e.Process, origin: OriginExec, filename: e.Filename, args: args, exeName: e.ExeName, exePath: exePath})
+		t.insert(&node{
+			proc: e.Process, origin: OriginExec, filename: e.Filename, args: args, exeName: e.ExeName, exePath: exePath,
+			filenameCut: e.FilenameTruncated, argsCut: e.ArgsTruncated,
+		})
 		return
 	}
 	if old := n.proc.CgroupID; old != e.CgroupID {
@@ -349,6 +363,7 @@ func (t *Table) exec(e *domain.Exec) {
 	n.proc = e.Process
 	n.proc.Parent = creator
 	n.filename, n.args, n.exeName, n.exePath = e.Filename, args, e.ExeName, exePath
+	n.filenameCut, n.argsCut = e.FilenameTruncated, e.ArgsTruncated
 	if !n.exited {
 		t.alive.push(&n.queued)
 	}

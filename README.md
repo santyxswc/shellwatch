@@ -38,6 +38,8 @@ Some programs are in one of those states by design: a service that inetd or syst
 $ sudo bin/shellwatch run -exceptions /etc/shellwatch/exceptions.yaml
 ```
 
+For the tools that collect logs, `-output ecs` writes each alert as a line of JSON with the field names of the Elastic Common Schema: the process and its parent, the file, both ends of the connection, the rule and the technique of MITRE ATT&CK. [docs/alerts.md](docs/alerts.md)
+
 Live, the sensor is quiet until something is wrong. `-show` adds the events it is working from:
 
 ```console
@@ -188,7 +190,6 @@ Alongside the detections: the [evasion matrix](docs/evasion.md), which grows wit
 - What the kernel is set up to start by itself is read when the sensor starts. After a change of `core_pattern`, as the installation of a crash handler makes, the sensor has to be started again. [docs/evasion.md](docs/evasion.md#the-unexpected-helper)
 - An exploit that changes a program of root in the page cache is not seen: every change of credentials there is one the kernel allows. One that writes over its own credentials in kernel memory is seen when it creates a process, runs a program or ends, not at the instant it does it. [docs/evasion.md](docs/evasion.md#the-unearned-privilege)
 - Foreign code is seen when it is in a file: a library, a program or a script that is executed. Machine code injected into a process, and a script that an interpreter opens by itself, are not seen. [docs/evasion.md](docs/evasion.md#the-foreign-code)
-- Alerts are printed as text. A machine-readable output for them is not there yet.
 - The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.
 - The arguments of processes that were already running when the sensor started are read from `/proc`, where the process itself can rewrite them, and only their first 512 bytes.
 - Descriptors 0, 1 and 2 are read when a process is created, when it executes and when the sensor starts. One that changes in between is not seen until the next of those moments, so a program that puts a socket on its own descriptors and never creates a process is not detected until it runs its first program. [docs/evasion.md](docs/evasion.md)

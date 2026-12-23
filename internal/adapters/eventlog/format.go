@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"net/netip"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/santyxswc/shellwatch/internal/adapters/asciijson"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -317,39 +317,9 @@ type rawText struct {
 // MarshalJSON implements json.Marshaler.
 func (t text) MarshalJSON() ([]byte, error) {
 	if utf8.ValidString(string(t)) {
-		return appendASCIIString(make([]byte, 0, len(t)+2), string(t)), nil
+		return asciijson.AppendString(make([]byte, 0, len(t)+2), string(t)), nil
 	}
 	return marshalPlain(rawText{B64: base64.StdEncoding.EncodeToString([]byte(t))})
-}
-
-// appendASCIIString appends s, which must be valid UTF-8, as a JSON string
-// made only of printable ASCII characters.
-func appendASCIIString(dst []byte, s string) []byte {
-	const hex = "0123456789abcdef"
-	escape := func(dst []byte, u rune) []byte {
-		return append(dst, '\\', 'u', hex[u>>12&0xf], hex[u>>8&0xf], hex[u>>4&0xf], hex[u&0xf])
-	}
-	dst = append(dst, '"')
-	for _, r := range s {
-		switch {
-		case r == '"' || r == '\\':
-			dst = append(dst, '\\', byte(r))
-		case r >= 0x20 && r < 0x7f:
-			dst = append(dst, byte(r))
-		case r == '\n':
-			dst = append(dst, '\\', 'n')
-		case r == '\r':
-			dst = append(dst, '\\', 'r')
-		case r == '\t':
-			dst = append(dst, '\\', 't')
-		case r < 0x10000:
-			dst = escape(dst, r)
-		default:
-			hi, lo := utf16.EncodeRune(r)
-			dst = escape(escape(dst, hi), lo)
-		}
-	}
-	return append(dst, '"')
 }
 
 // marshalPlain encodes v like json.Marshal but leaves <, > and & as they are:

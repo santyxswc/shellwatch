@@ -10,7 +10,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/santyxswc/shellwatch/internal/adapters/config"
 	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
+	"github.com/santyxswc/shellwatch/internal/adapters/ecs"
 	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
@@ -43,6 +46,10 @@ const (
 	relayFile           = "../../test/replays/relayed-shell.jsonl"
 	relayOutput         = "../../test/replays/relayed-shell.txt"
 	relayOutputHoldings = "../../test/replays/relayed-shell.holdings.txt"
+
+	// The same two recordings as alerts for other tools.
+	shellOutputECS = "../../test/replays/direct-shell.ecs.jsonl"
+	relayOutputECS = "../../test/replays/relayed-shell.ecs.jsonl"
 )
 
 // fakeLive is a kernel source that yields its events and then fails with end.
@@ -94,7 +101,13 @@ func testDeps(src *fakeLive) deps {
 	return deps{
 		loc:      time.UTC,
 		openLive: func() (liveSource, error) { return src, nil },
+		origin:   testOrigin,
 	}
+}
+
+// testOrigin is a machine and a run of the tests.
+func testOrigin() ecs.Origin {
+	return ecs.Origin{Version: "9.9.9", Run: "RUN1", Hostname: "lab-01", BootID: "boot-1"}
 }
 
 // invoke runs the command line and returns its exit code and output.
@@ -127,14 +140,14 @@ func TestExitCodes(t *testing.T) {
 		{name: "no arguments", code: exitUsage, stderr: "Usage:"},
 		{name: "unknown command", args: []string{"watch"}, code: exitUsage, stderr: `unknown command "watch"`},
 		{name: "unknown flag", args: []string{"run", "-x"}, code: exitUsage, stderr: "flag provided but not defined"},
-		{name: "run bad output", args: []string{"run", "-output", "xml"}, code: exitUsage, stderr: `unknown output format "xml"`},
+		{name: "run bad output", args: []string{"run", "-output", "xml"}, code: exitUsage, stderr: `unknown output format "xml" (want text, ecs or jsonl)`},
 		{name: "run unknown kind", args: []string{"run", "-show", "exec,open"}, code: exitUsage, stderr: `unknown kind of event "open"`},
 		{name: "replay unknown kind", args: []string{"replay", "-show", "ptrace", replayFile}, code: exitUsage, stderr: `unknown kind of event "ptrace"`},
 		{name: "replay empty show", args: []string{"replay", "-show", "", replayFile}, code: exitUsage, stderr: `unknown kind of event ""`},
 		{name: "replay trailing comma", args: []string{"replay", "-show", "exec,", replayFile}, code: exitUsage, stderr: `unknown kind of event ""`},
 		{name: "replay all in a list", args: []string{"replay", "-show", "exec,all", replayFile}, code: exitUsage, stderr: `unknown kind of event "all"`},
 		{name: "unknown kind with jsonl", args: []string{"replay", "-output", "jsonl", "-show", "bogus", replayFile}, code: exitUsage, stderr: `unknown kind of event "bogus"`},
-		{name: "replay bad output", args: []string{"replay", "-output", "xml", replayFile}, code: exitUsage, stderr: `unknown output format "xml"`},
+		{name: "replay bad output", args: []string{"replay", "-output", "xml", replayFile}, code: exitUsage, stderr: `unknown output format "xml" (want text, ecs or jsonl)`},
 		{name: "run with an argument", args: []string{"run", "now"}, code: exitUsage, stderr: "expected 0 argument(s), got 1"},
 		{
 			name: "exceptions with jsonl", args: []string{"run", "-output", "jsonl", "-exceptions", missing},
@@ -156,7 +169,8 @@ func TestExitCodes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := deps{
-				loc: time.UTC,
+				loc:    time.UTC,
+				origin: testOrigin,
 				openLive: func() (liveSource, error) {
 					t.Error("the kernel source was opened")
 					return nil, errors.New("not expected")
@@ -204,6 +218,9 @@ func TestReplay(t *testing.T) {
 			want: replayFile,
 		},
 		{name: "jsonl", args: []string{"replay", "-output", "jsonl", replayFile}, want: replayFile},
+		{name: "ecs of reverse shells", args: []string{"replay", "-output", "ecs", shellFile}, want: shellOutputECS},
+		{name: "ecs of a relayed shell", args: []string{"replay", "-output", "ecs", relayFile}, want: relayOutputECS},
+		{name: "ecs whatever is shown", args: []string{"replay", "-output", "ecs", "-show", "all", shellFile}, want: shellOutputECS},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -565,6 +582,7 @@ func TestLiveProblems(t *testing.T) {
 func TestOpenLiveFails(t *testing.T) {
 	d := deps{
 		loc:      time.UTC,
+		origin:   testOrigin,
 		openLive: func() (liveSource, error) { return nil, ebpfsource.ErrPrivileges },
 	}
 	out := filepath.Join(t.TempDir(), "out.jsonl")
@@ -685,7 +703,8 @@ func TestRunWithExceptionsSaysWhatItLoadedAndWhatItCovered(t *testing.T) {
 func TestRunDoesNotStartWhenTheExceptionsCannotBeLoaded(t *testing.T) {
 	broken := errors.New("the file is empty")
 	d := deps{
-		loc: time.UTC,
+		loc:    time.UTC,
+		origin: testOrigin,
 		openLive: func() (liveSource, error) {
 			t.Error("the kernel source was opened")
 			return nil, errors.New("not expected")
@@ -707,6 +726,7 @@ func TestRunThatCannotStartReportsNoExceptionCounts(t *testing.T) {
 	loaded := loadedExceptions(t)
 	d := deps{
 		loc:            time.UTC,
+		origin:         testOrigin,
 		openLive:       func() (liveSource, error) { return nil, ebpfsource.ErrPrivileges },
 		loadExceptions: func(string) (*config.Exceptions, error) { return loaded, nil },
 	}
@@ -777,6 +797,71 @@ func TestTheLiveCommandsPassTheQuestionsToTheSource(t *testing.T) {
 				t.Errorf("events written = %q, want the execution and the answer", stdout)
 			}
 		})
+	}
+}
+
+// objects reads each line of an output as a JSON object.
+func objects(t *testing.T, output string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for line := range strings.Lines(output) {
+		var object map[string]any
+		if err := json.Unmarshal([]byte(line), &object); err != nil {
+			t.Fatalf("not JSON: %v: %q", err, line)
+		}
+		out = append(out, object)
+	}
+	return out
+}
+
+func TestRunWritesAlertsForOtherToolsWithTheMachineAndTheRun(t *testing.T) {
+	src := networkShells()
+	src.events = append(src.events, everyKind().events...)
+	code, stdout, stderr := invoke(testDeps(src), "run", "-output", "ecs")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+	if want := "shellwatch run: 9 event(s), 2 alert(s) in 2 incident(s)\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	lines := objects(t, stdout)
+	// Two alerts and the loss: the other events are not written.
+	if len(lines) != 3 {
+		t.Fatalf("%d lines, want 3: %s", len(lines), stdout)
+	}
+	for i, line := range lines {
+		id := fmt.Sprintf("RUN1-%d", i+1)
+		event, _ := line["event"].(map[string]any)
+		host, _ := json.Marshal(line["host"])
+		agent, _ := json.Marshal(line["agent"])
+		if event["id"] != id || string(host) != `{"boot":{"id":"boot-1"},"hostname":"lab-01"}` ||
+			string(agent) != `{"ephemeral_id":"RUN1","type":"shellwatch","version":"9.9.9"}` {
+			t.Errorf("line %d: id %v, host %s, agent %s", i+1, event["id"], host, agent)
+		}
+	}
+}
+
+func TestRunWithExceptionsWritesAlertsForOtherTools(t *testing.T) {
+	d := testDeps(toolShells(1))
+	loaded := loadedExceptions(t)
+	d.loadExceptions = func(string) (*config.Exceptions, error) { return loaded, nil }
+
+	code, stdout, stderr := invoke(d, "run", "-output", "ecs", "-exceptions", "file.yaml")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+	if got := objects(t, stdout); len(got) != 1 {
+		t.Errorf("%d alerts, want the one that is not covered: %s", len(got), stdout)
+	}
+	if !strings.Contains(stderr, "exception tool applied 1 time(s)") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func TestEveryRunOfTheRealCommandHasAnIDOfItsOwn(t *testing.T) {
+	first, second := liveDeps().origin(), liveDeps().origin()
+	if first.Run == "" || first.Run == second.Run || first.Version != version {
+		t.Errorf("origins = %+v and %+v", first, second)
 	}
 }
 

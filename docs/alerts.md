@@ -1,0 +1,58 @@
+# Alerts for other tools
+
+`-output ecs` writes the alerts as JSON Lines: one object per line on standard output, with the field names of the [Elastic Common Schema](https://www.elastic.co/docs/reference/ecs) 9.6.0. It is meant for a program that collects logs. The reasons are in [ADR 0018](adr/0018-alerts-for-other-tools-use-the-elastic-common-schema.md).
+
+```console
+$ sudo shellwatch run -output ecs -exceptions /etc/shellwatch/exceptions.yaml >> /var/log/shellwatch.json
+$ shellwatch replay -output ecs recording.jsonl     # the same alerts from a recording, with no privileges
+```
+
+An alert is written when an incident opens and again when it gets worse, as in the text output. Everything is printable ASCII. What the watched system chose, such as a name or an argument, cannot do anything to the terminal of whoever looks at it.
+
+## Fields of the schema
+
+| Field | What it holds |
+| --- | --- |
+| `@timestamp` | When the kernel saw it |
+| `event.kind` | `alert`, or `event` for a loss |
+| `event.dataset` | `shellwatch.alert` or `shellwatch.loss` |
+| `event.action` | `incident-opened`, `incident-escalated` or `events-lost` |
+| `event.category`, `event.type` | `intrusion_detection` and `process`, and `info`. A loss has none |
+| `event.severity` | 21 for low, 47 for medium, 73 for high and 99 for critical: the highest of the incident so far, not only of this rule. A loss has 47 |
+| `event.reason`, `message` | What was seen, in words |
+| `event.id`, `event.sequence` | An id that no other alert has, and the number of the line in this run. A replay writes no id: sending the same recording twice gives every alert twice |
+| `rule.id`, `rule.name`, `rule.description` | The rule that raised it: `R1`, `direct-shell`. `event.code` is the same as `rule.id` |
+| `threat.technique.id`, `threat.technique.subtechnique.id` | The techniques of MITRE ATT&CK that the rule stands for |
+| `process.*` | The process that the alert is about, as it was at that instant. `entity_id` is unique across machines and boots; in a replay, only within the recording |
+| `process.executable` | The path that was executed. For a link or a script it is that of the link or the script, and `shellwatch.image` is the name of the file it led to. For a process that was there before the sensor it is the path of the image. It is missing when the path was relative or did not fit, and when the alert came in the middle of an execution: `shellwatch.program` is what was being executed then |
+| `process.user.id`, `process.real_user.id` | Its effective and its real user. In an alert about credentials (P1, P2 and P4) they are the ones it has after the change |
+| `user.id`, `user.effective.id` | The real user of the process, and the one it acts as. In an alert about credentials, the real one is from before the change and the effective one from after it: who it was, and who it became |
+| `process.parent.*` | The process that created it |
+| `file.*` | The code that somebody other than root controls in an alert of P3 or P5, and the program that gave the privileges in one of P4. A path that starts with `.../` has lost its beginning |
+| `source.*`, `destination.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
+| `network.transport`, `network.type` | `tcp`, `udp`, `mptcp` or `sctp`, and `ipv4` or `ipv6` |
+| `container.id` | The container of the process |
+| `host.hostname`, `host.boot.id`, `agent.*` | The machine, its boot, and the version and the run of the sensor. A replay does not know the machine |
+
+## Fields of the sensor
+
+| Field | What it holds |
+| --- | --- |
+| `shellwatch.severity` | `low`, `medium`, `high` or `critical`: the highest of the incident so far |
+| `shellwatch.incident.*` | The number of the incident in this run, `opened` or `escalated`, every rule it has tripped, how many signals it has, and the process it started with |
+| `shellwatch.reasons` | The parts of `event.reason` |
+| `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine |
+| `shellwatch.relays` | The processes that carry the bytes between a shell and the network, with the connection of each |
+| `shellwatch.credentials` | The credentials before and after a change, and the capabilities that were gained |
+| `shellwatch.program` | The program whose execution changed the credentials |
+| `shellwatch.stdio` | What descriptors 0, 1 and 2 were |
+| `shellwatch.file`, `shellwatch.image` | The path that was executed, as it was given, and the name of the file it led to |
+| `shellwatch.file_truncated`, `shellwatch.args_truncated` | The path, or the arguments, did not fit. `process.args` and `process.command_line` are then not complete, and there is no `process.args_count`. A rule that looks for something that is *not* in the arguments has to look at this field as well: whoever is watched can make them as long as they like |
+| `shellwatch.started_by_kernel` | Nobody asked for the program. The kernel started it |
+| `shellwatch.trigger` | The kind of event that the rule was checked on |
+| `shellwatch.cgroup` | The control group of the process |
+| `shellwatch.lost` | How many events of each kind were lost |
+
+## Losses
+
+When the sensor could not see something it writes a line about it, with `event.dataset` set to `shellwatch.loss`. Alert on that one as well: between two of those lines, no alert does not mean that nothing happened.

@@ -655,3 +655,41 @@ func TestAHelpersEventChangesNothingAndIsMalformedWithoutItsPayload(t *testing.T
 		t.Errorf("Malformed = %d without payload, want 1", got)
 	}
 }
+
+func TestWhatDidNotFitFollowsTheProgramAProcessRuns(t *testing.T) {
+	cutExec := func(k domain.ProcKey, filename, args bool) domain.Event {
+		ev := execEv(k, initKey, "/bin/bash", "bash")
+		ev.Exec.FilenameTruncated, ev.Exec.ArgsTruncated = filename, args
+		return ev
+	}
+	cutSnapshot := snapEv(shKey, initKey, "/bin/bash")
+	cutSnapshot.Snapshot.ArgsTruncated = true
+
+	tests := []struct {
+		name           string
+		events         []domain.Event
+		of             domain.ProcKey
+		filename, args bool
+	}{
+		{name: "a whole execution", events: []domain.Event{cutExec(shKey, false, false)}, of: shKey},
+		{name: "a cut filename", events: []domain.Event{cutExec(shKey, true, false)}, of: shKey, filename: true},
+		{name: "cut arguments", events: []domain.Event{cutExec(shKey, false, true)}, of: shKey, args: true},
+		{name: "a process seen before", events: []domain.Event{forkEv(shKey, initKey), cutExec(shKey, true, true)},
+			of: shKey, filename: true, args: true},
+		{name: "a child", events: []domain.Event{cutExec(shKey, true, true), forkEv(kidKey, shKey)},
+			of: kidKey, filename: true, args: true},
+		{name: "a later execution", events: []domain.Event{cutExec(shKey, true, true), cutExec(shKey, false, false)},
+			of: shKey},
+		{name: "a process already running", events: []domain.Event{cutSnapshot}, of: shKey, args: true},
+		{name: "a child of one", events: []domain.Event{cutSnapshot, forkEv(kidKey, shKey)}, of: kidKey, args: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := must(t, run(Options{}, tt.events...), tt.of)
+			if got.FilenameTruncated != tt.filename || got.ArgsTruncated != tt.args {
+				t.Errorf("filename cut %t and arguments cut %t, want %t and %t",
+					got.FilenameTruncated, got.ArgsTruncated, tt.filename, tt.args)
+			}
+		})
+	}
+}

@@ -413,3 +413,26 @@ func TestAlertLineShowsTheFileOfCode(t *testing.T) {
 		})
 	}
 }
+
+func TestAlertLineMarksWhatDidNotFit(t *testing.T) {
+	tests := []struct {
+		name            string
+		filename, args  bool
+		image, contains string
+	}{
+		{name: "nothing", contains: ` file="/usr/bin/bash" args=["bash" "-i"] stdio=`},
+		{name: "the filename", filename: true, contains: ` file="/usr/bin/bash" (truncated) args=["bash" "-i"] stdio=`},
+		{name: "the arguments", args: true, contains: ` file="/usr/bin/bash" args=["bash" "-i"] (truncated) stdio=`},
+		{name: "both, with the name of the image", filename: true, args: true, image: "dash",
+			contains: ` file="/usr/bin/bash" (truncated) image="dash" args=["bash" "-i"] (truncated) stdio=`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sampleAlert()
+			a.FilenameTruncated, a.ArgsTruncated, a.ExeName = tt.filename, tt.args, tt.image
+			if got := printed(t, a); !strings.Contains(got, tt.contains) {
+				t.Errorf("line = %q\nwant it to hold %q", got, tt.contains)
+			}
+		})
+	}
+}
