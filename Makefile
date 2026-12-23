@@ -1,0 +1,73 @@
+# @file Makefile
+# @brief Developer entry points: build, tests, the kernel matrix and the pinned regeneration of the BPF object.
+# @author Santiago Caicedo
+
+SHELL := /bin/sh
+
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
+# Kernel integration tests run inside a throwaway VM booted by vimto.
+VIMTO_VERSION ?= v0.5.0
+VIMTO ?= bin/vimto
+KERNEL ?= 6.12
+KERNEL_IMAGE ?= ghcr.io/cilium/ci-kernels:$(KERNEL)
+KERNEL_PKGS := ./internal/adapters/ebpfsource/
+
+# The kernel object is compiled and formatted only with the pinned builder image.
+BUILDER_IMAGE ?= shellwatch-builder
+BPF_SOURCES := $(wildcard bpf/*.c bpf/*.h)
+GENERATED_DIR := internal/adapters/ebpfsource
+IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
+	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
+	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
+
+.PHONY: all build test test-vm test-host-root builder generate check-generate lint lint-go lint-c fmt-c
+
+all: build
+
+## build: static binary in bin/shellwatch
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/shellwatch ./cmd/shellwatch
+
+## test: unit tests; needs neither root nor a kernel
+test:
+	go test -race ./...
+
+bin/vimto:
+	GOBIN="$(CURDIR)/bin" CGO_ENABLED=0 go install github.com/go-vimto/vimto@$(VIMTO_VERSION)
+
+## test-vm: kernel integration tests in a VM, e.g. make test-vm KERNEL=5.15
+test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v $(KERNEL_PKGS)
+
+## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners)
+test-host-root:
+	go test -c -o bin/ebpfsource.test $(KERNEL_PKGS)
+	sudo SHELLWATCH_KERNEL_TESTS=1 bin/ebpfsource.test -test.v -test.count=1
+
+builder:
+	docker build -q -t $(BUILDER_IMAGE) build
+
+## generate: rebuild the BPF object and its Go bindings inside the builder image
+generate: builder
+	go mod download
+	$(IN_BUILDER) go generate ./...
+
+## check-generate: fail if the committed generated files differ from a fresh build
+check-generate: generate
+	@test -z "$$(git status --porcelain -- $(GENERATED_DIR))" || { \
+		echo "generated files are stale; run 'make generate' and commit the result:"; \
+		git status --short -- $(GENERATED_DIR); exit 1; }
+
+lint: lint-go lint-c
+
+lint-go:
+	golangci-lint run
+
+## lint-c: check the formatting of the BPF sources with the pinned clang-format
+lint-c: builder
+	$(IN_BUILDER) clang-format --dry-run -Werror $(BPF_SOURCES)
+
+## fmt-c: format the BPF sources in place
+fmt-c: builder
+	$(IN_BUILDER) clang-format -i $(BPF_SOURCES)
