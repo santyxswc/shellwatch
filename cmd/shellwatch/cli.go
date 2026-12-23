@@ -400,8 +400,8 @@ func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSi
 	return exitOK
 }
 
-// reportLosses tells the operator when the kernel dropped records: output with
-// holes in it must not look complete.
+// reportLosses tells the operator when events were lost: output with holes in
+// it must not look complete.
 func reportLosses(src liveSource, stderr io.Writer) {
 	lost, err := src.Lost()
 	if err != nil {
@@ -416,7 +416,7 @@ func reportLosses(src liveSource, stderr io.Writer) {
 		parts = append(parts, fmt.Sprintf("%d %s", n, kind))
 	}
 	sort.Strings(parts)
-	fmt.Fprintf(stderr, "shellwatch: WARNING: the kernel dropped events because the ring was full: %s\n",
+	fmt.Fprintf(stderr, "shellwatch: WARNING: events were lost, because the ring was full or the kernel skipped a hook: %s\n",
 		strings.Join(parts, ", "))
 }
 

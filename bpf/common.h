@@ -38,7 +38,10 @@ struct {
 	__uint(max_entries, 4 * 1024 * 1024);
 } sw_events SEC(".maps");
 
-/* Records dropped because the ring was full, by kind. A sensor has to know when it is blind. */
+/*
+ * Records that were not sent, by kind: the ring was full, or the kernel skipped the hook. A sensor
+ * has to know when it is blind.
+ */
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, SW_EVENT_KIND_MAX);
@@ -46,7 +49,7 @@ struct {
 	__type(value, __u64);
 } sw_lost SEC(".maps");
 
-/* sw_count_lost notes one dropped record of the given kind. */
+/* sw_count_lost notes one record of the given kind that was not sent. */
 static __always_inline void sw_count_lost(__u32 kind)
 {
 	__u64 *n = bpf_map_lookup_elem(&sw_lost, &kind);
@@ -63,14 +66,6 @@ static __always_inline void sw_fill_proc_key(struct sw_proc_key *key, struct tas
 	key->_pad = 0;
 }
 
-/*
- * sw_fill_task writes what is reported about the process task belongs to. The caller must have
- * zeroed t.
- *
- * Every field is read with a probe read instead of a direct dereference. Direct access is faster,
- * but what the verifier allows for pointers reached through RCU changed between kernel versions;
- * this form is accepted unchanged from 5.15 on.
- */
 /*
  * sw_fill_sock describes the socket behind file. The caller has checked that the inode is a socket
  * of sockfs, where private_data is the socket; comparing its back pointer makes sure of it before
@@ -155,6 +150,14 @@ static __always_inline void sw_fill_stdio(struct sw_fd *out, struct task_struct 
 	sw_fill_fd(&out[2], files[2]);
 }
 
+/*
+ * sw_fill_task writes what is reported about the process task belongs to. The caller must have
+ * zeroed t.
+ *
+ * Every field is read with a probe read instead of a direct dereference. Direct access is faster,
+ * but what the verifier allows for pointers reached through RCU changed between kernel versions;
+ * this form is accepted unchanged from 5.15 on.
+ */
 static __always_inline void sw_fill_task(struct sw_task *t, struct task_struct *task)
 {
 	struct task_struct *parent = BPF_CORE_READ(task, real_parent);

@@ -53,14 +53,14 @@ The same can happen to the hook that notes down the program, which ADR 0012 has 
 * Bad, because it is found late. A process that writes over its credentials and lives for hours without creating a process, executing a program or changing its credentials is reported when it ends. Whatever it did as root meanwhile was not announced.
 * Bad, because what a task had when the sensor started is trusted.
 * Bad, because the note is in kernel memory too. An exploit that can write anywhere can write there, or detach the programs, if it knows about the sensor.
-* Bad, because a hook that is skipped at the end of a process is a comparison that is not made. On the kernel of the matrix that preempts the most, 7.3, with 16 processes at a time on two CPUs, that happened to at most 27 of the ends of some thousands of processes in one run. On the other five it did not happen.
+* Bad, because a hook that is skipped at the end of a process is a comparison that is not made. How often that happens, and what is done about it, is in [ADR 0014](0014-every-hook-is-attached-twice-and-checked.md).
 * Bad, because every creation and end of a task now reads its credentials, each execution runs a third program, and each task takes a note of 144 bytes. The cost of the hooks is to be measured with the rest.
 * Bad, because the group ids and the security modules are left out of what makes another object suspicious.
 
 ### Confirmation
 
 * The [escalations](../escalations.md) run four ways of changing credentials with nobody told, with a kernel module, on every kernel of the matrix.
-* `TestManyChangesAtOnceAreNotTakenForTampering` has 16 processes at a time make 1200 legitimate changes, on every kernel of the matrix, and checks that none raises an alert. On 7.3 the kernel skips some of the hooks while it runs, and some changes are found late.
+* `TestManyProcessesAtOnceAreReportedOnceEach` has 16 processes at a time make 1200 legitimate changes, on every kernel of the matrix, and checks that none raises an alert. On 7.3 the kernel skips some of the hooks while it runs, and some changes are found late.
 * `TestAHookThatIsSkippedRaisesNothingAboutASetUserIDProgram` detaches each of the three hooks in turn between two executions of a process. `TestAMissedInstallationIsJudgedByWhatTheExecutionPrepared` rewrites the note of a live process, and checks that the same credentials are excused when the execution prepared them and are not when it did not.
 * `internal/app/detect/tampered_test.go` checks the rule from hand-made events.
 * The [benign suite](../benign.md) and the attack corpus run next to it and raise nothing by this rule.

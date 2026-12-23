@@ -104,8 +104,10 @@ static __always_inline bool sw_gains(const struct sw_cred *old, const struct sw_
 
 /* What is remembered about a task for as long as it lives. */
 struct sw_task_note {
-	/* The credentials it is known to have, and the address of the object they are in. */
+	/* The credentials it is known to have, the address of the object they are in, and that of
+	 * the ones they took the place of, if they were seen to. */
 	__u64 cred;
+	__u64 replaced;
 	struct sw_cred known;
 	/* What the last execution prepared: the address of the credentials, until they are seen
 	 * to be installed, and the program they are for, once that is settled. */
@@ -152,6 +154,7 @@ static __always_inline void sw_remember(struct sw_task_note *note, const struct 
 					const struct sw_cred *value)
 {
 	note->cred = (__u64)cred;
+	note->replaced = 0;
 	note->known = *value;
 }
 
@@ -304,14 +307,13 @@ int BPF_PROG(sw_exec_creds, struct linux_binprm *bprm, const struct file *file)
 }
 
 /*
- * sw_creds runs when the kernel is about to install new credentials on the current task, which
+ * sw_on_creds runs when the kernel is about to install new credentials on the current task, which
  * is the one path the kernel itself takes to change them: the set*id calls, capset, the execution
  * of any program. The old ones are still in place, so both are read here, at the same instant.
  *
  * Most changes give something up, or change nothing that matters here, and are not sent.
  */
-SEC("fentry/commit_creds")
-int BPF_PROG(sw_creds, struct cred *new)
+static __always_inline int sw_on_creds(struct cred *new)
 {
 	struct task_struct *task = bpf_get_current_task_btf();
 	const struct cred *old = BPF_CORE_READ(task, real_cred);
@@ -325,9 +327,16 @@ int BPF_PROG(sw_creds, struct cred *new)
 
 	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (note) {
+		/*
+		 * The other copy of this hook was here first. Both addresses are compared: that of
+		 * the new object alone may be the one of an older one, long gone.
+		 */
+		if (note->cred == (__u64) new && note->replaced == (__u64)old)
+			return 0;
 		/* What it had must be what it was given. */
 		sw_check(note, task, old, &before);
 		sw_remember(note, new, &after);
+		note->replaced = (__u64)old;
 	}
 	if (!sw_gains(&before, &after))
 		goto out;
@@ -356,6 +365,19 @@ out:
 	if (note && note->exec_cred == (__u64) new)
 		note->exec_cred = SW_EXEC_INSTALLED;
 	return 0;
+}
+
+/* The two copies of the hook. Why there are two is said at sw_fork, in lifecycle.bpf.h. */
+SEC("fentry/commit_creds")
+int BPF_PROG(sw_creds, struct cred *new)
+{
+	return sw_on_creds(new);
+}
+
+SEC("fentry/commit_creds")
+int BPF_PROG(sw_creds_spare, struct cred *new)
+{
+	return sw_on_creds(new);
 }
 
 #endif /* SHELLWATCH_CREDS_BPF_H */

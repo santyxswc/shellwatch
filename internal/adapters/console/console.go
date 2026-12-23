@@ -211,15 +211,14 @@ func process(p domain.Process) string {
 	return fmt.Sprintf("pid=%d ppid=%d uid=%d euid=%d comm=%s", p.Key.PID, p.Parent.PID, p.UID, p.EUID, quote(p.Comm))
 }
 
-// losses says how many records of each kind the kernel dropped, in a fixed
-// order.
+// losses says how many events of each kind were not reported, in a fixed order.
 func losses(l *domain.Loss) string {
 	parts := make([]string, 0, len(l.Lost))
 	for kind, n := range l.Lost {
 		parts = append(parts, fmt.Sprintf("%s=%d", kind, n))
 	}
 	slices.Sort(parts)
-	return "the kernel dropped records: " + strings.Join(parts, " ")
+	return "events were lost: " + strings.Join(parts, " ")
 }
 
 // holdings sums up the answer to a question about who holds what. The open

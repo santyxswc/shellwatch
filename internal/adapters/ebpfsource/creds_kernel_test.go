@@ -16,10 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -382,97 +379,6 @@ func TestAUserNamespaceThatHasTheRootOfTheMachineIsReportedAsSuch(t *testing.T) 
 	}
 }
 
-// The kernel skips a tracing program that is already running on the same CPU,
-// so some changes of credentials can go unseen when many processes make them
-// at once. They are noticed later, as credentials that nobody installed, and
-// none may raise an alert.
-func TestManyChangesAtOnceAreNotTakenForTampering(t *testing.T) {
-	requireKernel(t)
-	setuid := publicTrue(t)
-	if err := os.Chmod(setuid, 0o755|os.ModeSetuid); err != nil {
-		t.Fatal(err)
-	}
-	self := launcher(t)
-	w := watch(t)
-
-	const workers, rounds = 16, 100
-	var group sync.WaitGroup
-	for n := range workers {
-		group.Go(func() {
-			for i := range rounds {
-				cmd := asNobody(exec.Command(setuid))
-				if act := []string{"", actDrop, actRestore, actCapable}[(n+i)%4]; act != "" {
-					cmd = exec.Command(self)
-					cmd.Env = append(os.Environ(), credsEnv+"="+act)
-				}
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Errorf("%s: %v: %s", cmd.Path, err, out)
-				}
-			}
-		})
-	}
-	// The end of one more process, started after all the others are over, says
-	// that everything before it has been read.
-	var last atomic.Int64
-	go func() {
-		group.Wait()
-		cmd := exec.Command("true")
-		if err := cmd.Start(); err != nil {
-			t.Errorf("run the marker: %v", err)
-			return
-		}
-		last.Store(int64(cmd.Process.Pid))
-		_ = cmd.Wait()
-	}()
-
-	// The events are read while the processes run, or the ring would fill up.
-	changes, late, ended := 0, 0, make(map[uint32]bool)
-	w.until("exit of the marker", func(ev domain.Event) bool {
-		switch ev.Kind {
-		case domain.KindCreds:
-			changes++
-			// The hook was skipped, and the change noticed afterwards.
-			if ev.Creds.Found {
-				late++
-			}
-			if ev.Creds.InPlace {
-				t.Errorf("a change was taken for credentials written over: %+v", ev.Creds)
-			}
-		case domain.KindFork:
-			delete(ended, ev.Fork.Key.PID)
-		case domain.KindExit:
-			ended[ev.Exit.Proc.PID] = true
-		default:
-		}
-		marker := last.Load()
-		return marker != 0 && ended[pidOf(int(marker))]
-	})
-	if want := workers * rounds * 3 / 4; changes < want*9/10 {
-		t.Errorf("%d changes of credentials reported, want about %d", changes, want)
-	}
-	t.Logf("%d changes reported of the %d made, %d of them late", changes, workers*rounds*3/4, late)
-	for name, prog := range map[string]*ebpf.Program{
-		"sched_process_fork":            w.src.objs.SwFork,
-		"sched_process_exec":            w.src.objs.SwExec,
-		"sched_process_exit":            w.src.objs.SwExit,
-		"security_bprm_creds_for_exec":  w.src.objs.SwExecPrepares,
-		"security_bprm_creds_from_file": w.src.objs.SwExecCreds,
-		"commit_creds":                  w.src.objs.SwCreds,
-	} {
-		stats, err := prog.Stats()
-		if err != nil {
-			t.Errorf("read how often %s was skipped: %v", name, err)
-		} else if stats.RecursionMisses != 0 {
-			t.Logf("the kernel skipped %s %d times", name, stats.RecursionMisses)
-		}
-	}
-	for _, a := range w.alerts {
-		if a.Rule == detect.UnearnedPrivilege || a.Rule == detect.TamperedCredentials {
-			t.Errorf("%s about %s: %q", a.Rule, a.Process.Comm, a.Reasons)
-		}
-	}
-}
-
 // The process executes two programs, and the second has the set-user-ID bit:
 // what is noted down about the first must not be taken for the second.
 func TestAHookThatIsSkippedRaisesNothingAboutASetUserIDProgram(t *testing.T) {
@@ -527,32 +433,6 @@ func TestAHookThatIsSkippedRaisesNothingAboutASetUserIDProgram(t *testing.T) {
 			}
 		})
 	}
-}
-
-// detach takes one program off its hook, which is what the process under test
-// would see if the kernel skipped it.
-func detach(t *testing.T, src *Source, prog *ebpf.Program) {
-	t.Helper()
-	info, err := prog.Info()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, _ := info.ID()
-	for i, l := range src.links {
-		about, err := l.Info()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if about.Program != id {
-			continue
-		}
-		if err := l.Close(); err != nil {
-			t.Fatal(err)
-		}
-		src.links = slices.Delete(src.links, i, i+1)
-		return
-	}
-	t.Fatalf("%s is not attached", info.Name)
 }
 
 // Nothing can make the kernel skip a program on purpose, so the note that it

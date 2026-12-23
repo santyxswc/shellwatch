@@ -535,7 +535,7 @@ func TestLiveProblems(t *testing.T) {
 			name:   "lost events",
 			change: func(f *fakeLive) { f.lost = map[domain.Kind]uint64{domain.KindExec: 3} },
 			code:   exitOK,
-			stderr: "shellwatch: WARNING: the kernel dropped events because the ring was full: 3 exec\n",
+			stderr: "shellwatch: WARNING: events were lost, because the ring was full or the kernel skipped a hook: 3 exec\n",
 		},
 		{
 			name:   "loss counters unreadable",
