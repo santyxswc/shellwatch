@@ -24,17 +24,24 @@ import (
 )
 
 // Version is the format version written to every line. A reader refuses lines
-// of a version it does not know instead of guessing.
-const Version = 1
+// of a version it does not know instead of guessing. The format may still
+// change between releases before 1.0, and the number changes with it.
+const Version = 2
 
 // record is one line of a recording. Exactly one payload is present: the one
 // named by Kind.
 type record struct {
-	V      int       `json:"v"`
-	Kind   string    `json:"kind"`
-	BootNs uint64    `json:"boot_ns"`
-	Time   time.Time `json:"time"`
-	Exec   *execRec  `json:"exec,omitempty"`
+	V          int               `json:"v"`
+	Kind       string            `json:"kind"`
+	BootNs     uint64            `json:"boot_ns"`
+	Time       time.Time         `json:"time"`
+	Exec       *execRec          `json:"exec,omitempty"`
+	Fork       *processRec       `json:"fork,omitempty"`
+	Exit       *exitRec          `json:"exit,omitempty"`
+	Snapshot   *snapshotRec      `json:"snapshot,omitempty"`
+	Cgroup     *cgroupRec        `json:"cgroup,omitempty"`
+	CgroupGone *cgroupGoneRec    `json:"cgroup_gone,omitempty"`
+	Loss       map[string]uint64 `json:"loss,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -43,15 +50,60 @@ type procRec struct {
 	StartNs uint64 `json:"start_ns"`
 }
 
+// fileRec is the recorded form of domain.FileID.
+type fileRec struct {
+	Dev uint32 `json:"dev"`
+	Ino uint64 `json:"ino"`
+}
+
+// processRec is the recorded form of domain.Process.
+type processRec struct {
+	Proc         procRec `json:"proc"`
+	Parent       procRec `json:"parent"`
+	UID          uint32  `json:"uid"`
+	EUID         uint32  `json:"euid"`
+	Comm         text    `json:"comm"`
+	Exe          fileRec `json:"exe"`
+	KernelThread bool    `json:"kernel_thread,omitempty"`
+	CgroupID     uint64  `json:"cgroup_id"`
+	MntNS        uint32  `json:"mnt_ns"`
+	PidNS        uint32  `json:"pid_ns"`
+}
+
 // execRec is the recorded form of domain.Exec.
 type execRec struct {
-	Proc              procRec `json:"proc"`
-	Parent            procRec `json:"parent"`
-	UID               uint32  `json:"uid"`
-	EUID              uint32  `json:"euid"`
-	Comm              text    `json:"comm"`
-	Filename          text    `json:"filename"`
-	FilenameTruncated bool    `json:"filename_truncated,omitempty"`
+	processRec
+	Filename          text   `json:"filename"`
+	FilenameTruncated bool   `json:"filename_truncated,omitempty"`
+	Args              []text `json:"args,omitempty"`
+	ArgsTruncated     bool   `json:"args_truncated,omitempty"`
+	ExeOwner          uint32 `json:"exe_owner"`
+	ExeMode           uint32 `json:"exe_mode"`
+}
+
+// exitRec is the recorded form of domain.Exit.
+type exitRec struct {
+	Proc procRec `json:"proc"`
+	Code uint32  `json:"code"`
+}
+
+// snapshotRec is the recorded form of domain.Snapshot.
+type snapshotRec struct {
+	processRec
+	ExePath text `json:"exe_path"`
+}
+
+// cgroupRec is the recorded form of domain.Cgroup.
+type cgroupRec struct {
+	ID            uint64 `json:"id"`
+	Path          text   `json:"path"`
+	PathTruncated bool   `json:"path_truncated,omitempty"`
+	Existing      bool   `json:"existing,omitempty"`
+}
+
+// cgroupGoneRec is the recorded form of domain.CgroupGone.
+type cgroupGoneRec struct {
+	ID uint64 `json:"id"`
 }
 
 // text is a byte string that came from the kernel, chosen by whatever process
@@ -147,25 +199,70 @@ func (t *text) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// errNoPayload is returned for an event that lacks the payload its kind names.
+var errNoPayload = errors.New("event without the payload of its kind")
+
 // toRecord converts an event to its recorded form.
 func toRecord(ev domain.Event) (record, error) {
 	rec := record{V: Version, Kind: ev.Kind.String(), BootNs: ev.BootNs, Time: ev.Time.UTC()}
+	missing := false
 	switch ev.Kind {
 	case domain.KindExec:
-		if ev.Exec == nil {
-			return record{}, errors.New("exec event without its payload")
+		if missing = ev.Exec == nil; !missing {
+			rec.Exec = &execRec{
+				processRec:        fromProcess(ev.Exec.Process),
+				Filename:          text(ev.Exec.Filename),
+				FilenameTruncated: ev.Exec.FilenameTruncated,
+				Args:              toTexts(ev.Exec.Args),
+				ArgsTruncated:     ev.Exec.ArgsTruncated,
+				ExeOwner:          ev.Exec.ExeOwner,
+				ExeMode:           ev.Exec.ExeMode,
+			}
 		}
-		rec.Exec = &execRec{
-			Proc:              procRec(ev.Exec.Proc),
-			Parent:            procRec(ev.Exec.Parent),
-			UID:               ev.Exec.UID,
-			EUID:              ev.Exec.EUID,
-			Comm:              text(ev.Exec.Comm),
-			Filename:          text(ev.Exec.Filename),
-			FilenameTruncated: ev.Exec.FilenameTruncated,
+	case domain.KindFork:
+		if missing = ev.Fork == nil; !missing {
+			fork := fromProcess(ev.Fork.Process)
+			rec.Fork = &fork
+		}
+	case domain.KindExit:
+		if missing = ev.Exit == nil; !missing {
+			rec.Exit = &exitRec{Proc: procRec(ev.Exit.Proc), Code: ev.Exit.Code}
+		}
+	case domain.KindSnapshot:
+		if missing = ev.Snapshot == nil; !missing {
+			rec.Snapshot = &snapshotRec{processRec: fromProcess(ev.Snapshot.Process), ExePath: text(ev.Snapshot.ExePath)}
+		}
+	case domain.KindCgroup:
+		if missing = ev.Cgroup == nil; !missing {
+			rec.Cgroup = &cgroupRec{
+				ID:            ev.Cgroup.ID,
+				Path:          text(ev.Cgroup.Path),
+				PathTruncated: ev.Cgroup.PathTruncated,
+				Existing:      ev.Cgroup.Existing,
+			}
+		}
+	case domain.KindCgroupGone:
+		if missing = ev.CgroupGone == nil; !missing {
+			rec.CgroupGone = &cgroupGoneRec{ID: ev.CgroupGone.ID}
+		}
+	case domain.KindLoss:
+		// A loss that lost nothing has no spelling: an empty object would be
+		// left out of the line.
+		if missing = ev.Loss == nil || len(ev.Loss.Lost) == 0; !missing {
+			rec.Loss = make(map[string]uint64, len(ev.Loss.Lost))
+			for kind, n := range ev.Loss.Lost {
+				name := kind.String()
+				if _, known := domain.ParseKind(name); !known {
+					return record{}, fmt.Errorf("cannot record the loss of events of kind %s", name)
+				}
+				rec.Loss[name] = n
+			}
 		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
+	}
+	if missing {
+		return record{}, fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
 	return rec, nil
 }
@@ -181,20 +278,117 @@ func (rec record) toEvent() (domain.Event, error) {
 		return domain.Event{}, fmt.Errorf("unknown event kind %q", rec.Kind)
 	}
 	ev := domain.Event{Kind: kind, BootNs: rec.BootNs, Time: rec.Time.UTC()}
-	switch kind { //nolint:gocritic // one case per kind of event; the switch grows with the format
+	missing := false
+	switch kind {
 	case domain.KindExec:
-		if rec.Exec == nil {
-			return domain.Event{}, errors.New("exec event without its \"exec\" object")
+		if missing = rec.Exec == nil; !missing {
+			ev.Exec = &domain.Exec{
+				Process:           rec.Exec.toProcess(),
+				Filename:          string(rec.Exec.Filename),
+				FilenameTruncated: rec.Exec.FilenameTruncated,
+				Args:              fromTexts(rec.Exec.Args),
+				ArgsTruncated:     rec.Exec.ArgsTruncated,
+				ExeOwner:          rec.Exec.ExeOwner,
+				ExeMode:           rec.Exec.ExeMode,
+			}
 		}
-		ev.Exec = &domain.Exec{
-			Proc:              domain.ProcKey(rec.Exec.Proc),
-			Parent:            domain.ProcKey(rec.Exec.Parent),
-			UID:               rec.Exec.UID,
-			EUID:              rec.Exec.EUID,
-			Comm:              string(rec.Exec.Comm),
-			Filename:          string(rec.Exec.Filename),
-			FilenameTruncated: rec.Exec.FilenameTruncated,
+	case domain.KindFork:
+		if missing = rec.Fork == nil; !missing {
+			ev.Fork = &domain.Fork{Process: rec.Fork.toProcess()}
+		}
+	case domain.KindExit:
+		if missing = rec.Exit == nil; !missing {
+			ev.Exit = &domain.Exit{Proc: domain.ProcKey(rec.Exit.Proc), Code: rec.Exit.Code}
+		}
+	case domain.KindSnapshot:
+		if missing = rec.Snapshot == nil; !missing {
+			ev.Snapshot = &domain.Snapshot{Process: rec.Snapshot.toProcess(), ExePath: string(rec.Snapshot.ExePath)}
+		}
+	case domain.KindCgroup:
+		if missing = rec.Cgroup == nil; !missing {
+			ev.Cgroup = &domain.Cgroup{
+				ID:            rec.Cgroup.ID,
+				Path:          string(rec.Cgroup.Path),
+				PathTruncated: rec.Cgroup.PathTruncated,
+				Existing:      rec.Cgroup.Existing,
+			}
+		}
+	case domain.KindCgroupGone:
+		if missing = rec.CgroupGone == nil; !missing {
+			ev.CgroupGone = &domain.CgroupGone{ID: rec.CgroupGone.ID}
+		}
+	case domain.KindLoss:
+		if missing = len(rec.Loss) == 0; !missing {
+			lost := make(map[domain.Kind]uint64, len(rec.Loss))
+			for name, n := range rec.Loss {
+				lostKind, ok := domain.ParseKind(name)
+				if !ok {
+					return domain.Event{}, fmt.Errorf("loss of an unknown event kind %q", name)
+				}
+				lost[lostKind] = n
+			}
+			ev.Loss = &domain.Loss{Lost: lost}
 		}
 	}
+	if missing {
+		return domain.Event{}, fmt.Errorf("%s event without its %q object", kind, rec.Kind)
+	}
 	return ev, nil
+}
+
+// fromProcess converts the facts about a process to their recorded form.
+func fromProcess(p domain.Process) processRec {
+	return processRec{
+		Proc:         procRec(p.Key),
+		Parent:       procRec(p.Parent),
+		UID:          p.UID,
+		EUID:         p.EUID,
+		Comm:         text(p.Comm),
+		Exe:          fileRec(p.Exe),
+		KernelThread: p.KernelThread,
+		CgroupID:     p.CgroupID,
+		MntNS:        p.MntNS,
+		PidNS:        p.PidNS,
+	}
+}
+
+// toProcess converts recorded facts about a process back.
+func (p processRec) toProcess() domain.Process {
+	return domain.Process{
+		Key:          domain.ProcKey(p.Proc),
+		Parent:       domain.ProcKey(p.Parent),
+		UID:          p.UID,
+		EUID:         p.EUID,
+		Comm:         string(p.Comm),
+		Exe:          domain.FileID(p.Exe),
+		KernelThread: p.KernelThread,
+		CgroupID:     p.CgroupID,
+		MntNS:        p.MntNS,
+		PidNS:        p.PidNS,
+	}
+}
+
+// toTexts converts a list of byte strings to its recorded form. An empty list
+// is nil, which is left out of the line.
+func toTexts(in []string) []text {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]text, len(in))
+	for i, s := range in {
+		out[i] = text(s)
+	}
+	return out
+}
+
+// fromTexts is the inverse of toTexts.
+func fromTexts(in []text) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = string(s)
+	}
+	return out
 }

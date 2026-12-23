@@ -16,7 +16,8 @@ import (
 
 // Options tunes the kernel side before it is loaded.
 type Options struct {
-	RingBytes uint32
+	RingBytes  uint32
+	CgroupRoot string
 }
 
 // Source is the live event source. On this platform it cannot be opened.

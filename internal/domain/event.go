@@ -24,6 +24,24 @@ type ProcKey struct {
 	StartNs uint64
 }
 
+// IsZero reports whether the key identifies no process.
+func (k ProcKey) IsZero() bool {
+	return k == ProcKey{}
+}
+
+// FileID identifies a file by the device of its filesystem and its inode
+// number. Unlike a path it cannot be redirected with a link or a mount, which
+// is why decisions are keyed on it and paths are only shown.
+type FileID struct {
+	Dev uint32
+	Ino uint64
+}
+
+// IsZero reports whether the id identifies no file.
+func (f FileID) IsZero() bool {
+	return f == FileID{}
+}
+
 // Kind says which fact an Event carries.
 type Kind uint8
 
@@ -31,11 +49,32 @@ type Kind uint8
 const (
 	// KindExec is a process that replaced its image.
 	KindExec Kind = iota + 1
+	// KindFork is a new process. Threads are not reported.
+	KindFork
+	// KindExit is a process whose last thread ended.
+	KindExit
+	// KindSnapshot is a process that was already running when the sensor
+	// started.
+	KindSnapshot
+	// KindCgroup is a control group that was created, or that already existed
+	// when the sensor started.
+	KindCgroup
+	// KindCgroupGone is a control group that was removed.
+	KindCgroupGone
+	// KindLoss says the kernel had to drop records: the stream has a hole
+	// somewhere before this event.
+	KindLoss
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
 var kindNames = map[Kind]string{
-	KindExec: "exec",
+	KindExec:       "exec",
+	KindFork:       "fork",
+	KindExit:       "exit",
+	KindSnapshot:   "snapshot",
+	KindCgroup:     "cgroup",
+	KindCgroupGone: "cgroup_gone",
+	KindLoss:       "loss",
 }
 
 // String returns the name used in logs and recordings.
@@ -66,16 +105,24 @@ type Event struct {
 	// Time is the wall-clock time of the same instant, for people.
 	Time time.Time
 
-	Exec *Exec
+	Exec       *Exec
+	Fork       *Fork
+	Exit       *Exit
+	Snapshot   *Snapshot
+	Cgroup     *Cgroup
+	CgroupGone *CgroupGone
+	Loss       *Loss
 }
 
-// Exec is a process that replaced its image. It is captured after the point of
-// no return of execve, so it describes what is going to run.
+// Process is what the kernel knows about a process at the instant of an
+// event.
 //
-// Comm and Filename are bytes chosen by whoever started the process: they may
-// not be valid UTF-8 and must be escaped before they reach a terminal.
-type Exec struct {
-	Proc   ProcKey
+// Comm is chosen by the process itself: it may not be valid UTF-8, it must be
+// escaped before it reaches a terminal and it must never decide anything.
+type Process struct {
+	// Key identifies the process and Parent the process that the kernel
+	// considers its parent at that instant.
+	Key    ProcKey
 	Parent ProcKey
 	// UID and EUID are the real and effective user ids in the initial user
 	// namespace.
@@ -83,8 +130,108 @@ type Exec struct {
 	EUID uint32
 	// Comm is the short task name the kernel keeps, at most 15 bytes.
 	Comm string
-	// Filename is the path as it was given to execve; it can be relative.
+	// Exe identifies the file the process is running. It is zero for a kernel
+	// thread.
+	Exe FileID
+	// KernelThread is set for a thread of the kernel itself.
+	KernelThread bool
+	// CgroupID identifies the control group, in the unified hierarchy, that
+	// the process is in. It is zero when unknown.
+	CgroupID uint64
+	// MntNS and PidNS are the inode numbers of the mount namespace of the
+	// process and of the pid namespace its children are created in.
+	MntNS uint32
+	PidNS uint32
+}
+
+// Exec is a process that replaced its image. It is captured after the point of
+// no return of execve, so it describes what is going to run.
+//
+// Filename and Args are bytes chosen by whoever started the process: they may
+// not be valid UTF-8 and must be escaped before they reach a terminal.
+type Exec struct {
+	Process
+	// Filename is the path as it was given to execve; it can be relative. For
+	// a script it is the script, while Process.Exe is its interpreter.
 	Filename string
 	// FilenameTruncated is set when the path did not fit in the record.
 	FilenameTruncated bool
+	// Args is the argument vector the new image starts with, argv[0] included.
+	Args []string
+	// ArgsTruncated is set when the arguments did not fit in the record; the
+	// last element may then be cut short.
+	ArgsTruncated bool
+	// ExeOwner is the user id that owns the file in Process.Exe and ExeMode
+	// its mode bits, set-user-ID and set-group-ID included.
+	ExeOwner uint32
+	ExeMode  uint32
+}
+
+// Fork is a new process, described as it was when the kernel finished creating
+// it: a copy of its parent.
+type Fork struct {
+	Process
+}
+
+// Exit is a process whose last thread ended.
+type Exit struct {
+	Proc ProcKey
+	// Code is the wait status of the process: the exit status in bits 8 to 15
+	// and, when a signal ended it, the signal number in the low 7 bits.
+	Code uint32
+}
+
+// ExitStatus returns the value the process passed to exit.
+func (e Exit) ExitStatus() uint8 {
+	return uint8(e.Code >> 8 & 0xff)
+}
+
+// Signal returns the number of the signal that ended the process, or 0 when it
+// ended on its own.
+func (e Exit) Signal() uint8 {
+	return uint8(e.Code & 0x7f)
+}
+
+// Snapshot is a process that was already running when the sensor started.
+type Snapshot struct {
+	Process
+	// ExePath is the path of the file in Process.Exe as the sensor resolved it
+	// when it started. It is empty when it could not be resolved, and it is
+	// for display only.
+	ExePath string
+}
+
+// Cgroup is a control group of the unified hierarchy.
+type Cgroup struct {
+	// ID is the id the kernel gives the group. Ids are not reused while the
+	// machine stays up.
+	ID uint64
+	// Path is the path of the group from the root of the hierarchy, such as
+	// /system.slice/docker-<id>.scope.
+	Path string
+	// PathTruncated is set when the path did not fit in the record.
+	PathTruncated bool
+	// Existing is set when the group already existed when the sensor started,
+	// and clear when the sensor saw it being created.
+	Existing bool
+}
+
+// CgroupGone is a control group that was removed.
+type CgroupGone struct {
+	ID uint64
+}
+
+// Loss says how many records the kernel dropped, by kind, since the previous
+// Loss event or since the sensor started.
+type Loss struct {
+	Lost map[Kind]uint64
+}
+
+// Total returns the number of records dropped, of any kind.
+func (l Loss) Total() uint64 {
+	var n uint64
+	for _, c := range l.Lost {
+		n += c
+	}
+	return n
 }

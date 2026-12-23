@@ -27,8 +27,13 @@ import (
 )
 
 // pollInterval bounds how long Next waits on the ring before it looks at its
-// context again.
+// context, and at the loss counters, again.
 const pollInterval = 200 * time.Millisecond
+
+// lossCheckEvery is how many records are served between two looks at the loss
+// counters while the ring never runs empty, which is exactly when records are
+// most likely to be dropped.
+const lossCheckEvery = 1024
 
 // Options tunes the kernel side before it is loaded.
 type Options struct {
@@ -36,6 +41,9 @@ type Options struct {
 	// into the object. The kernel wants a power of two that is a multiple of
 	// the page size.
 	RingBytes uint32
+	// CgroupRoot is where the unified control group hierarchy is mounted.
+	// Empty means the mount listed in /proc/self/mountinfo, if any.
+	CgroupRoot string
 }
 
 // Source is the live event source. It is not safe for concurrent use.
@@ -45,13 +53,22 @@ type Source struct {
 	reader *ringbuf.Reader
 	clock  bootClock
 	record ringbuf.Record
+	// procRoot is where procfs is mounted.
+	procRoot string
+	// startup holds the events that describe what already existed when the
+	// source was opened. They are served before anything from the ring.
+	startup []domain.Event
+	// lost is the value of every loss counter the last time it was read, and
+	// sinceLossCheck the records served since then.
+	lost           map[shellwatchSwEventKind]uint64
+	sinceLossCheck int
 	// undecodable counts ring records that did not parse. It should stay at
 	// zero: both ends are built from the same header.
 	undecodable uint64
 }
 
-// Open loads the programs into the running kernel and attaches them. The caller
-// must Close the source to detach them.
+// Open loads the programs into the running kernel, attaches them and takes
+// the startup snapshot. The caller must Close the source to detach them.
 func Open(opts Options) (*Source, error) {
 	// Kernels before 5.11 account BPF memory against RLIMIT_MEMLOCK.
 	if err := rlimit.RemoveMemlock(); err != nil {
@@ -71,24 +88,73 @@ func Open(opts Options) (*Source, error) {
 		spec.Maps[shellwatchMapSwEvents].MaxEntries = opts.RingBytes
 	}
 
-	s := &Source{clock: clock}
+	s := &Source{clock: clock, procRoot: "/proc", lost: make(map[shellwatchSwEventKind]uint64)}
 	if err := spec.LoadAndAssign(&s.objs, nil); err != nil {
 		return nil, wrapLoadError("load the BPF programs", err)
 	}
-
-	exec, err := link.AttachTracing(link.TracingOptions{Program: s.objs.SwExec})
-	if err != nil {
+	if err := s.start(opts); err != nil {
 		_ = s.Close()
-		return nil, wrapLoadError("attach to sched_process_exec", err)
-	}
-	s.links = append(s.links, exec)
-
-	s.reader, err = ringbuf.NewReader(s.objs.SwEvents)
-	if err != nil {
-		_ = s.Close()
-		return nil, fmt.Errorf("open the event ring: %w", err)
+		return nil, err
 	}
 	return s, nil
+}
+
+// start attaches the hooks and then describes what was already there. The
+// order matters: with the hooks in place first, nothing that happens during
+// the snapshot is missed, at the price of seeing some of it twice.
+func (s *Source) start(opts Options) error {
+	hooks := []struct {
+		name string
+		prog *ebpf.Program
+	}{
+		{"cgroup_mkdir", s.objs.SwCgroupMkdir},
+		{"cgroup_rmdir", s.objs.SwCgroupRmdir},
+		{"sched_process_fork", s.objs.SwFork},
+		{"sched_process_exec", s.objs.SwExec},
+		{"sched_process_exit", s.objs.SwExit},
+	}
+	for _, h := range hooks {
+		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})
+		if err != nil {
+			return wrapLoadError("attach to "+h.name, err)
+		}
+		s.links = append(s.links, l)
+	}
+
+	var err error
+	s.reader, err = ringbuf.NewReader(s.objs.SwEvents)
+	if err != nil {
+		return fmt.Errorf("open the event ring: %w", err)
+	}
+
+	root := opts.CgroupRoot
+	if root == "" {
+		root = mountedCgroupRoot()
+	}
+	if root != "" {
+		cgroups, err := s.snapshotCgroups(root)
+		if err != nil {
+			return err
+		}
+		s.startup = append(s.startup, cgroups...)
+	}
+	processes, err := s.snapshotProcesses()
+	if err != nil {
+		return err
+	}
+	s.startup = append(s.startup, processes...)
+	return nil
+}
+
+// mountedCgroupRoot returns where this process sees the unified control group
+// hierarchy, or "" when it does not.
+func mountedCgroupRoot() string {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	return findCgroupRoot(f)
 }
 
 // wrapLoadError adds what was being done to err and, when the kernel refused
@@ -106,18 +172,35 @@ func wrapLoadError(doing string, err error) error {
 	return fmt.Errorf("%s: %w", doing, err)
 }
 
-// Next returns the next event the kernel reported. It returns the context
+// Next returns the next event: first what already existed when the source was
+// opened, then what the kernel reports, in the order it happened. A Loss event
+// is slipped in when the kernel had to drop records. Next returns the context
 // error when ctx is done and io.EOF once the source is closed.
 func (s *Source) Next(ctx context.Context) (domain.Event, error) {
+	if len(s.startup) > 0 {
+		ev := s.startup[0]
+		s.startup = s.startup[1:]
+		return ev, nil
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return domain.Event{}, err
 		}
+		if s.sinceLossCheck >= lossCheckEvery {
+			if ev, lost, err := s.lossEvent(); err != nil || lost {
+				return ev, err
+			}
+		}
+
 		s.reader.SetDeadline(time.Now().Add(pollInterval))
 		err := s.reader.ReadInto(&s.record)
 		switch {
 		case err == nil:
 		case errors.Is(err, os.ErrDeadlineExceeded):
+			// The ring is empty: whatever was dropped was dropped before now.
+			if ev, lost, err := s.lossEvent(); err != nil || lost {
+				return ev, err
+			}
 			continue
 		case errors.Is(err, ringbuf.ErrClosed):
 			return domain.Event{}, io.EOF
@@ -125,6 +208,7 @@ func (s *Source) Next(ctx context.Context) (domain.Event, error) {
 			return domain.Event{}, fmt.Errorf("read the event ring: %w", err)
 		}
 
+		s.sinceLossCheck++
 		ev, err := decode(s.record.RawSample, s.clock)
 		if err != nil {
 			s.undecodable++
@@ -134,21 +218,59 @@ func (s *Source) Next(ctx context.Context) (domain.Event, error) {
 	}
 }
 
-// Lost returns how many records the kernel dropped because the ring was full,
-// by kind. Kinds that lost nothing are absent.
+// lossEvent reads the loss counters and, when any of them moved since the last
+// time, returns a Loss event with the difference. The event is made here, not
+// in the kernel, so its place in the stream is approximate: the hole is
+// somewhere before it.
+func (s *Source) lossEvent() (domain.Event, bool, error) {
+	s.sinceLossCheck = 0
+	delta := make(map[domain.Kind]uint64)
+	for wire, kind := range wireKinds {
+		total, err := s.lostOf(wire)
+		if err != nil {
+			return domain.Event{}, false, err
+		}
+		if total > s.lost[wire] {
+			delta[kind] += total - s.lost[wire]
+			s.lost[wire] = total
+		}
+	}
+	if len(delta) == 0 {
+		return domain.Event{}, false, nil
+	}
+	now, err := bootNow()
+	if err != nil {
+		return domain.Event{}, false, err
+	}
+	ev := s.clock.event(domain.KindLoss, now)
+	ev.Loss = &domain.Loss{Lost: delta}
+	return ev, true, nil
+}
+
+// lostOf returns how many records of one kind the kernel dropped, on all CPUs.
+func (s *Source) lostOf(wire shellwatchSwEventKind) (uint64, error) {
+	var perCPU []uint64
+	if err := s.objs.SwLost.Lookup(uint32(wire), &perCPU); err != nil {
+		return 0, fmt.Errorf("read the loss counter of kind %d: %w", wire, err)
+	}
+	var total uint64
+	for _, n := range perCPU {
+		total += n
+	}
+	return total, nil
+}
+
+// Lost returns how many records the kernel dropped because the ring was full
+// since the source was opened, by kind. Kinds that lost nothing are absent.
 func (s *Source) Lost() (map[domain.Kind]uint64, error) {
 	lost := make(map[domain.Kind]uint64)
 	for wire, kind := range wireKinds {
-		var perCPU []uint64
-		if err := s.objs.SwLost.Lookup(uint32(wire), &perCPU); err != nil {
-			return nil, fmt.Errorf("read the loss counter of %s events: %w", kind, err)
-		}
-		var total uint64
-		for _, n := range perCPU {
-			total += n
+		total, err := s.lostOf(wire)
+		if err != nil {
+			return nil, err
 		}
 		if total > 0 {
-			lost[kind] = total
+			lost[kind] += total
 		}
 	}
 	return lost, nil

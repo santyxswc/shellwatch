@@ -6,7 +6,7 @@ Un sensor de seguridad en tiempo de ejecución para Linux construido sobre eBPF.
 
 El objetivo es detectar reverse shells y escaladas de privilegios comprobando invariantes del estado del kernel en los puntos que un atacante no puede evitar (exec, fork, un cambio de credenciales), en lugar de reconocer secuencias de llamadas al sistema que tienen una docena de formas equivalentes.
 
-> **Estado: inicial (v0.1).** La tubería funciona de punta a punta: las ejecuciones se capturan en el kernel, se entregan en orden, se graban y se reproducen, y el lado del kernel se prueba en seis series de kernel. Las detecciones se están construyendo encima; mira [hacia dónde va](#hacia-dónde-va). Todavía no se debe confiar en nada de esto para proteger una máquina.
+> **Estado: inicial (v0.1).** La tubería funciona de punta a punta: la vida de cada proceso, desde que se crea hasta que termina, se captura en el kernel, se entrega en orden, se graba y se reproduce, y el lado del kernel se prueba en seis series de kernel. Las detecciones se están construyendo encima; mira [hacia dónde va](#hacia-dónde-va). Todavía no se debe confiar en nada de esto para proteger una máquina.
 
 ## Pruébalo
 
@@ -15,12 +15,32 @@ Compilar solo necesita Go. El objeto del kernel está dentro del repositorio, as
 ```console
 $ make build
 $ sudo bin/shellwatch run
-08:14:19.415870 exec pid=69 ppid=60 uid=0 euid=0 comm="ls" file="/bin/ls"
-08:14:19.424514 exec pid=70 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh"
-08:14:19.441280 exec pid=71 ppid=70 uid=0 euid=0 comm="uname" file="/usr/bin/uname"
+08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"]
+08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"]
+08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"]
 ```
 
-Toda cadena que viene del sistema vigilado se pone entre comillas y se escapa antes de llegar a la terminal: un nombre de archivo no puede repintar la pantalla ni falsificar una línea.
+Toda cadena que viene del sistema vigilado se pone entre comillas y se escapa antes de llegar a la terminal: un nombre de archivo o un argumento no puede repintar la pantalla ni falsificar una línea.
+
+La salida de texto muestra las ejecuciones, salvo que `-show` pida más. El sensor reporta la vida completa de un proceso:
+
+```console
+$ sudo bin/shellwatch run -show fork,exec,exit
+08:59:00.556665 fork pid=77 ppid=61 uid=0 euid=0 comm="capture.sh"
+08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"]
+08:59:00.566546 exit pid=77 status=3
+```
+
+| Evento | Cuándo | Qué lleva |
+| --- | --- | --- |
+| `exec` | Un proceso reemplaza su imagen | Quién es y quién lo creó, su uid real y efectivo, el archivo que se ejecuta (dispositivo e inodo, dueño y modo), la ruta que se le pasó a `execve`, los argumentos, su grupo de control y sus espacios de nombres de montaje y de pid |
+| `fork` | Se crea un proceso. Los hilos no son procesos y no se reportan | Los mismos datos sobre el proceso nuevo |
+| `exit` | Termina el último hilo de un proceso | Su código de salida, o la señal que lo mató |
+| `snapshot` | Una vez por cada proceso que ya estaba corriendo cuando arrancó el sensor | Los mismos datos que `fork`, más la ruta de su imagen |
+| `cgroup`, `cgroup_gone` | Se crea o se elimina un grupo de control, y una vez por cada grupo que ya existía | Su id y su ruta, que es lo que une un proceso con su contenedor |
+| `loss` | El kernel tuvo que descartar registros porque el ring buffer estaba lleno | Cuántos, por tipo de evento |
+
+Los ganchos se conectan antes de tomar la instantánea, así que un proceso que nace en medio se ve dos veces en lugar de ninguna.
 
 Graba lo que reporta el kernel y reprodúcelo después, en cualquier máquina y sin privilegios:
 
@@ -30,18 +50,18 @@ $ bin/shellwatch replay events.jsonl
 $ bin/shellwatch replay -output jsonl events.jsonl
 ```
 
-Una grabación es JSON Lines con versión de formato, escrita solo en ASCII imprimible, de modo que un nombre de archivo hostil no puede colar en ella una secuencia de escape de terminal ni un carácter que reordene el texto. El lector acepta una línea solo en la forma exacta en que el escritor la produce, y así no queda espacio para que dos herramientas lean la misma línea de forma distinta. `record` nunca escribe a través de una ruta que ya existe. La reproducción pasa por el mismo código que los eventos en vivo, y eso permite probar en CI toda la lógica que está por encima del kernel sin kernel y sin root. Cuando el kernel tuvo que descartar eventos porque el ring buffer estaba lleno, `run` y `record` lo dicen: una salida con huecos no debe parecer completa.
+Una grabación es JSON Lines con versión de formato, escrita solo en ASCII imprimible, de modo que un nombre de archivo hostil no puede colar en ella una secuencia de escape de terminal ni un carácter que reordene el texto. El lector acepta una línea solo en la forma exacta en que el escritor la produce, y así no queda espacio para que dos herramientas lean la misma línea de forma distinta. `record` nunca escribe a través de una ruta que ya existe. La reproducción pasa por el mismo código que los eventos en vivo, y eso permite probar en CI toda la lógica que está por encima del kernel sin kernel y sin root. Cuando el kernel tuvo que descartar eventos porque el ring buffer estaba lleno, `run` y `record` lo dicen y un evento `loss` marca el lugar en el flujo: una salida con huecos no debe parecer completa.
 
 Requisitos para ejecutar: Linux en x86-64, kernel 5.15 o superior con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root. `doctor` los comprueba, y con privilegios además carga los programas, sin engancharlos, para demostrar que el verificador de este kernel los acepta:
 
 ```console
 $ sudo bin/shellwatch doctor
-[ok]   Architecture             x86-64
-[ok]   Kernel release           "6.12.123" is 5.15 or newer
-[ok]   Kernel BTF               /sys/kernel/btf/vmlinux exists
-[ok]   Capabilities             CAP_SYS_ADMIN is effective
+[ok]   Architecture              x86-64
+[ok]   Kernel release            "6.12.123" is 5.15 or newer
+[ok]   Kernel BTF                /sys/kernel/btf/vmlinux exists
+[ok]   Capabilities              CAP_SYS_ADMIN is effective
 ...
-[ok]   Sensor programs          the kernel verifier accepts them
+[ok]   Sensor programs           the kernel verifier accepts them
 
 The sensor can run here.
 ```
@@ -52,9 +72,9 @@ Termina con estado 1 y nombra la comprobación fallida cuando el sensor no puede
 
 - **Hechos en el kernel, decisiones en espacio de usuario.** Los programas eBPF leen el estado del kernel en el instante en que algo ocurre, cuando el proceso no tiene ventana para cambiarlo, y lo envían. Qué es legítimo, qué es una excepción y cómo se correlacionan las cosas se decide en Go, donde se puede probar y cambiar sin pelear con el verificador. [ADR 0003](docs/adr/0003-kernel-user-boundary.md)
 - **Invariantes en puntos de paso obligado, no secuencias de syscalls.** Ningún programa se engancha a un tracepoint de llamada al sistema. Esos no ven las llamadas de 32 bits en x86-64 ni las operaciones hechas por io_uring, y toda secuencia tiene equivalentes. [ADR 0002](docs/adr/0002-invariants-not-sequences.md)
-- **La identidad de un proceso es su pid más su tiempo de arranque.** El kernel reutiliza los pid; el par es único mientras la máquina esté encendida.
+- **Identidades que no se pueden reutilizar ni renombrar.** Un proceso es su pid más su tiempo de arranque: el kernel reutiliza los pid, y el par es único mientras la máquina esté encendida. Un archivo es su dispositivo más su inodo: lo que se ejecuta se identifica por lo que el kernel abrió, no por una ruta que un instante después puede apuntar a otro sitio.
 - **Un solo anillo ordenado.** Los eventos viajan por un ring buffer de BPF compartido por todas las CPU, que conserva un único orden global, y las pérdidas se cuentan por tipo de evento.
-- **Un objeto del kernel reproducible.** El objeto embebido en el binario lo construye un compilador fijado a partir de cabeceras fijadas, y CI lo reconstruye y falla ante cualquier diferencia. [ADR 0005](docs/adr/0005-reproducible-kernel-object.md)
+- **Un objeto del kernel reproducible.** El objeto embebido en el binario lo construye un compilador fijado a partir de cabeceras fijadas, y CI lo reconstruye y falla ante cualquier diferencia. [ADR 0005](docs/adr/0005-reproducible-kernel-object.md), [ADR 0006](docs/adr/0006-kernel-types-from-the-test-matrix.md)
 
 Todas las decisiones están en [docs/adr](docs/adr/README.md).
 
@@ -87,7 +107,11 @@ Junto a las detecciones: una matriz de evasión que registra, técnica por técn
 
 ## Limitaciones hoy
 
-- Solo se reportan ejecuciones, con la ruta tal como se le pasó a `execve` (puede ser relativa) y todavía sin argumentos.
+- Se reportan eventos; todavía no se detecta nada.
+- La ruta de una ejecución es la que se le pasó a `execve`, así que puede ser relativa; el archivo que de verdad se ejecuta se identifica por dispositivo e inodo. Los argumentos se cortan a 512 bytes y las rutas a 255, y el corte queda marcado.
+- No se conocen los argumentos de los procesos que ya estaban corriendo cuando arrancó el sensor.
+- El contexto de contenedor sale de la jerarquía unificada de grupos de control (cgroup v2). En una máquina que solo usa las jerarquías antiguas un proceso no queda unido a su contenedor.
+- Hay que ejecutarlo en el espacio de nombres de pid del host: los identificadores de proceso son los del espacio inicial, y las rutas de los procesos que ya estaban corriendo se leen de `/proc`.
 - Solo x86-64, y el kernel debe exponer BTF.
 - Un atacante que ya es root puede detener el sensor o desenganchar sus programas. Es un sensor, no una garantía.
 

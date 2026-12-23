@@ -44,11 +44,15 @@ const (
 const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
-  shellwatch run     [-output text|jsonl]          print kernel events as they happen
-  shellwatch record  -o FILE                        record kernel events to FILE ("-" for stdout)
-  shellwatch replay  [-output text|jsonl] FILE      read a recording ("-" for stdin); needs no privileges
-  shellwatch doctor  [-output text|json]            say whether the sensor can run on this machine, and why not
+  shellwatch run     [-output text|jsonl] [-show KINDS]        print kernel events as they happen
+  shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
+  shellwatch replay  [-output text|jsonl] [-show KINDS] FILE    read a recording ("-" for stdin); needs no privileges
+  shellwatch doctor  [-output text|json]                        say whether the sensor can run on this machine, and why not
   shellwatch version
+
+Text output shows executions and losses unless -show names other kinds of event,
+separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, loss, or all.
+jsonl output and recordings always carry every event.
 
 run and record load eBPF programs, which needs CAP_BPF and CAP_PERFMON (or root)
 on a kernel 5.15 or newer with BTF.
@@ -139,11 +143,32 @@ func parseFlags(fs *flag.FlagSet, args []string, wantArgs int, stderr io.Writer)
 	return true, exitOK
 }
 
-// newSink returns the sink for an output format.
-func newSink(format string, w io.Writer, loc *time.Location) (app.EventSink, error) {
+// showDefault is what text output prints when -show is not given: what a
+// person can follow on a busy machine.
+const showDefault = "exec,loss"
+
+// showAll is the value of -show that prints every kind of event.
+const showAll = "all"
+
+// newSink returns the sink for an output format. show chooses the kinds of
+// event that text output prints; the other formats always carry everything,
+// but a value that means nothing is refused for them too.
+func newSink(format, show string, w io.Writer, loc *time.Location) (app.EventSink, error) {
+	all := strings.TrimSpace(show) == showAll
+	var kinds []domain.Kind
+	if !all {
+		var err error
+		if kinds, err = parseKinds(show); err != nil {
+			return nil, err
+		}
+	}
 	switch format {
 	case formatText:
-		return console.NewWriter(w, loc), nil
+		out := console.NewWriter(w, loc)
+		if all {
+			return out, nil
+		}
+		return out.Only(kinds...), nil
 	case formatJSONL:
 		return eventlog.NewWriter(w), nil
 	default:
@@ -151,14 +176,28 @@ func newSink(format string, w io.Writer, loc *time.Location) (app.EventSink, err
 	}
 }
 
+// parseKinds parses a comma-separated list of kinds of event.
+func parseKinds(list string) ([]domain.Kind, error) {
+	var kinds []domain.Kind
+	for name := range strings.SplitSeq(list, ",") {
+		kind, ok := domain.ParseKind(strings.TrimSpace(name))
+		if !ok {
+			return nil, fmt.Errorf("unknown kind of event %q in -show", name)
+		}
+		kinds = append(kinds, kind)
+	}
+	return kinds, nil
+}
+
 // cmdRun prints live kernel events.
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("run", stderr)
 	format := fs.String("output", formatText, "output format: text or jsonl")
+	show := fs.String("show", showDefault, "kinds of event that text output prints, or all")
 	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
 		return code
 	}
-	sink, err := newSink(*format, stdout, d.loc)
+	sink, err := newSink(*format, *show, stdout, d.loc)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
 		return exitUsage
@@ -262,10 +301,11 @@ func reportLosses(src liveSource, stderr io.Writer) {
 func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("replay", stderr)
 	format := fs.String("output", formatText, "output format: text or jsonl")
+	show := fs.String("show", showDefault, "kinds of event that text output prints, or all")
 	if ok, code := parseFlags(fs, args, 1, stderr); !ok {
 		return code
 	}
-	sink, err := newSink(*format, stdout, d.loc)
+	sink, err := newSink(*format, *show, stdout, d.loc)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
 		return exitUsage

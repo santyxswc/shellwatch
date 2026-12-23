@@ -33,6 +33,7 @@ func doctorHost() app.HostFacts {
 		Lockdown:                app.LockdownNone,
 		UnprivilegedBPFDisabled: &disabled,
 		LSMs:                    []string{"yama"},
+		CgroupV2:                app.Present,
 		Hooks:                   hooks,
 		RingBuf:                 app.ProbeSupported,
 		Tracing:                 app.ProbeNeedsPrivileges,

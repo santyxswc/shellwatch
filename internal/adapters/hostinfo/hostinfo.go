@@ -32,6 +32,7 @@ const (
 	lockdownPath     = "sys/kernel/security/lockdown"
 	lsmPath          = "sys/kernel/security/lsm"
 	unprivilegedPath = "proc/sys/kernel/unprivileged_bpf_disabled"
+	mountinfoPath    = "proc/self/mountinfo"
 )
 
 // maxFileSize bounds what is read from any of the files.
@@ -91,6 +92,7 @@ func (c Collector) Collect() (app.HostFacts, error) {
 		BTF:           c.btfPresence(),
 		Lockdown:      c.lockdown(),
 		LSMs:          c.lsms(),
+		CgroupV2:      c.cgroupV2(),
 		Hooks:         c.hooks(),
 		RingBuf:       probeResult(c.HaveMapType(ebpf.RingBuf)),
 		Tracing:       probeResult(c.HaveProgramType(ebpf.Tracing)),
@@ -204,6 +206,26 @@ func (c Collector) lsms() []string {
 		}
 	}
 	return names
+}
+
+// cgroupV2 says whether the unified control group hierarchy is among the
+// mounts of this process. Spaces inside a mount point are escaped in
+// mountinfo, so the separator and the type cannot be forged by a path.
+func (c Collector) cgroupV2() app.Presence {
+	text, err := c.read(mountinfoPath)
+	if err != nil {
+		return app.PresenceUnknown
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.Contains(line, " - cgroup2 ") {
+			return app.Present
+		}
+	}
+	if len(text) >= maxFileSize {
+		// The list was cut short: the mount may be in the part not read.
+		return app.PresenceUnknown
+	}
+	return app.Absent
 }
 
 // unprivilegedBPF reads the sysctl, or returns nil when it cannot.

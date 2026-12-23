@@ -6,7 +6,7 @@ A runtime security sensor for Linux built on eBPF. Small programs in the kernel 
 
 The goal is to detect reverse shells and privilege escalation by checking invariants of kernel state at the points an attacker cannot avoid (exec, fork, a change of credentials), instead of matching sequences of system calls that have a dozen equivalent spellings.
 
-> **Status: early (v0.1).** The pipeline works end to end: executions are captured in the kernel, delivered in order, recorded and replayed, and the kernel side is tested on six kernel series. The detections are being built on top of it; see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
+> **Status: early (v0.1).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, and the kernel side is tested on six kernel series. The detections are being built on top of it; see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
 
 ## Try it
 
@@ -15,12 +15,32 @@ Building needs only Go. The kernel object is committed, so no C compiler is invo
 ```console
 $ make build
 $ sudo bin/shellwatch run
-08:14:19.415870 exec pid=69 ppid=60 uid=0 euid=0 comm="ls" file="/bin/ls"
-08:14:19.424514 exec pid=70 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh"
-08:14:19.441280 exec pid=71 ppid=70 uid=0 euid=0 comm="uname" file="/usr/bin/uname"
+08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"]
+08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"]
+08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"]
 ```
 
-Every string that comes from the monitored system is quoted and escaped before it reaches the terminal: a file name cannot repaint the screen or forge a line.
+Every string that comes from the monitored system is quoted and escaped before it reaches the terminal: a file name or an argument cannot repaint the screen or forge a line.
+
+Text output shows executions unless `-show` asks for more. The sensor reports the whole life of a process:
+
+```console
+$ sudo bin/shellwatch run -show fork,exec,exit
+08:59:00.556665 fork pid=77 ppid=61 uid=0 euid=0 comm="capture.sh"
+08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"]
+08:59:00.566546 exit pid=77 status=3
+```
+
+| Event | When | What it carries |
+| --- | --- | --- |
+| `exec` | A process replaces its image | Who it is and who created it, its real and effective uid, the file that runs (device and inode, owner and mode), the path given to `execve`, the arguments, its control group and its mount and pid namespaces |
+| `fork` | A process is created. Threads are not processes and are not reported | The same facts about the new process |
+| `exit` | The last thread of a process ends | Its exit status, or the signal that killed it |
+| `snapshot` | Once for every process that was already running when the sensor started | The same facts as `fork`, plus the path of its image |
+| `cgroup`, `cgroup_gone` | A control group is created or removed, and once for every group that already existed | Its id and its path, which is what ties a process to its container |
+| `loss` | The kernel had to drop records because the ring buffer was full | How many, by kind of event |
+
+The hooks are attached before the snapshot is taken, so a process born in between is seen twice instead of not at all.
 
 Record what the kernel reports and replay it later, on any machine, without privileges:
 
@@ -30,18 +50,18 @@ $ bin/shellwatch replay events.jsonl
 $ bin/shellwatch replay -output jsonl events.jsonl
 ```
 
-A recording is JSON Lines with a format version, written in printable ASCII only, so a hostile file name cannot smuggle a terminal escape or a text-reordering character into it. The reader accepts a line only in the exact form the writer produces, which leaves no room for two tools to read the same line differently. `record` never writes through a path that already exists. Replaying goes through the same code as live events, which is what lets the logic above the kernel be tested in CI with neither a kernel nor root. When the kernel had to drop events because the ring buffer was full, `run` and `record` say so: output with holes must not look complete.
+A recording is JSON Lines with a format version, written in printable ASCII only, so a hostile file name cannot smuggle a terminal escape or a text-reordering character into it. The reader accepts a line only in the exact form the writer produces, which leaves no room for two tools to read the same line differently. `record` never writes through a path that already exists. Replaying goes through the same code as live events, which is what lets the logic above the kernel be tested in CI with neither a kernel nor root. When the kernel had to drop events because the ring buffer was full, `run` and `record` say so and a `loss` event marks the place in the stream: output with holes must not look complete.
 
 Requirements to run: Linux on x86-64, kernel 5.15 or newer with BTF (`/sys/kernel/btf/vmlinux` exists), and `CAP_BPF` plus `CAP_PERFMON`, or root. `doctor` checks them, and with privileges it also loads the programs, without attaching them, to prove that this kernel's verifier accepts them:
 
 ```console
 $ sudo bin/shellwatch doctor
-[ok]   Architecture             x86-64
-[ok]   Kernel release           "6.12.123" is 5.15 or newer
-[ok]   Kernel BTF               /sys/kernel/btf/vmlinux exists
-[ok]   Capabilities             CAP_SYS_ADMIN is effective
+[ok]   Architecture              x86-64
+[ok]   Kernel release            "6.12.123" is 5.15 or newer
+[ok]   Kernel BTF                /sys/kernel/btf/vmlinux exists
+[ok]   Capabilities              CAP_SYS_ADMIN is effective
 ...
-[ok]   Sensor programs          the kernel verifier accepts them
+[ok]   Sensor programs           the kernel verifier accepts them
 
 The sensor can run here.
 ```
@@ -52,9 +72,9 @@ It exits with status 1 and names the failed check when the sensor cannot run, so
 
 - **Facts in the kernel, decisions in user space.** The eBPF programs read kernel state at the instant something happens, where there is no window for the process to change it, and send it up. What is legitimate, what is an exception and how things correlate is decided in Go, where it can be tested and changed without fighting the verifier. [ADR 0003](docs/adr/0003-kernel-user-boundary.md)
 - **Invariants at chokepoints, not syscall sequences.** No program hooks a system-call tracepoint. Those do not see 32-bit system calls on x86-64 or operations made through io_uring, and every sequence has equivalents. [ADR 0002](docs/adr/0002-invariants-not-sequences.md)
-- **Process identity is pid plus start time.** The kernel reuses pids; the pair is unique while the machine is up.
+- **Identities that cannot be reused or renamed.** A process is its pid plus its start time: the kernel reuses pids, and the pair is unique while the machine is up. A file is its device plus its inode: what runs is identified by what the kernel opened, not by a path that can point somewhere else a moment later.
 - **One ordered ring.** Events travel through a BPF ring buffer shared by all CPUs, which keeps a single global order, and losses are counted per kind of event.
-- **A reproducible kernel object.** The object embedded in the binary is built by a pinned compiler from pinned headers, and CI rebuilds it and fails on any difference. [ADR 0005](docs/adr/0005-reproducible-kernel-object.md)
+- **A reproducible kernel object.** The object embedded in the binary is built by a pinned compiler from pinned headers, and CI rebuilds it and fails on any difference. [ADR 0005](docs/adr/0005-reproducible-kernel-object.md), [ADR 0006](docs/adr/0006-kernel-types-from-the-test-matrix.md)
 
 All decisions are in [docs/adr](docs/adr/README.md).
 
@@ -87,7 +107,11 @@ Alongside the detections: an evasion matrix that records, technique by technique
 
 ## Limitations today
 
-- Only executions are reported, with the path as it was given to `execve` (it can be relative) and no arguments yet.
+- Events are reported; nothing is detected yet.
+- The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.
+- The arguments of processes that were already running when the sensor started are not known.
+- Container context comes from the unified control group hierarchy (cgroup v2). On a machine that only uses the old hierarchies a process is not tied to its container.
+- Run it in the host's pid namespace: process ids are those of the initial namespace, and the paths of processes that were already running are read from `/proc`.
 - x86-64 only, and the kernel must expose BTF.
 - An attacker who is already root can stop the sensor or detach its programs. It is a sensor, not a guarantee.
 
