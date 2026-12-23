@@ -68,6 +68,8 @@ An exception that never applies is worth removing. One that applies far more oft
 
 An exception covers the program it names, not what that program starts. If the excepted program then executes a shell on the same connection, that shell is another program and the alert is raised.
 
+Nor does it cover what starts the program. A launcher like inetd creates a process and only then puts the connection on its descriptors, so the program is the first thing seen with it. Some shells do it the other way round for a redirection such as `program <&3 >&3`: they put the connection in place first and then create the process, and for an instant it is a copy of the shell that holds the connection. That copy is what the alert is about, and an exception for the program does not silence it.
+
 ## The file as an attack surface
 
 Whoever can write this file chooses what the sensor ignores. So:

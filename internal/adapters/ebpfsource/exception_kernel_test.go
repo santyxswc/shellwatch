@@ -42,15 +42,92 @@ func exceptions(t *testing.T, body string) *detect.Exceptions {
 	return loaded.Set
 }
 
-// underShell starts a shell that runs one program with the connection as its
-// standard descriptors and then exits. The shell itself keeps ordinary
-// descriptors, so only the program is what the detection looks for, and the
-// program descends from the shell.
-func underShell(t *testing.T, conn *os.File, name string) (cmd *exec.Cmd) {
+// launchEnv names the program that a copy of this test binary is to start on
+// the connection it was handed as descriptor 3. See TestMain.
+const launchEnv = "SHELLWATCH_TEST_LAUNCH"
+
+// TestMain lets a copy of the test binary act as a launcher: a program that
+// keeps ordinary descriptors and starts another one with a connection as its
+// standard descriptors, the way inetd does. The tests need one that does not
+// depend on which shell /bin/sh is: some shells put a redirection in place
+// before they create the process, and then it is a copy of the shell that is
+// first seen with the connection.
+func TestMain(m *testing.M) {
+	if target := os.Getenv(launchEnv); target != "" {
+		conn := os.NewFile(3, "connection")
+		cmd := exec.Command(target)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = conn, conn, conn
+		_ = cmd.Run()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// launcher returns the path of a copy of the test binary that belongs to
+// whoever runs the tests, which is root, and that nobody else can write to: a
+// program that an exception may name.
+func launcher(t *testing.T) string {
 	t.Helper()
-	cmd = exec.Command(program(t, "sh"), "-c", program(t, name)+" <&3 >&3 2>&3; exit 0")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Not the directory of the test, which only root can enter: the program
+	// must be reachable the way a system program is.
+	dir, err := os.MkdirTemp("", "shellwatch-launcher-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "launcher")
+	if err := os.WriteFile(path, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// launch has the launcher start a program on the connection, waits until the
+// launcher is gone and returns the pid the launcher had.
+func launch(t *testing.T, w *watcher, launcherPath string, conn *os.File, name string) int {
+	t.Helper()
+	cmd := exec.Command(launcherPath)
+	cmd.Env = append(os.Environ(), launchEnv+"="+program(t, name))
 	cmd.ExtraFiles = []*os.File{conn}
-	return cmd
+	pid := run(t, cmd)
+	w.untilExit(pid)
+	return pid
+}
+
+// below returns the alerts about processes that descend from pid.
+func below(w *watcher, pid int) []detect.Alert {
+	var found []detect.Alert
+	for _, a := range w.alerts {
+		for _, ancestor := range a.Lineage[1:] {
+			if ancestor.Key.PID == pidOf(pid) {
+				found = append(found, a)
+				break
+			}
+		}
+	}
+	return found
+}
+
+// expected is the text of an exception for a program below another one.
+func expected(id, executable, descendsFrom string) string {
+	return fmt.Sprintf(`
+  - id: %s
+    rule: R1
+    reason: the test starts it on a connection on purpose
+    executable: %s
+    descends_from: %s
+`, id, executable, descendsFrom)
 }
 
 func TestPathResolvesToTheIdentityTheKernelReports(t *testing.T) {
@@ -84,27 +161,19 @@ func TestPathResolvesToTheIdentityTheKernelReports(t *testing.T) {
 func TestProgramCoveredByAnExceptionRaisesNothing(t *testing.T) {
 	requireKernel(t)
 	client, _, _, _ := connected(t, "tcp4", "127.0.0.1:0")
-	except := exceptions(t, fmt.Sprintf(`
-  - id: true-under-a-shell
-    rule: R1
-    reason: the test starts it on a connection on purpose
-    executable: %s
-    descends_from: %s
-`, program(t, "true"), program(t, "sh")))
+	from := launcher(t)
+	except := exceptions(t, expected("true-under-the-launcher", program(t, "true"), from))
 	w := watchWith(t, Options{}, except)
 
-	cmd := underShell(t, client, "true")
-	w.untilExit(run(t, cmd))
+	pid := launch(t, w, from, client, "true")
 
-	for _, a := range w.alerts {
-		if a.Process.Comm == "true" {
-			t.Errorf("an alert about the program the exception covers: %+v", a)
-		}
+	if got := below(w, pid); len(got) != 0 {
+		t.Errorf("%d alert(s) below the launcher, want none: %+v", len(got), got)
 	}
 	if got := w.engine.Stats().Excepted; got != 1 {
 		t.Errorf("%d signal(s) covered by an exception, want 1", got)
 	}
-	if hits := except.Hits(); len(hits) != 1 || hits[0].ID != "true-under-a-shell" || hits[0].Count != 1 {
+	if hits := except.Hits(); len(hits) != 1 || hits[0].ID != "true-under-the-launcher" || hits[0].Count != 1 {
 		t.Errorf("hits = %+v, want the exception applied once", hits)
 	}
 }
@@ -112,59 +181,48 @@ func TestProgramCoveredByAnExceptionRaisesNothing(t *testing.T) {
 func TestAnExceptionCoversOneProgramInOnePlace(t *testing.T) {
 	requireKernel(t)
 	client, _, _, _ := connected(t, "tcp4", "127.0.0.1:0")
+	from := launcher(t)
+
+	// alerted checks that the only alert below the launcher is about the
+	// program it started, and that no exception applied.
+	alerted := func(t *testing.T, w *watcher, except *detect.Exceptions, pid int, comm string) {
+		t.Helper()
+		got := below(w, pid)
+		if len(got) != 1 || got[0].Process.Comm != comm || got[0].Rule != detect.DirectShell {
+			t.Errorf("alerts below the launcher = %+v, want one of R1 about %s", got, comm)
+		}
+		if hits := except.Hits(); hits[0].Count != 0 {
+			t.Errorf("the exception applied %d time(s), want none", hits[0].Count)
+		}
+	}
 
 	t.Run("another program in the same place", func(t *testing.T) {
-		except := exceptions(t, fmt.Sprintf(`
-  - id: true-under-a-shell
-    rule: R1
-    reason: the test starts it on a connection on purpose
-    executable: %s
-    descends_from: %s
-`, program(t, "true"), program(t, "sh")))
+		except := exceptions(t, expected("true-under-the-launcher", program(t, "true"), from))
 		w := watchWith(t, Options{}, except)
-
 		// env prints its environment and exits. It is not the program the
 		// exception names.
-		cmd := underShell(t, client, "env")
-		w.untilExit(run(t, cmd))
-
-		found := false
-		for _, a := range w.alerts {
-			found = found || (a.Process.Comm == "env" && a.Rule == detect.DirectShell)
-		}
-		if !found {
-			t.Errorf("no alert about env among %d: %+v", len(w.alerts), w.alerts)
-		}
-		if got := w.engine.Stats().Excepted; got != 0 {
-			t.Errorf("%d signal(s) covered by an exception, want none", got)
-		}
+		alerted(t, w, except, launch(t, w, from, client, "env"), "env")
 	})
 
 	t.Run("the same program somewhere else", func(t *testing.T) {
 		// The exception expects it below sleep, and nothing here descends
 		// from sleep.
-		except := exceptions(t, fmt.Sprintf(`
-  - id: true-under-sleep
-    rule: R1
-    reason: the test wants an exception that does not apply
-    executable: %s
-    descends_from: %s
-`, program(t, "true"), program(t, "sleep")))
+		except := exceptions(t, expected("true-under-sleep", program(t, "true"), program(t, "sleep")))
 		w := watchWith(t, Options{}, except)
+		alerted(t, w, except, launch(t, w, from, client, "true"), "true")
+	})
 
-		cmd := underShell(t, client, "true")
-		w.untilExit(run(t, cmd))
-
-		found := false
-		for _, a := range w.alerts {
-			found = found || (a.Process.Comm == "true" && a.Rule == detect.DirectShell)
+	t.Run("below a program that root no longer owns", func(t *testing.T) {
+		// The launcher belongs to root when the exceptions are loaded, and is
+		// given away afterwards. What counts is what the kernel says about the
+		// file that is running, each time.
+		given := launcher(t)
+		except := exceptions(t, expected("true-under-the-launcher", program(t, "true"), given))
+		if err := os.Chown(given, 12345, 12345); err != nil {
+			t.Fatal(err)
 		}
-		if !found {
-			t.Errorf("no alert about true among %d: %+v", len(w.alerts), w.alerts)
-		}
-		if hits := except.Hits(); hits[0].Count != 0 {
-			t.Errorf("the exception applied %d time(s), want none", hits[0].Count)
-		}
+		w := watchWith(t, Options{}, except)
+		alerted(t, w, except, launch(t, w, given, client, "true"), "true")
 	})
 }
 

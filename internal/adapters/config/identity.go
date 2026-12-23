@@ -32,9 +32,6 @@ const (
 	groupOrOtherWrite = 0o022
 )
 
-// errNotLinux is returned by what needs Linux when built for another system.
-var errNotLinux = errors.New("exceptions need Linux")
-
 // maxMountinfo bounds how much of the list of mounts is read.
 const maxMountinfo = 16 << 20
 
