@@ -22,6 +22,7 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
 	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
 	"github.com/santyxswc/shellwatch/internal/app"
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -164,11 +165,14 @@ func newSink(format, show string, w io.Writer, loc *time.Location) (app.EventSin
 	}
 	switch format {
 	case formatText:
-		out := console.NewWriter(w, loc)
-		if all {
-			return out, nil
+		// The table sees every event, whatever is printed: a process that is
+		// shown is explained by others that are not.
+		table := proctable.New(proctable.Options{})
+		out := console.NewWriter(w, loc).WithProcesses(table)
+		if !all {
+			out.Only(kinds...)
 		}
-		return out.Only(kinds...), nil
+		return app.NewTracker(table, out), nil
 	case formatJSONL:
 		return eventlog.NewWriter(w), nil
 	default:

@@ -58,37 +58,37 @@
 08:58:59.536705 snapshot pid=66 ppid=61 uid=0 euid=0 comm="sleep" exe="/usr/bin/sleep"
 08:59:00.485644 exit pid=66 status=0
 08:59:00.486993 fork pid=72 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"]
+08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"] lineage=["init" "capture.sh" "ls"]
 08:59:00.494194 exit pid=72 status=0
 08:59:00.494779 fork pid=73 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"]
+08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"] lineage=["init" "capture.sh" "sh"]
 08:59:00.511570 fork pid=74 ppid=73 uid=0 euid=0 comm="sh"
-08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"]
+08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] lineage=["init" "capture.sh" "sh" "uname"]
 08:59:00.517026 exit pid=74 status=0
-08:59:00.520341 exec pid=73 ppid=61 uid=0 euid=0 comm="id" file="/usr/bin/id" args=["id" "-u"]
+08:59:00.520341 exec pid=73 ppid=61 uid=0 euid=0 comm="id" file="/usr/bin/id" args=["id" "-u"] lineage=["init" "capture.sh" "id"]
 08:59:00.525640 exit pid=73 status=0
 08:59:00.527245 fork pid=75 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.528140 exec pid=75 ppid=61 uid=0 euid=0 comm="mkdir" file="/usr/bin/mkdir" args=["mkdir" "/sys/fs/cgroup/demo"]
+08:59:00.528140 exec pid=75 ppid=61 uid=0 euid=0 comm="mkdir" file="/usr/bin/mkdir" args=["mkdir" "/sys/fs/cgroup/demo"] lineage=["init" "capture.sh" "mkdir"]
 08:59:00.532591 cgroup id=24 path="/demo"
 08:59:00.532750 exit pid=75 status=0
 08:59:00.533282 fork pid=76 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.534385 exec pid=76 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "echo $$ > /sys/fs/cgroup/demo/cgroup.procs; exec /usr/bin/env true"]
-08:59:00.548202 exec pid=76 ppid=61 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"]
-08:59:00.554321 exec pid=76 ppid=61 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"]
+08:59:00.534385 exec pid=76 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "echo $$ > /sys/fs/cgroup/demo/cgroup.procs; exec /usr/bin/env true"] lineage=["init" "capture.sh" "sh"]
+08:59:00.548202 exec pid=76 ppid=61 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] lineage=["init" "capture.sh" "env"]
+08:59:00.554321 exec pid=76 ppid=61 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] lineage=["init" "capture.sh" "true"]
 08:59:00.556135 exit pid=76 status=0
 08:59:00.556665 fork pid=77 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"]
+08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"] lineage=["init" "capture.sh" "sh"]
 08:59:00.566546 exit pid=77 status=3
 08:59:00.567722 fork pid=78 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.568840 exec pid=78 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "kill -TERM $$"]
+08:59:00.568840 exec pid=78 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "kill -TERM $$"] lineage=["init" "capture.sh" "sh"]
 08:59:00.576415 exit pid=78 signal=15
 08:59:00.582426 fork pid=79 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.583295 exec pid=79 ppid=61 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.2"]
+08:59:00.583295 exec pid=79 ppid=61 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.2"] lineage=["init" "capture.sh" "sleep"]
 08:59:00.786301 exit pid=79 status=0
 08:59:00.789704 fork pid=80 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.792008 exec pid=80 ppid=61 uid=0 euid=0 comm="rmdir" file="/usr/bin/rmdir" args=["rmdir" "/sys/fs/cgroup/demo"]
+08:59:00.792008 exec pid=80 ppid=61 uid=0 euid=0 comm="rmdir" file="/usr/bin/rmdir" args=["rmdir" "/sys/fs/cgroup/demo"] lineage=["init" "capture.sh" "rmdir"]
 08:59:00.797094 cgroup_gone id=24
 08:59:00.797255 exit pid=80 status=0
 08:59:00.798856 fork pid=81 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.799943 exec pid=81 ppid=61 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.5"]
+08:59:00.799943 exec pid=81 ppid=61 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep" args=["sleep" "0.5"] lineage=["init" "capture.sh" "sleep"]
 08:59:01.304380 exit pid=81 status=0

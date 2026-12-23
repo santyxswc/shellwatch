@@ -40,10 +40,11 @@ bin/vimto:
 test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
 	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v $(KERNEL_PKGS)
 
-## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners)
+## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners);
+## SHELLWATCH_DOCKER_TESTS=1 adds the ones that start a container
 test-host-root:
 	go test -c -o bin/ebpfsource.test $(KERNEL_PKGS)
-	sudo SHELLWATCH_KERNEL_TESTS=1 bin/ebpfsource.test -test.v -test.count=1
+	sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_DOCKER_TESTS=$(SHELLWATCH_DOCKER_TESTS) bin/ebpfsource.test -test.v -test.count=1
 
 builder:
 	docker build -q -t $(BUILDER_IMAGE) build
