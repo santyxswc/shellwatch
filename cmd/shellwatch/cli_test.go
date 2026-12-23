@@ -779,3 +779,30 @@ func TestTheLiveCommandsPassTheQuestionsToTheSource(t *testing.T) {
 		})
 	}
 }
+
+func TestTheHelpNamesEveryKindOfEvent(t *testing.T) {
+	_, list, found := strings.Cut(usage, "separated by commas:")
+	list, _, ended := strings.Cut(list, "or all.")
+	if !found || !ended {
+		t.Fatal("the help does not say which kinds of event -show takes")
+	}
+	var named []string
+	for name := range strings.SplitSeq(list, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			named = append(named, name)
+		}
+	}
+	known := 0
+	for k := domain.Kind(1); k < 64; k++ {
+		if _, ok := domain.ParseKind(k.String()); !ok {
+			continue
+		}
+		known++
+		if !slices.Contains(named, k.String()) {
+			t.Errorf("the help does not name %s", k)
+		}
+	}
+	if known != len(named) {
+		t.Errorf("the help names %q, and there are %d kinds", named, known)
+	}
+}
