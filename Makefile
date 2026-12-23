@@ -12,15 +12,17 @@ VIMTO ?= bin/vimto
 KERNEL ?= 6.12
 KERNEL_IMAGE ?= ghcr.io/cilium/ci-kernels:$(KERNEL)
 KERNEL_PKGS := ./internal/adapters/ebpfsource/
+# What only runs in a VM: the module of the lab is never loaded anywhere else.
+VM_PKGS := $(KERNEL_PKGS) ./test/labmodule/
 
 # The attack corpus can run inside a container of this image.
 LAB_IMAGE_NAME ?= shellwatch-corpus
-# What the lab runs: the attack corpus, the benign suite, and what an exception does not cover.
-LAB_TESTS ?= ^(TestTechniques|TestScenarios|TestExceptionForTheServiceDoesNotCoverAnotherSshd)$$
+# What the lab runs: the attack corpus, the escalations, the benign suite, and what an exception does not cover.
+LAB_TESTS ?= ^(TestTechniques|TestEscalations|TestScenarios|TestExceptionForTheServiceDoesNotCoverAnotherSshd)$$
 
 # The kernel object is compiled and formatted only with the pinned builder image.
 BUILDER_IMAGE ?= shellwatch-builder
-BPF_SOURCES := $(wildcard bpf/*.c bpf/*.h)
+C_SOURCES := $(wildcard bpf/*.c bpf/*.h test/labmodule/src/*.c)
 GENERATED_DIR := internal/adapters/ebpfsource
 IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
@@ -43,7 +45,7 @@ bin/vimto:
 
 ## test-vm: kernel integration tests in a VM, e.g. make test-vm KERNEL=5.15
 test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
-	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v $(KERNEL_PKGS)
+	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v $(VM_PKGS)
 
 ## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners);
 ## SHELLWATCH_DOCKER_TESTS=1 adds the ones that start a container
@@ -93,8 +95,8 @@ lint-go:
 
 ## lint-c: check the formatting of the BPF sources with the pinned clang-format
 lint-c: builder
-	$(IN_BUILDER) clang-format --dry-run -Werror $(BPF_SOURCES)
+	$(IN_BUILDER) clang-format --dry-run -Werror $(C_SOURCES)
 
 ## fmt-c: format the BPF sources in place
 fmt-c: builder
-	$(IN_BUILDER) clang-format -i $(BPF_SOURCES)
+	$(IN_BUILDER) clang-format -i $(C_SOURCES)

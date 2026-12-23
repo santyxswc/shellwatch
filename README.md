@@ -149,7 +149,14 @@ The detections are run against an [attack corpus](docs/corpus.md): 56 ways of ge
 
 Every one of the 56 gives the expected verdict on each kernel of the matrix; `make lab` runs them, and so does [a workflow](.github/workflows/lab.yml), in virtual machines, on the runner and with the attacks inside a container. What gets past the sensor, and why, is in [docs/evasion.md](docs/evasion.md).
 
-The other side is measured too. A [benign suite](docs/benign.md) of 19 scenarios of ordinary work runs next to the sensor: a login over ssh, commands over ssh with and without a terminal, scp, rsync, git and ansible over ssh, `curl | sh`, a clone and a build as a CI job does them, `make -j`, `npm install`, tmux, services made with socat and rsync, and building and entering containers with Docker. Nothing is raised about any of them once sshd and a service started the way inetd starts one have their exceptions: sshd hands every connection to a program as its standard input and drives the shell of a login from that connection, which are exactly the two shapes the detections look for.
+Privileges are tried apart, in [five escalations](docs/escalations.md). The last step of an exploit of the kernel, which is to have it hand out the credentials of root, is done by a small kernel module that is loaded only in the virtual machines of the lab, on an ordinary user that then has to read a file of root:
+
+| | Escalations | What the sensor says |
+| --- | --- | --- |
+| The kernel installs new credentials: all of those of init, only the effective id, only the capabilities, and from inside a user namespace | 4 | alert, `critical`, by the third detection |
+| The ids are written over in the credentials in use, and nothing is installed | 1 | **nothing**, a known limit until the next detection |
+
+The other side is measured too. A [benign suite](docs/benign.md) of 20 scenarios of ordinary work runs next to the sensor: a login over ssh, commands over ssh with and without a terminal, scp, rsync, git and ansible over ssh, `curl | sh`, a clone and a build as a CI job does them, `make -j`, `npm install`, tmux, set-user-ID programs and user namespaces, services made with socat and rsync, and building and entering containers with Docker. Nothing is raised about any of them once sshd and a service started the way inetd starts one have their exceptions: sshd hands every connection to a program as its standard input and drives the shell of a login from that connection, which are exactly the two shapes the detections look for.
 
 ## Where it is going
 
@@ -157,7 +164,7 @@ The other side is measured too. A [benign suite](docs/benign.md) of 19 scenarios
 | --- | --- | --- |
 | Direct shell | At every exec and fork, and for what was already running: is standard input, output or error a network socket, whatever the binary is called | **detects** (R1) |
 | Relayed shell | For a shell or an interpreter started to read commands from a pipe, FIFO, socket pair or pty: who holds the other end of what it reads and of what it writes, and does that process hold a network connection | **detects** (R2) |
-| Root without a legitimate path | When a process gets new credentials: a user id that becomes 0, a capability that was not permitted, or a user namespace left for a less deep one, when neither the old credentials nor the exec of a setuid binary of root allowed it | **in place** (P1), and quiet on every legitimate path; not tried yet against a real escalation |
+| Root without a legitimate path | When a process gets new credentials: a user id that becomes 0, a capability that was not permitted, or a user namespace left for a less deep one, when neither the old credentials nor the exec of a setuid binary of root allowed it | **detects** (P1) |
 | Credential integrity | Credentials that changed without going through the kernel's own commit path | planned |
 | Foreign code in a setuid process | A setuid-root process mapping or executing a file that does not belong to root | planned |
 
@@ -188,7 +195,7 @@ Alongside the detections: the [evasion matrix](docs/evasion.md), which grows wit
 ```console
 $ make test                  # unit tests, no privileges needed
 $ make test-vm KERNEL=6.12   # load and exercise the kernel programs in a VM
-$ make lab KERNEL=6.12       # run the attack corpus against the sensor in a VM
+$ make lab KERNEL=6.12       # run the attack corpus and the escalations against the sensor in a VM
 $ make generate              # rebuild the kernel object after touching bpf/
 $ make lint
 ```
@@ -201,4 +208,4 @@ Run attack tooling only in disposable virtual machines you own, and run the sens
 
 ## License
 
-User space is licensed under [Apache-2.0](LICENSE). The eBPF programs in `bpf/` are dual licensed `GPL-2.0-only OR BSD-2-Clause`, because the kernel only lets GPL-compatible programs call the helpers they need. The headers in `bpf/include` and `bpf/vmlinux` come from other projects and keep their own licenses. [ADR 0004](docs/adr/0004-licensing.md)
+User space is licensed under [Apache-2.0](LICENSE). The eBPF programs in `bpf/` are dual licensed `GPL-2.0-only OR BSD-2-Clause`, because the kernel only lets GPL-compatible programs call the helpers they need. The kernel module of the lab, in `test/labmodule/src`, is `GPL-2.0-only`. The headers in `bpf/include` and `bpf/vmlinux` come from other projects and keep their own licenses. [ADR 0004](docs/adr/0004-licensing.md)

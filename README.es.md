@@ -149,7 +149,14 @@ Las detecciones se corren contra un [corpus de ataques](docs/corpus.md): 56 form
 
 Las 56 dan el veredicto esperado en cada kernel de la matriz; `make lab` las corre, y también [un flujo de trabajo](.github/workflows/lab.yml), en máquinas virtuales, en el runner y con los ataques dentro de un contenedor. Qué se le escapa al sensor, y por qué, está en [docs/evasion.md](docs/evasion.md).
 
-El otro lado también se mide. Una [suite benigna](docs/benign.md) de 19 escenarios de trabajo cotidiano corre junto al sensor: un inicio de sesión por ssh, órdenes por ssh con y sin terminal, scp, rsync, git y ansible sobre ssh, `curl | sh`, un clonado y una compilación como los hace un trabajo de CI, `make -j`, `npm install`, tmux, servicios hechos con socat y rsync, y construir y entrar en contenedores con Docker. No se levanta nada sobre ninguno una vez que sshd y un servicio arrancado como los arranca inetd tienen sus excepciones: sshd le entrega cada conexión a un programa como su entrada estándar y maneja la shell de un inicio de sesión desde esa conexión, que son justo las dos formas que buscan las detecciones.
+Los privilegios se prueban aparte, con [cinco escaladas](docs/escalations.md). El último paso de un exploit del kernel, que es hacer que entregue las credenciales de root, lo da un módulo de kernel pequeño que solo se carga en las máquinas virtuales del laboratorio, sobre un usuario corriente que después tiene que leer un archivo de root:
+
+| | Escaladas | Qué dice el sensor |
+| --- | --- | --- |
+| El kernel instala credenciales nuevas: todas las de init, solo el id efectivo, solo las capacidades, y desde dentro de un espacio de nombres de usuario | 4 | alerta, `critical`, por la tercera detección |
+| Los ids se escriben encima de las credenciales en uso, y no se instala nada | 1 | **nada**, un límite conocido hasta la siguiente detección |
+
+El otro lado también se mide. Una [suite benigna](docs/benign.md) de 20 escenarios de trabajo cotidiano corre junto al sensor: un inicio de sesión por ssh, órdenes por ssh con y sin terminal, scp, rsync, git y ansible sobre ssh, `curl | sh`, un clonado y una compilación como los hace un trabajo de CI, `make -j`, `npm install`, tmux, programas con el bit set-user-ID y espacios de nombres de usuario, servicios hechos con socat y rsync, y construir y entrar en contenedores con Docker. No se levanta nada sobre ninguno una vez que sshd y un servicio arrancado como los arranca inetd tienen sus excepciones: sshd le entrega cada conexión a un programa como su entrada estándar y maneja la shell de un inicio de sesión desde esa conexión, que son justo las dos formas que buscan las detecciones.
 
 ## Hacia dónde va
 
@@ -157,7 +164,7 @@ El otro lado también se mide. Una [suite benigna](docs/benign.md) de 19 escenar
 | --- | --- | --- |
 | Shell directa | En cada exec y fork, y para lo que ya estaba corriendo: si la entrada, la salida o el error estándar son un socket de red, se llame como se llame el binario | **detecta** (R1) |
 | Shell retransmitida | Para una shell o un intérprete arrancado para leer órdenes de una tubería, FIFO, socketpair o pty: quién tiene el otro extremo de lo que lee y de lo que escribe, y si ese proceso tiene una conexión de red | **detecta** (R2) |
-| Root sin camino legítimo | Cuando un proceso recibe credenciales nuevas: un id de usuario que pasa a 0, una capacidad que no estaba permitida, o un espacio de nombres de usuario que se deja por uno menos profundo, sin que lo permitieran ni las credenciales anteriores ni el exec de un binario setuid de root | **en su sitio** (P1), y en silencio en todos los caminos legítimos; todavía no se ha probado contra una escalada real |
+| Root sin camino legítimo | Cuando un proceso recibe credenciales nuevas: un id de usuario que pasa a 0, una capacidad que no estaba permitida, o un espacio de nombres de usuario que se deja por uno menos profundo, sin que lo permitieran ni las credenciales anteriores ni el exec de un binario setuid de root | **detecta** (P1) |
 | Integridad de credenciales | Credenciales que cambiaron sin pasar por el camino del propio kernel | planeada |
 | Código ajeno en un proceso setuid | Un proceso setuid de root que mapea o ejecuta un archivo que no pertenece a root | planeada |
 
@@ -188,7 +195,7 @@ Junto a las detecciones: la [matriz de evasión](docs/evasion.md), que crece con
 ```console
 $ make test                  # pruebas unitarias, sin privilegios
 $ make test-vm KERNEL=6.12   # carga y ejercita los programas del kernel en una VM
-$ make lab KERNEL=6.12       # corre el corpus de ataques contra el sensor en una VM
+$ make lab KERNEL=6.12       # corre el corpus de ataques y las escaladas contra el sensor en una VM
 $ make generate              # reconstruye el objeto del kernel tras tocar bpf/
 $ make lint
 ```
@@ -201,4 +208,4 @@ Corre herramientas de ataque solo en máquinas virtuales desechables que sean tu
 
 ## Licencia
 
-El espacio de usuario está bajo [Apache-2.0](LICENSE). Los programas eBPF de `bpf/` tienen doble licencia `GPL-2.0-only OR BSD-2-Clause`, porque el kernel solo deja que programas compatibles con la GPL llamen a los helpers que necesitan. Las cabeceras de `bpf/include` y `bpf/vmlinux` vienen de otros proyectos y conservan sus propias licencias. [ADR 0004](docs/adr/0004-licensing.md)
+El espacio de usuario está bajo [Apache-2.0](LICENSE). Los programas eBPF de `bpf/` tienen doble licencia `GPL-2.0-only OR BSD-2-Clause`, porque el kernel solo deja que programas compatibles con la GPL llamen a los helpers que necesitan. El módulo de kernel del laboratorio, en `test/labmodule/src`, es `GPL-2.0-only`. Las cabeceras de `bpf/include` y `bpf/vmlinux` vienen de otros proyectos y conservan sus propias licencias. [ADR 0004](docs/adr/0004-licensing.md)

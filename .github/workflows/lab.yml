@@ -1,6 +1,7 @@
 name: Lab
 
-# The attack corpus and the benign suite against the sensor: in a virtual
+# The attack corpus and the benign suite against the sensor, and in the virtual
+# machines the escalations, which run nowhere else: in a virtual
 # machine on every kernel of the matrix, on the kernel of the runner, and with
 # every technique inside a container while the sensor watches from the host.
 # It runs every week, when asked, and on changes to what decides the verdicts.
@@ -11,6 +12,7 @@ on:
   pull_request:
     paths:
       - "test/corpus/**"
+      - "test/labmodule/**"
       - "bpf/**"
       - "internal/app/detect/**"
       - "internal/app/proctable/**"
