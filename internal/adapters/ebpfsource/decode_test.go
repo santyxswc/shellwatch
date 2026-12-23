@@ -178,6 +178,13 @@ func wireExec(filename, args string, flags uint32) shellwatchSwExecEvent {
 	return rec
 }
 
+// wireImageExec returns an exec record of a file called image.
+func wireImageExec(image string) shellwatchSwExecEvent {
+	rec := wireExec("/tmp/worker", "worker\x00", 0)
+	fill(rec.ExeName[:], image)
+	return rec
+}
+
 // wireFork returns a fork record.
 func wireFork(comm string, flags uint32) shellwatchSwForkEvent {
 	return shellwatchSwForkEvent{Hdr: wireHdr(shellwatchSwEventKindSW_EVENT_FORK), Task: wireTask(comm, flags)}
@@ -220,6 +227,13 @@ func wantExec(filename string, args []string, filenameCut, argsCut bool) domain.
 		Args:              args,
 		ArgsTruncated:     argsCut,
 	}
+	return ev
+}
+
+// wantImageExec is the event that wireImageExec should decode to.
+func wantImageExec(image string) domain.Event {
+	ev := wantExec("/tmp/worker", []string{"worker"}, false, false)
+	ev.Exec.ExeName = image
 	return ev
 }
 
@@ -272,6 +286,9 @@ func TestDecode(t *testing.T) {
 	high := "/tmp/\x80\xfe\xff\xc3\xa9"
 	args := []string{"ls", "-l"}
 	exec := func(flags uint32) []byte { return serialise(t, wireExec("/bin/ls", "ls\x00-l\x00", flags)) }
+	image := func(name string) []byte { return serialise(t, wireImageExec(name)) }
+	// fullImage fills the field of the name, leaving no room for a terminator.
+	fullImage := strings.Repeat("n", 64)
 
 	tests := []struct {
 		name string
@@ -291,6 +308,10 @@ func TestDecode(t *testing.T) {
 			raw:  exec(^uint32(execFilenameTruncated | execArgsTruncated)),
 			want: wantExec("/bin/ls", args, false, false),
 		},
+		{name: "exec with the name of its image", raw: image("bash"), want: wantImageExec("bash")},
+		{name: "exec with an image name without terminator", raw: image(fullImage), want: wantImageExec(fullImage)},
+		{name: "exec with junk after the image name", raw: image("sh\x00junk"), want: wantImageExec("sh")},
+		{name: "exec with an image name of high bytes", raw: image("\xff\x80"), want: wantImageExec("\xff\x80")},
 		{name: "exec with empty strings", raw: serialise(t, wireExec("", "", 0)), want: wantExec("", nil, false, false)},
 		{
 			name: "exec with a filename without terminator",

@@ -8,7 +8,6 @@ package detect
 
 import (
 	"net/netip"
-	"path"
 	"slices"
 	"strings"
 
@@ -88,7 +87,7 @@ var nodeSyntax = syntax{
 // syntaxes maps the name of an interpreter, without its version, to its
 // command line.
 var syntaxes = map[string]syntax{
-	"sh": shellSyntax, "bash": shellSyntax, "dash": shellSyntax, "ash": shellSyntax,
+	"sh": shellSyntax, "bash": shellSyntax, "dash": shellSyntax, "ash": shellSyntax, "hush": shellSyntax,
 	"zsh": shellSyntax, "ksh": shellSyntax, "mksh": shellSyntax,
 	"csh":  {program: "c", shell: true},
 	"tcsh": {program: "c", shell: true},
@@ -116,9 +115,6 @@ var syntaxes = map[string]syntax{
 // opens them. An interpreter given one as its script reads from there.
 var stdinNames = []string{"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
 
-// appletShells are the shells a BusyBox binary can be asked to be.
-var appletShells = []string{"sh", "ash", "hush"}
-
 // readsStdin reports whether an interpreter started with these arguments takes
 // what it runs from its standard input: no command on the command line and no
 // script to open. name is the name of the interpreter without its version, and
@@ -129,17 +125,6 @@ var appletShells = []string{"sh", "ash", "hush"}
 // another in the execution that follows. Arguments that are missing are read
 // as none.
 func readsStdin(name string, args []string) bool {
-	if name == "busybox" {
-		// The applet is the name the binary was called by, as when /bin/sh
-		// is a link to it, or else the first argument, as in busybox sh.
-		if len(args) > 0 && slices.Contains(appletShells, strings.TrimPrefix(path.Base(args[0]), "-")) {
-			return readsStdin("sh", args)
-		}
-		if len(args) < 2 || !slices.Contains(appletShells, args[1]) {
-			return false
-		}
-		return readsStdin("sh", args[1:])
-	}
 	if name == "pwsh" {
 		// Its options are whole words in any case. Started with none it
 		// reads commands; anything else is left alone.
@@ -213,7 +198,7 @@ func reader(p *domain.Process, program string, args []string) bool {
 	if !ok {
 		return false
 	}
-	return readsStdin(strings.TrimRight(name, "0123456789."), args)
+	return readsStdin(strings.TrimRight(name, versionChars), args)
 }
 
 // side is one of the two directions of a process: what it reads, and what it

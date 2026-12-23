@@ -193,6 +193,12 @@ func TestRoundTrip(t *testing.T) {
 	cutPath := cgroupEvent("/a")
 	cutPath.Cgroup.PathTruncated = true
 	cutPath.Cgroup.Existing = true
+	linked := execEvent("worker", "/tmp/worker", "worker")
+	linked.Exec.ExeName = "bash"
+	strange := execEvent("worker", "/tmp/worker")
+	strange.Exec.ExeName = notUTF8
+	hostileName := execEvent("worker", "/tmp/worker")
+	hostileName.Exec.ExeName = hostile
 
 	tests := []struct {
 		name     string
@@ -215,6 +221,9 @@ func TestRoundTrip(t *testing.T) {
 			ev:       execEvent("<&>", "/tmp/<a>&b", "<&>"),
 			contains: []string{`"comm":"<&>"`, `"filename":"/tmp/<a>&b"`, `"args":["<&>"]`},
 		},
+		{name: "exec through a link", ev: linked, contains: []string{`"filename":"/tmp/worker","exe_name":"bash"`}},
+		{name: "exec of a file with a name that is not UTF-8", ev: strange, contains: []string{`"exe_name":{"b64":`}},
+		{name: "exec of a file with a hostile name", ev: hostileName},
 		{name: "fork", ev: forkEvent("sh")},
 		{name: "hostile fork", ev: forkEvent(hostile)},
 		{name: "fork that is not UTF-8", ev: forkEvent(notUTF8)},
@@ -281,6 +290,16 @@ func TestRoundTrip(t *testing.T) {
 				t.Errorf("read back %+v, want %+v", got, tt.ev)
 			}
 		})
+	}
+}
+
+func TestAnExecWithoutTheNameOfItsImageWritesNoKeyForIt(t *testing.T) {
+	var buf bytes.Buffer
+	if err := NewWriter(&buf).Emit(execEvent("ls", "/bin/ls", "ls")); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+	if strings.Contains(buf.String(), "exe_name") {
+		t.Errorf("line %q has an exe_name key", buf.String())
 	}
 }
 

@@ -16,8 +16,9 @@ The detection is a statement about state: at the moment a process is created, at
 | Uses UDP, IPv6 or Multipath TCP instead of TCP over IPv4 | Alert. Any socket of the internet families counts | [`bash-dev-udp`](../test/corpus/shells/bash-dev-udp.sh), [`python-udp`](../test/corpus/shells/python-udp.sh), [`python-ipv6`](../test/corpus/shells/python-ipv6.sh), [`python-mptcp`](../test/corpus/shells/python-mptcp.sh) |
 | Listens instead of connecting out | Alert on the accepted connection | [`python-bind`](../test/corpus/shells/python-bind.sh), [`perl-bind`](../test/corpus/shells/perl-bind.sh), [`c-bind`](../test/corpus/shells/c-bind.sh), [`socat-listen-nofork`](../test/corpus/shells/socat-listen-nofork.sh), [`systemd-socket-activate`](../test/corpus/shells/systemd-socket-activate.sh) |
 | Copies the shell under a name that says nothing | Alert, one level lower: `high` and not `critical`. The name of a program adds a level and never decides | [`renamed-shell`](../test/corpus/shells/renamed-shell.sh) |
+| Reaches the shell through a symbolic link with a name that says nothing | Alert, `critical`. The path that was executed is what the attacker wrote; the name that counts is that of the file the kernel ended up running. See [below](#the-name-of-a-process) | [`symlinked-shell`](../test/corpus/shells/symlinked-shell.sh), `TestALinkOfAnotherNameDoesNotChangeTheNameOfTheFileThatRuns` |
 | Forges the name in the arguments, for example that of a kernel thread | Alert, `critical`. The arguments are shown and never trusted | [`fake-argv0`](../test/corpus/shells/fake-argv0.sh) |
-| Has the shell execute itself again through `/proc/self/exe`, so that the kernel names the process `exe` | Alert, `high`. See [below](#the-name-of-a-process) | [`proc-self-exe`](../test/corpus/shells/proc-self-exe.sh) |
+| Has the shell execute itself again through `/proc/self/exe`, so that the kernel names the process `exe` | Alert, `critical`. The process is named `exe` and the file that runs is still called `bash`. See [below](#the-name-of-a-process) | [`proc-self-exe`](../test/corpus/shells/proc-self-exe.sh) |
 | Runs the shell from memory with `memfd_create`, with no file of it on disk | Alert, `high` | [`python-memfd`](../test/corpus/shells/python-memfd.sh) |
 | Runs the dynamic loader and has it load the shell, so that the program executed is `ld.so` | Alert, `high` | [`ld-so-loader`](../test/corpus/shells/ld-so-loader.sh) |
 | Detaches: new session, background, a parent that exits at once | Alert. The lineage is kept from the events, not from who the parent is now | [`bash-detached`](../test/corpus/shells/bash-detached.sh), [`perl-io-system`](../test/corpus/shells/perl-io-system.sh), [`ruby-spawn`](../test/corpus/shells/ruby-spawn.sh) |
@@ -45,7 +46,19 @@ The name the kernel keeps for a process is the last part of the path it executed
 - A program executed through `/proc/self/exe` is named `exe`, whatever it is. A shell that executes itself again that way, with the connection on its descriptors, is a shell named `exe`.
 - BusyBox does this on its own. Built to prefer the programs it carries, it does not run `sh` when `busybox nc HOST PORT -e sh` asks for it: it executes itself again through `/proc/self/exe`, and renames itself `sh` afterwards with `prctl`, which is what `ps` shows from then on. The same command is a process named `sh` with one build of BusyBox and one named `exe` with another, and the first run of the corpus on the CI runner differed from the run in the container image for exactly that reason.
 
-This is why the name of the program adds one level to an alert and never decides whether there is one. Every case above is an alert: what changes is `high` or `critical`. The relayed shell is another matter, and [says so](#missed-1).
+The path that was executed says no more: it is what the caller wrote, and a symbolic link of any name leads to any file.
+
+So a third name is read, at the execution and from the kernel: the name that the file of the image has in its directory. It is not what the caller wrote but where the kernel arrived. Through `/proc/self/exe` or through a link called `updater` it is `bash`, and for a script it is the name of its interpreter. A program is taken for a shell or an interpreter when that name is one, and when it is not, the path is still read, because a distribution may ship `awk` as a link to a program with a name of its own.
+
+One file can also be many programs. A BusyBox binary is a shell, a `grep` and an `nc`, and its name says only that it is BusyBox. Which one it is this time is the name it was called by, which is the first of its arguments, or the argument after that in `busybox sh`. BusyBox reads the same thing to decide what to be, so a forged name there runs the program it names. The `nc` of BusyBox with the connection on its descriptors gets no level for being a shell, and the `sh` of the same file does (`TestABusyBoxBinaryIsJudgedByTheProgramItWasAskedToBe`).
+
+What that name does not see through:
+
+- A copy is another file, and it has the name it was given. A hard link is one more name of the same file, and the kernel reports the one that was executed (`TestACopyUnderAnotherNameHasThatName`, `TestAHardLinkHasTheNameThatWasExecuted`).
+- A program run from memory has the name its creator gave to `memfd_create`, behind a prefix that no file on disk can have.
+- The dynamic loader that is asked to load the shell runs as itself.
+
+This is why, for the first detection, the name of the program adds one level to an alert and never decides whether there is one. Every case above is an alert: what changes is `high` or `critical`. The relayed shell is another matter, and [says so](#missed-1).
 
 ### A socket that listened
 
@@ -73,6 +86,7 @@ The second detection is about a shell that never holds the connection. It asks t
 | Has the relay start the shell itself on pipes or on a pair of local sockets | Alert, `high` | [`ncat-exec`](../test/corpus/shells/ncat-exec.sh), [`socat-exec`](../test/corpus/shells/socat-exec.sh), [`node-pipe`](../test/corpus/shells/node-pipe.sh) |
 | Gives the shell a pseudo-terminal, so that it behaves as in a login and its descriptors look like those of any terminal | Alert, `high`. The master of the terminal is found from its other side | [`socat-pty`](../test/corpus/shells/socat-pty.sh), [`python-pty-relay`](../test/corpus/shells/python-pty-relay.sh) |
 | Uses UDP for the relay | Alert, `high`. Any socket of the internet families that is not listening counts | [`ncat-udp-mkfifo`](../test/corpus/shells/ncat-udp-mkfifo.sh) |
+| Has the relay start the shell through a symbolic link with a name that says nothing | Alert, `high`. Who is asked about is decided by the name of the file that runs, and the link leads to the shell | [`socat-symlinked-shell`](../test/corpus/shells/socat-symlinked-shell.sh) |
 | Encrypts what the relay sends | Alert. Nothing that goes through is ever read: the verdict is about who holds what | by construction; no technique of the corpus encrypts yet |
 | Connects the relay after the shell has started, so that the first look finds nobody with a connection | Alert at a later look: 300 ms and 2 s after the first, then about once a minute, and within ten seconds when the shell creates a process. The `nc` of the classic one-liner connects after its shell starts, and is found at the second look | `TestAShellRelayedOnOneSideOnlyIsLookedAtAgainAndAgain`, `TestAShellThatStartsAProcessIsLookedAtSoonerButNotAtOnce`, and the [recording](../test/replays/relayed-shell.jsonl) of the repository |
 | Was already running when the sensor started | Alert at startup. The arguments of the processes that exist are read then, and the kernel is asked about the ones that qualify | `TestShellAlreadyRelayedWhenTheSensorStartsIsFound` |
@@ -82,7 +96,7 @@ The second detection is about a shell that never holds the connection. It asks t
 
 | What the attacker does | Result | Measured by |
 | --- | --- | --- |
-| Copies the shell under a name that says nothing and relays that | **No alert.** For the first detection a name only adds a level. Here it decides who the kernel is asked about, and a copy called `worker` is not asked about | [`socat-renamed-shell`](../test/corpus/shells/socat-renamed-shell.sh) |
+| Copies the shell under a name that says nothing, or makes a hard link to it, and relays that | **No alert.** For the first detection a name only adds a level. Here it decides who the kernel is asked about, and a copy called `worker` is not asked about. A symbolic link is [seen through](#caught-1), because the file that runs keeps its name | [`socat-renamed-shell`](../test/corpus/shells/socat-renamed-shell.sh) for the copy; `TestAHardLinkHasTheNameThatWasExecuted` for the name a hard link gets |
 | Starts the shell with a program on its command line that reads the commands itself: `sh -c 'while read line; do eval "$line"; done'` | **No alert.** The arguments say the shell was given its program, and it was; that the program reads more from standard input is not in them | [`socat-sh-loop`](../test/corpus/shells/socat-sh-loop.sh) |
 | Puts two relays in a row, joined by a socket of the machine: one holds the shell, the other the connection | **No alert.** The other end is looked at, and one step further only through pipes. Following the sockets of every process leads from any shell to something with a connection | [`socat-double-relay`](../test/corpus/shells/socat-double-relay.sh) |
 | Sends everything at once and closes: a shell that reads a script from a pipe whose writer is already gone | **No alert, or an alert, by a matter of milliseconds.** The detection is about a shell that can still be driven, and when the kernel is asked nobody holds the other end any more | the note in [`ssh-script-stdin`](../test/corpus/benign/ssh-script-stdin.sh) |
@@ -93,12 +107,11 @@ The first three rows are the price of not walking the tables of open files for e
 ## Not an evasion, but worth knowing
 
 - **The alert can name a copy of the shell that started the program.** Some shells, dash among them, carry out `program <&3 >&3` by putting the connection on their own descriptors and then creating the process. For an instant the new process is a copy of the shell that holds the connection, and that is what the alert is about: it says `sh`, and `critical`, a moment before the process becomes the program. Nothing is missed, but the severity is one level higher than the program alone would get, and an [exception](exceptions.md) for the program does not cover that copy.
-- **A program that is a script gets no level for its name.** The kernel names the process after the script, not after its interpreter.
+- **A script is judged by its interpreter.** The path that was executed is the script, and the kernel names the process after it. The file that runs is the interpreter, and that is the name that counts: a shell script started on a connection is a shell on a connection, and `critical`.
 
 ## Not measured yet
 
 - A relay that encrypts, with a listener that speaks TLS in the lab. Nothing the second detection reads depends on what goes through the relay.
-- A shell reached through a symbolic link with another name. The name is taken from the path that was executed, so today the link hides the shell from the second detection as a copy does.
 - A connection made through `io_uring`. Nothing the detection reads depends on how the socket was connected, but no script tries it yet.
 - SCTP. It is a socket of the internet families and is treated as one; the lab has no technique for it.
 - An attacker who is root and turns on the sensor itself: unloading its programs or killing it. Nothing here prevents that.

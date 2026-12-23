@@ -653,3 +653,154 @@ func TestAnExceptedFindingAddsNothingToAnIncident(t *testing.T) {
 	s.none(t, exitEv(shKey))
 	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Closed: 1, Excepted: 1, Asked: 1}, 0)
 }
+
+// imageEv returns an execution of the path filename that reached a file called
+// image.
+func imageEv(k, parent domain.ProcKey, filename, image string, stdio [3]domain.Descriptor) domain.Event {
+	ev := execEv(k, parent, filename, stdio)
+	ev.Exec.ExeName = image
+	return ev
+}
+
+func TestWhatRunsIsTheImageWhenItsNameIsKnownAndThePathOtherwise(t *testing.T) {
+	tests := []struct {
+		name, image, filename, want string
+	}{
+		{name: "a link to a shell", image: "bash", filename: "/tmp/worker", want: "bash"},
+		{name: "a script of a versioned interpreter", image: "python3.12", filename: "/tmp/job", want: "python3.12"},
+		{name: "busybox", image: "busybox", filename: "/bin/sh", want: "busybox"},
+		{name: "a shell started by the name of another", image: "bash", filename: "/usr/bin/php", want: "bash"},
+		{name: "a shell and no path", image: "bash", want: "bash"},
+		{name: "a copy under its own name", image: "worker", filename: "/tmp/worker", want: "/tmp/worker"},
+		{name: "awk under a name of its own", image: "mawk", filename: "/usr/bin/awk", want: "/usr/bin/awk"},
+		{name: "a file in memory", image: "memfd:bash", filename: "/proc/self/fd/3", want: "/proc/self/fd/3"},
+		{name: "no image name", filename: "/bin/sh", want: "/bin/sh"},
+		{name: "an unknown image and no path", image: "worker"},
+		{name: "nothing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := whatRuns(tt.image, tt.filename); got != tt.want {
+				t.Errorf("whatRuns(%q, %q) = %q, want %q", tt.image, tt.filename, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTheNameOfTheImageDecidesHowUrgentAnExecutionIs(t *testing.T) {
+	const named = "the program is named like a shell or a script interpreter: "
+	tests := []struct {
+		name, filename, image string
+		severity              Severity
+		says                  string
+	}{
+		{name: "a link to a shell", filename: "/tmp/updater", image: "sh", severity: SeverityCritical, says: "sh"},
+		{name: "a copy under another name", filename: "/tmp/updater", image: "updater", severity: SeverityHigh},
+		{name: "no image name", filename: "/bin/sh", severity: SeverityCritical, says: "sh"},
+		{name: "a script", filename: "/tmp/job", image: "bash", severity: SeverityCritical, says: "bash"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSensor(Options{})
+			got := s.one(t, imageEv(kidKey, shKey, tt.filename, tt.image, netAll))
+			if got.Rule != DirectShell || got.Severity != tt.severity {
+				t.Errorf("rule %s, severity %s, want R1 %s", got.Rule, got.Severity, tt.severity)
+			}
+			if got.Filename != tt.filename || got.ExeName != tt.image {
+				t.Errorf("Filename %q, ExeName %q, want %q and %q", got.Filename, got.ExeName, tt.filename, tt.image)
+			}
+			var reason string
+			for _, r := range got.Reasons {
+				if name, ok := strings.CutPrefix(r, named); ok {
+					reason = name
+				}
+			}
+			if reason != tt.says {
+				t.Errorf("reasons = %q, want the program named %q", got.Reasons, tt.says)
+			}
+		})
+	}
+}
+
+func TestABusyBoxBinaryIsJudgedByTheProgramItWasAskedToBe(t *testing.T) {
+	const named = "the program is named like a shell or a script interpreter: "
+	tests := []struct {
+		name, filename string
+		args           []string
+		severity       Severity
+		says           string
+	}{
+		{name: "nc behind a link", filename: "/bin/nc", args: []string{"nc", "10.0.0.9", "4444"}, severity: SeverityHigh},
+		{name: "sh behind a link", filename: "/bin/sh", args: []string{"sh", "-i"}, severity: SeverityCritical, says: "sh"},
+		{name: "sh on the command line", filename: "/bin/busybox", args: []string{"busybox", "sh"}, severity: SeverityCritical, says: "sh"},
+		{name: "nc on the command line", filename: "/bin/busybox", args: []string{"busybox", "nc", "-l"}, severity: SeverityHigh},
+		{name: "itself again, called sh", filename: "/proc/self/exe", args: []string{"sh"}, severity: SeverityCritical, says: "sh"},
+		{name: "arguments that are not known", filename: "/bin/nc", severity: SeverityCritical, says: "busybox"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSensor(Options{})
+			ev := imageEv(kidKey, shKey, tt.filename, "busybox", netAll)
+			ev.Exec.Args = tt.args
+			got := s.one(t, ev)
+			if got.Rule != DirectShell || got.Severity != tt.severity {
+				t.Errorf("rule %s, severity %s, want R1 %s", got.Rule, got.Severity, tt.severity)
+			}
+			var reason string
+			for _, r := range got.Reasons {
+				if name, ok := strings.CutPrefix(r, named); ok {
+					reason = name
+				}
+			}
+			if reason != tt.says {
+				t.Errorf("reasons = %q, want the program named %q", got.Reasons, tt.says)
+			}
+		})
+	}
+}
+
+func TestAForkedChildOfABusyBoxBinaryIsJudgedByWhatItsCreatorWasAskedToBe(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		severity Severity
+	}{
+		{name: "a shell", args: []string{"sh"}, severity: SeverityCritical},
+		{name: "another applet", args: []string{"httpd", "-f"}, severity: SeverityHigh},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSensor(Options{})
+			ev := imageEv(shKey, initKey, "/bin/"+tt.args[0], "busybox", [3]domain.Descriptor{})
+			ev.Exec.Args = tt.args
+			s.none(t, ev)
+			got := s.one(t, forkEv(kidKey, shKey, netAll))
+			if got.Severity != tt.severity || got.Trigger != domain.KindFork {
+				t.Errorf("severity %s on a %s, want %s on a fork", got.Severity, got.Trigger, tt.severity)
+			}
+		})
+	}
+}
+
+func TestAForkedChildIsJudgedByTheImageOfItsCreator(t *testing.T) {
+	tests := []struct {
+		name, image string
+		severity    Severity
+	}{
+		{name: "a link to a shell", image: "bash", severity: SeverityCritical},
+		{name: "a copy under another name", image: "worker", severity: SeverityHigh},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSensor(Options{})
+			s.none(t, imageEv(shKey, initKey, "/tmp/worker", tt.image, [3]domain.Descriptor{}))
+			got := s.one(t, forkEv(kidKey, shKey, netAll))
+			if got.Severity != tt.severity || got.Trigger != domain.KindFork {
+				t.Errorf("severity %s on a %s, want %s on a fork", got.Severity, got.Trigger, tt.severity)
+			}
+			if got.ExeName != tt.image || got.Filename != "/tmp/worker" {
+				t.Errorf("ExeName %q, Filename %q, want those of the creator", got.ExeName, got.Filename)
+			}
+		})
+	}
+}

@@ -311,8 +311,113 @@ func TestScriptReportsItsInterpreter(t *testing.T) {
 	}
 	// What runs is the interpreter, and that is what the identity says.
 	checkFile(t, "Exe", got.Exe, sh)
+	if want := nameOfFile(t, sh); got.ExeName != want {
+		t.Errorf("ExeName = %q, want %q, the name of the interpreter", got.ExeName, want)
+	}
 	if want := []string{sh, script, "arg"}; fmt.Sprint(got.Args) != fmt.Sprint(want) {
 		t.Errorf("Args = %q, want %q", got.Args, want)
+	}
+}
+
+// nameOfFile returns the name that the file a path leads to has in its
+// directory, whatever links are on the way.
+func nameOfFile(t *testing.T, path string) string {
+	t.Helper()
+	reached, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("follow %s: %v", path, err)
+	}
+	return filepath.Base(reached)
+}
+
+// copyOf writes a copy of a program under another name and returns its path.
+func copyOf(t *testing.T, path, name string) string {
+	t.Helper()
+	code, err := os.ReadFile(path) //nolint:gosec // a program of this machine
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(other, code, 0o700); err != nil { //nolint:gosec // a program has to be executable
+		t.Fatal(err)
+	}
+	return other
+}
+
+func TestExecReportsTheNameOfTheFileThatRuns(t *testing.T) {
+	requireKernel(t)
+	r := record(t, Options{})
+
+	path := program(t, "true")
+	got := r.exec(run(t, exec.Command(path)))
+
+	if want := nameOfFile(t, path); got.ExeName != want {
+		t.Errorf("ExeName = %q, want %q", got.ExeName, want)
+	}
+}
+
+func TestALinkOfAnotherNameDoesNotChangeTheNameOfTheFileThatRuns(t *testing.T) {
+	requireKernel(t)
+	r := record(t, Options{})
+
+	sh := program(t, "sh")
+	link := filepath.Join(t.TempDir(), "worker")
+	if err := os.Symlink(sh, link); err != nil {
+		t.Fatalf("link the program: %v", err)
+	}
+	got := r.exec(run(t, exec.Command(link, "-c", "exit 0")))
+
+	if got.Filename != link {
+		t.Errorf("Filename = %q, want the link %q", got.Filename, link)
+	}
+	if want := nameOfFile(t, sh); got.ExeName != want {
+		t.Errorf("ExeName = %q, want %q, the name of the file the link leads to", got.ExeName, want)
+	}
+	checkFile(t, "Exe", got.Exe, sh)
+}
+
+// A copy is another file, and its name is the one it was given: this is the
+// limit of a name, and what the identity of the file is for.
+func TestACopyUnderAnotherNameHasThatName(t *testing.T) {
+	requireKernel(t)
+	r := record(t, Options{})
+
+	other := copyOf(t, program(t, "true"), "worker")
+	got := r.exec(run(t, exec.Command(other)))
+
+	if got.ExeName != "worker" {
+		t.Errorf("ExeName = %q, want the name of the copy", got.ExeName)
+	}
+}
+
+// A hard link is one more name of the same file, and the name reported is the
+// one that was executed: the kernel keeps no other.
+func TestAHardLinkHasTheNameThatWasExecuted(t *testing.T) {
+	requireKernel(t)
+	r := record(t, Options{})
+
+	first := copyOf(t, program(t, "true"), "first")
+	second := filepath.Join(filepath.Dir(first), "second")
+	if err := os.Link(first, second); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	got := r.exec(run(t, exec.Command(second)))
+
+	if got.ExeName != "second" {
+		t.Errorf("ExeName = %q, want the name of the link that was executed", got.ExeName)
+	}
+	checkFile(t, "Exe", got.Exe, first)
+}
+
+func TestANameOfAFileTooLongForTheRecordIsCut(t *testing.T) {
+	requireKernel(t)
+	r := record(t, Options{})
+
+	long := strings.Repeat("n", 100)
+	got := r.exec(run(t, exec.Command(copyOf(t, program(t, "true"), long))))
+
+	if want := long[:63]; got.ExeName != want {
+		t.Errorf("ExeName = %q (%d bytes), want the first 63 bytes of the name", got.ExeName, len(got.ExeName))
 	}
 }
 

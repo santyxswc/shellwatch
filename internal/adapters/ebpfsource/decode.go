@@ -129,6 +129,7 @@ func decodeExec(raw []byte, clock bootClock) (domain.Event, error) {
 		Process:           process(&rec.Task),
 		Filename:          cString(rec.Filename[:]),
 		FilenameTruncated: rec.Flags&execFilenameTruncated != 0,
+		ExeName:           cString(rec.ExeName[:]),
 		Args:              argv(rec.Args[:], rec.ArgsLen),
 		ArgsTruncated:     rec.Flags&execArgsTruncated != 0,
 	}

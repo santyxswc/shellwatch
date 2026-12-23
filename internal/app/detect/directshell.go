@@ -148,7 +148,7 @@ func describe(s domain.Socket) string {
 
 // shells are the names of programs whose job is to run what they are told.
 var shells = map[string]bool{
-	"sh": true, "bash": true, "dash": true, "ash": true, "zsh": true, "ksh": true, "mksh": true,
+	"sh": true, "bash": true, "dash": true, "ash": true, "hush": true, "zsh": true, "ksh": true, "mksh": true,
 	"csh": true, "tcsh": true, "fish": true, "busybox": true, "pwsh": true,
 	"python": true, "perl": true, "ruby": true, "php": true, "node": true, "nodejs": true,
 	"lua": true, "tclsh": true, "awk": true, "gawk": true,
@@ -156,6 +156,53 @@ var shells = map[string]bool{
 
 // maxNameShown bounds the name of a program inside a reason.
 const maxNameShown = 32
+
+// whatRuns returns what to take as the program of a process that was seen to
+// start: the name of the file that runs, when that is the name of a shell or
+// an interpreter, and otherwise the path the process was started by.
+//
+// The path is what the caller wrote. A symbolic link called worker that leads
+// to bash runs bash, and a script runs its interpreter: the name of the file
+// says so and the path does not. The path is still read when the file has a
+// name that is not known, because a distribution may ship awk as a link to a
+// program with a name of its own.
+func whatRuns(image, filename string) string {
+	if _, ok := interpreter(image); ok {
+		return image
+	}
+	return filename
+}
+
+// multicall is the name of the BusyBox binary, one file that is many programs.
+const multicall = "busybox"
+
+// applet returns the program that a BusyBox binary was asked to be, with the
+// arguments that program starts with. Any other program is returned as it is.
+//
+// One file is a shell, a grep and an nc, and which one it is this time is the
+// name it was called by, as when /bin/sh is a link to it, or else its first
+// argument, as in busybox sh. The name it was called by is the first of its
+// arguments. Whoever starts the process chooses that, and it is also what the
+// binary reads to decide what to be, so a forged name runs the program it
+// names. When the arguments are not known the program stays busybox, which
+// may be a shell.
+func applet(program string, args []string) (string, []string) {
+	name, ok := interpreter(program)
+	if !ok || strings.TrimRight(name, versionChars) != multicall || len(args) == 0 {
+		return program, args
+	}
+	if called := strings.TrimPrefix(path.Base(args[0]), "-"); strings.TrimRight(called, versionChars) != multicall {
+		return called, args
+	}
+	if len(args) < 2 {
+		return program, args
+	}
+	return args[1], args[1:]
+}
+
+// versionChars are what a version at the end of the name of a program is
+// made of.
+const versionChars = "0123456789."
 
 // interpreter reports whether a program is named like a shell or a script
 // interpreter, and under which name. A version at the end of the name is
@@ -173,7 +220,7 @@ func interpreter(program string) (string, bool) {
 	if len(name) > maxNameShown {
 		return "", false
 	}
-	if base := strings.TrimRight(name, "0123456789."); shells[base] {
+	if base := strings.TrimRight(name, versionChars); shells[base] {
 		return name, true
 	}
 	return "", false

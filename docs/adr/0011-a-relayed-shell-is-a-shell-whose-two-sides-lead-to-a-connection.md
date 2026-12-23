@@ -32,7 +32,7 @@ Chosen option: "Ask about shells that were started to read their commands from a
 
 **Who is asked about.** A process is worth a question when three things are true at the moment it runs a program, or when the sensor starts and finds it running:
 
-* the program is named like a shell or a script interpreter;
+* the program is named like a shell or a script interpreter. The name is the one that the file of the image has in its directory, which the kernel gives at the execution: a symbolic link of another name leads to the same file, and a script runs its interpreter. When that name is not a known one, the path that was executed is read as well. A BusyBox binary is the program it was asked to be, by the name it was called by or by its first argument;
 * its arguments say that it takes what it runs from standard input: no `-c` with a command, no script to open. Each family of interpreters has its own command line and each is read as that family reads it: `sh -s`, `python -`, `perl` with no `-e`, `php -a`, a shell called `-bash` by a login;
 * its standard input is a pipe, a FIFO, a socket of the machine itself or the terminal side of a pseudo-terminal, and so is its standard output or its standard error.
 
@@ -70,7 +70,7 @@ The alert is about the shell. It names every relay: the process, what it runs, w
 * Good, because nothing that goes through the relay is read. Encrypting it changes nothing.
 * Good, because a terminal multiplexer, a terminal emulator, a container runtime that feeds a shell through pipes, and a download piped into a shell raise nothing: nobody at the other end holds a connection, or only one side leads to one.
 * Good, because the list is short and the looks are few and bounded, so the cost does not follow what the machine does: thirteen looks a minute for all the terminals of a machine, plus three for each shell that starts.
-* Bad, because the list is made by name. A copy of the shell under another name is not on it, and is not found. This is measured in the corpus and written in the [evasion matrix](../evasion.md).
+* Bad, because the list is made by name. A copy of the shell under another name is not on it, and is not found: a copy is another file, with the name it was given. This is measured in the corpus and written in the [evasion matrix](../evasion.md).
 * Bad, because the arguments are chosen by whoever starts the program. `sh -c 'while read line; do eval "$line"; done'` is a shell that reads its commands from standard input and says it does not. Measured, and written in the same place.
 * Bad, because two relays in a row that are joined by a socket of the machine are not followed. Following every socket of every process leads from any shell to something with a connection. Measured too.
 * Bad, because a shell is seen only while it can still be driven. One that lives a few milliseconds, or whose sender closed the stream before the first look, is gone or has nobody at the other end by the time the kernel answers.

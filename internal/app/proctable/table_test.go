@@ -487,3 +487,52 @@ func TestASnapshotKeepsItsArguments(t *testing.T) {
 		t.Errorf("Args of the child = %q, want those of its creator", got)
 	}
 }
+
+// namedExec returns an exec that reached a file called image.
+func namedExec(k, parent domain.ProcKey, file, image string) domain.Event {
+	ev := execEv(k, parent, file)
+	ev.Exec.ExeName = image
+	return ev
+}
+
+func TestTheNameOfTheImageFollowsTheProgramAProcessRuns(t *testing.T) {
+	link := namedExec(shKey, initKey, "/tmp/worker", "bash")
+	tests := []struct {
+		name   string
+		events []domain.Event
+		of     domain.ProcKey
+		want   string
+	}{
+		{name: "set by the first exec seen", events: []domain.Event{link}, of: shKey, want: "bash"},
+		{
+			name:   "set by the exec of a process that was forked",
+			events: []domain.Event{forkEv(shKey, initKey), link}, of: shKey, want: "bash",
+		},
+		{
+			name:   "replaced by the next exec",
+			events: []domain.Event{link, namedExec(shKey, initKey, "/usr/bin/id", "id")}, of: shKey, want: "id",
+		},
+		{
+			name:   "emptied by an exec that does not give it",
+			events: []domain.Event{link, execEv(shKey, initKey, "/usr/bin/id")}, of: shKey,
+		},
+		{name: "inherited by a forked child", events: []domain.Event{link, forkEv(kidKey, shKey)}, of: kidKey, want: "bash"},
+		{
+			name:   "kept by the child when its creator runs something else",
+			events: []domain.Event{link, forkEv(kidKey, shKey), namedExec(shKey, initKey, "/usr/bin/id", "id")},
+			of:     kidKey, want: "bash",
+		},
+		{name: "unknown for a snapshot", events: []domain.Event{snapEv(shKey, initKey, "/bin/bash")}, of: shKey},
+		{
+			name:   "unknown for the child of a snapshot",
+			events: []domain.Event{snapEv(shKey, initKey, "/bin/bash"), forkEv(kidKey, shKey)}, of: kidKey,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := must(t, run(Options{}, tt.events...), tt.of).ExeName; got != tt.want {
+				t.Errorf("ExeName = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

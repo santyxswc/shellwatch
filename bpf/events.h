@@ -12,6 +12,7 @@
 
 #define SW_COMM_LEN	   16
 #define SW_PATH_LEN	   256
+#define SW_NAME_LEN	   64
 #define SW_ARGS_LEN	   512
 #define SW_CGROUP_PATH_LEN 256
 #define SW_STDIO_FDS	   3
@@ -114,6 +115,7 @@ struct sw_exec_event {
 	__u32 flags;
 	__u32 args_len;		    /* bytes of args that are in use */
 	char filename[SW_PATH_LEN]; /* path as given to execve, NUL terminated */
+	char exe_name[SW_NAME_LEN]; /* name of the file that is the image, in its directory */
 	char args[SW_ARGS_LEN];	    /* the argument vector, each argument NUL terminated */
 };
 

@@ -48,6 +48,7 @@ type shellwatchSwExecEvent struct {
 	Flags    uint32
 	ArgsLen  uint32
 	Filename [256]int8
+	ExeName  [64]int8
 	Args     [512]int8
 }
 

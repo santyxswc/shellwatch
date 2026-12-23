@@ -160,17 +160,12 @@ func TestWhichCommandLinesReadTheirProgramFromStandardInput(t *testing.T) {
 		{name: "fish", line: "fish --command=id"},
 		{name: "fish", line: "fish -C id", want: true},
 
-		{name: "busybox", line: "busybox sh", want: true},
-		{name: "busybox", line: "busybox ash -i", want: true},
-		{name: "busybox", line: "busybox hush", want: true},
-		{name: "busybox", line: "busybox sh -c id"},
-		{name: "busybox", line: "busybox nc 10.0.0.9 4444"},
-		{name: "busybox", line: "busybox"},
-		{name: "busybox", line: "sh", want: true},
-		{name: "busybox", line: "/bin/sh", want: true},
-		{name: "busybox", line: "-ash", want: true},
-		{name: "busybox", line: "/bin/sh -c x"},
-		{name: "busybox", line: "busybox nc"},
+		{name: "hush", line: "hush", want: true},
+		{name: "hush", line: "hush -c id"},
+		// A binary that is many programs is none of them until it is known
+		// which: applet says so before this is asked.
+		{name: "busybox", line: "busybox sh"},
+		{name: "busybox", line: "sh"},
 
 		{name: "python", line: "python", want: true},
 		{name: "python", line: "python -c pass"},
@@ -231,6 +226,48 @@ func TestWhichCommandLinesReadTheirProgramFromStandardInput(t *testing.T) {
 		t.Run(tt.name+": "+tt.line, func(t *testing.T) {
 			if got := readsStdin(tt.name, strings.Fields(tt.line)); got != tt.want {
 				t.Errorf("readsStdin(%q, %q) = %v, want %v", tt.name, strings.Fields(tt.line), got, tt.want)
+			}
+		})
+	}
+}
+
+func TestABusyBoxBinaryIsTheProgramItWasAskedToBe(t *testing.T) {
+	tests := []struct {
+		name    string
+		program string
+		line    string
+		want    string
+		args    string
+		// reads says that what comes out is a shell that takes its commands
+		// from standard input.
+		reads bool
+	}{
+		{name: "named on the command line", program: "/bin/busybox", line: "busybox sh", want: "sh", args: "sh", reads: true},
+		{name: "with options", program: "/bin/busybox", line: "busybox ash -i", want: "ash", args: "ash -i", reads: true},
+		{name: "its other shell", program: "busybox", line: "busybox hush", want: "hush", args: "hush", reads: true},
+		{name: "a shell given a command", program: "busybox", line: "busybox sh -c id", want: "sh", args: "sh -c id"},
+		{name: "another applet", program: "busybox", line: "busybox nc 10.0.0.9 4444", want: "nc", args: "nc 10.0.0.9 4444"},
+		{name: "no applet", program: "busybox", line: "busybox", want: "busybox", args: "busybox"},
+		{name: "called by a link", program: "busybox", line: "sh", want: "sh", args: "sh", reads: true},
+		{name: "called by a path", program: "busybox", line: "/bin/sh", want: "sh", args: "/bin/sh", reads: true},
+		{name: "called as the shell of a login", program: "busybox", line: "-ash", want: "ash", args: "-ash", reads: true},
+		{name: "a link given a command", program: "busybox", line: "/bin/sh -c x", want: "sh", args: "/bin/sh -c x"},
+		{name: "an applet given the word sh", program: "busybox", line: "grep sh", want: "grep", args: "grep sh"},
+		{name: "an applet named on the command line and given the word sh", program: "busybox", line: "busybox grep sh", want: "grep", args: "grep sh"},
+		{name: "a version in its name", program: "/bin/busybox1.36", line: "busybox1.36 sh -i", want: "sh", args: "sh -i", reads: true},
+		{name: "arguments that are not known", program: "busybox", want: "busybox"},
+		{name: "another program", program: "/usr/bin/bash", line: "bash -i", want: "/usr/bin/bash", args: "bash -i", reads: true},
+		{name: "another program given its name", program: "/usr/bin/cat", line: "busybox sh", want: "/usr/bin/cat", args: "busybox sh"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			program, args := applet(tt.program, strings.Fields(tt.line))
+			if program != tt.want || strings.Join(args, " ") != tt.args {
+				t.Errorf("applet(%q, %q) = %q with %q, want %q with %q", tt.program, tt.line, program, args, tt.want, tt.args)
+			}
+			name, ok := interpreter(program)
+			if got := ok && readsStdin(strings.TrimRight(name, versionChars), args); got != tt.reads {
+				t.Errorf("%q with %q reads its commands from standard input: %v, want %v", program, args, got, tt.reads)
 			}
 		})
 	}

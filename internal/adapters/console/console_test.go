@@ -117,6 +117,18 @@ func TestEmitLine(t *testing.T) {
 	cutName.Exec.FilenameTruncated = true
 	cutArgs := execEvent("ls", "/bin/ls", "ls", "-")
 	cutArgs.Exec.ArgsTruncated = true
+	linked := execEvent("worker", "/tmp/worker", "worker")
+	linked.Exec.ExeName = "bash"
+	script := execEvent("job", "/tmp/job", "/bin/bash", "/tmp/job")
+	script.Exec.ExeName = "bash"
+	ownName := execEvent("ls", "/bin/ls", "ls")
+	ownName.Exec.ExeName = "ls"
+	relative := execEvent("x", "x", "x")
+	relative.Exec.ExeName = "x"
+	strange := execEvent("worker", "/tmp/worker", "worker")
+	strange.Exec.ExeName = "a b\x1b\"\n"
+	cutLink := execEvent("worker", "/tmp/wor", "worker")
+	cutLink.Exec.FilenameTruncated, cutLink.Exec.ExeName = true, "bash"
 	kernelThread := snapshotEvent("kthreadd", "")
 	kernelThread.Snapshot.KernelThread = true
 	withArgs := snapshotEvent("bash", "/bin/bash")
@@ -135,6 +147,36 @@ func TestEmitLine(t *testing.T) {
 			want: at + "exec " + who + `comm="ls" file="/bin/ls" args=["ls" "-l" ""] stdio=[- - -]`,
 		},
 		{name: "exec without arguments", ev: execEvent("ls", "/bin/ls"), want: at + "exec " + who + `comm="ls" file="/bin/ls" args=[] stdio=[- - -]`},
+		{
+			name: "exec through a link",
+			ev:   linked,
+			want: at + "exec " + who + `comm="worker" file="/tmp/worker" image="bash" args=["worker"] stdio=[- - -]`,
+		},
+		{
+			name: "exec of a script",
+			ev:   script,
+			want: at + "exec " + who + `comm="job" file="/tmp/job" image="bash" args=["/bin/bash" "/tmp/job"] stdio=[- - -]`,
+		},
+		{
+			name: "exec of a file under its own name",
+			ev:   ownName,
+			want: at + "exec " + who + `comm="ls" file="/bin/ls" args=["ls"] stdio=[- - -]`,
+		},
+		{
+			name: "exec of a file by its bare name",
+			ev:   relative,
+			want: at + "exec " + who + `comm="x" file="x" args=["x"] stdio=[- - -]`,
+		},
+		{
+			name: "image name that has to be escaped",
+			ev:   strange,
+			want: at + "exec " + who + `comm="worker" file="/tmp/worker" image="a b\x1b\"\n" args=["worker"] stdio=[- - -]`,
+		},
+		{
+			name: "cut filename with an image",
+			ev:   cutLink,
+			want: at + "exec " + who + `comm="worker" file="/tmp/wor" (truncated) image="bash" args=["worker"] stdio=[- - -]`,
+		},
 		{name: "cut filename", ev: cutName, want: at + "exec " + who + `comm="ls" file="/bin/l" (truncated) args=["ls"] stdio=[- - -]`},
 		{name: "cut arguments", ev: cutArgs, want: at + "exec " + who + `comm="ls" file="/bin/ls" args=["ls" "-"] (truncated) stdio=[- - -]`},
 		{name: "fork", ev: forkEvent("sh"), want: at + "fork " + who + `comm="sh" stdio=[- - -]`},
