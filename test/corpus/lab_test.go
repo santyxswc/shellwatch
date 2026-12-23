@@ -1,0 +1,622 @@
+//go:build linux && amd64
+
+/*
+ * @file lab_test.go
+ * @brief The lab: runs every technique of the corpus against the sensor, plays the other end of the shell to
+ *        make sure the technique really worked, and checks that the sensor answered what the technique says.
+ * @author Santiago Caicedo
+ */
+
+package corpus
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
+	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
+	"github.com/santyxswc/shellwatch/internal/domain"
+)
+
+// Environment of the lab.
+const (
+	// kernelTestsEnv says the tests are expected to run for real: with it,
+	// not being able to load the programs is a failure and not a skip.
+	kernelTestsEnv = "SHELLWATCH_KERNEL_TESTS"
+	// imageEnv names a container image. With it every technique runs inside
+	// a container of that image, and the sensor watches from the host.
+	imageEnv = "SHELLWATCH_LAB_IMAGE"
+	// reportEnv names a file to write the results to, as a Markdown table.
+	reportEnv = "SHELLWATCH_LAB_REPORT"
+)
+
+// Exit statuses that say a technique was not tried.
+const (
+	// notPossible is the status of a script that found out that the technique
+	// cannot be done on this system, for example because the kernel refuses.
+	notPossible = 77
+	// notInstalled is the status of a container that lacks a program the
+	// technique needs.
+	notInstalled = 78
+)
+
+// How long the lab waits.
+const (
+	// arrival is for the shell to reach the other end. Some techniques
+	// compile a program first.
+	arrival = 60 * time.Second
+	// answer is for the shell to answer a command.
+	answer = 10 * time.Second
+	// quiet is for the sensor to have seen everything a technique did.
+	quiet = 20 * time.Second
+)
+
+// errNotPossible means the script said the technique cannot be done here.
+var errNotPossible = errors.New("not possible on this system")
+
+// errNotInstalled means the image lacks a program the technique needs.
+var errNotInstalled = errors.New("a program it needs is not in the image")
+
+// errNoLoopback means this machine has no loopback address of the kind a
+// technique needs.
+var errNoLoopback = errors.New("no loopback of that kind here")
+
+// lab is a running sensor, wired as the command wires it, and what it raised.
+type lab struct {
+	image string
+	// dir holds the scripts, written out where a container can mount them.
+	dir string
+	// home is the home directory the techniques are given.
+	home string
+
+	mu      sync.Mutex
+	table   *proctable.Table
+	engine  *detect.Engine
+	alerts  []detect.Alert
+	exited  map[uint32]bool
+	readErr error
+
+	runs    int
+	results []result
+}
+
+// result is what happened with one technique.
+type result struct {
+	tech     *Technique
+	skipped  string
+	worked   bool
+	measured string
+	why      string
+}
+
+// requireKernel skips the test unless it can load programs into the kernel.
+func requireKernel(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		return
+	}
+	if os.Getenv(kernelTestsEnv) != "" {
+		t.Fatalf("%s is set but the test is not running as root", kernelTestsEnv)
+	}
+	t.Skip("needs root on a kernel with BTF; run `make lab`")
+}
+
+// open starts the sensor and writes the scripts out.
+func open(t *testing.T, list []Technique) *lab {
+	t.Helper()
+	l := &lab{
+		image:  os.Getenv(imageEnv),
+		table:  proctable.New(proctable.Options{}),
+		exited: make(map[uint32]bool),
+	}
+	l.engine = detect.New(l.table, detect.Options{})
+
+	// Not the directory of the test, which only root can enter: a container
+	// runtime mounts this one.
+	dir, err := os.MkdirTemp("", "shellwatch-corpus-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l.dir, l.home = dir, t.TempDir()
+	for i := range list {
+		if err := os.WriteFile(filepath.Join(dir, list[i].Name+".sh"), list[i].Script, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	src, err := ebpfsource.Open(ebpfsource.Options{})
+	if err != nil {
+		t.Fatalf("open the sensor: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			ev, err := src.Next(ctx)
+			l.mu.Lock()
+			if err != nil {
+				l.readErr = err
+				l.mu.Unlock()
+				return
+			}
+			l.table.Apply(ev)
+			l.alerts = append(l.alerts, l.engine.Apply(ev)...)
+			if ev.Kind == domain.KindExit {
+				l.exited[ev.Exit.Proc.PID] = true
+			}
+			l.mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if err := src.Close(); err != nil {
+			t.Errorf("close the sensor: %v", err)
+		}
+	})
+	return l
+}
+
+// settle returns once the sensor has processed everything that happened so
+// far. It runs a program and waits to see it end: the kernel hands events over
+// in order, so whatever came before has been seen by then.
+func (l *lab) settle(t *testing.T) {
+	t.Helper()
+	l.mu.Lock()
+	clear(l.exited)
+	l.mu.Unlock()
+
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run the marker: %v", err)
+	}
+	pid := uint32(cmd.Process.Pid) //nolint:gosec // pids are positive
+	for deadline := time.Now().Add(quiet); ; time.Sleep(5 * time.Millisecond) {
+		l.mu.Lock()
+		seen, err := l.exited[pid], l.readErr
+		l.mu.Unlock()
+		switch {
+		case seen:
+			return
+		case err != nil:
+			t.Fatalf("the sensor stopped: %v", err)
+		case time.Now().After(deadline):
+			t.Fatal("the sensor never reported the end of the marker")
+		}
+	}
+}
+
+// mark returns how many alerts there are so far.
+func (l *lab) mark() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.alerts)
+}
+
+// since returns the alerts raised after a mark.
+func (l *lab) since(mark int) []detect.Alert {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]detect.Alert(nil), l.alerts[mark:]...)
+}
+
+// attempt is a technique that has been started.
+type attempt struct {
+	cmd *exec.Cmd
+	// gone receives the exit status of the script when it ends.
+	gone chan int
+	// container is the name of the container the technique runs in, if any.
+	container string
+	output    *os.File
+}
+
+// start runs the script of a technique against host and port.
+func (l *lab) start(t *testing.T, tech *Technique, host string, port int) *attempt {
+	t.Helper()
+	output, err := os.CreateTemp(t.TempDir(), "output-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &attempt{gone: make(chan int, 1), output: output}
+	script, where := tech.Name+".sh", strconv.Itoa(port)
+	if l.image == "" {
+		a.cmd = exec.Command("/bin/sh", filepath.Join(l.dir, script), host, where)
+		a.cmd.Dir = "/"
+		// A clean environment: nothing of whoever runs the lab reaches the
+		// shells it starts.
+		a.cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + l.home, "LANG=C"}
+		// A session of its own, so that everything the technique leaves
+		// behind can be ended together.
+		a.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	} else {
+		l.runs++
+		a.container = fmt.Sprintf("shellwatch-lab-%d-%d", os.Getpid(), l.runs)
+		// The container shares the network of the host, so that the loopback
+		// address is the same on both sides, and nothing else. Its first
+		// process outlives the script: some techniques leave their shell
+		// running and exit, and a container ends with its first process.
+		const keep = `for tool in $NEEDS; do command -v "$tool" >/dev/null || exit 78; done
+/bin/sh "$0" "$@"; status=$?; [ "$status" = 77 ] && exit 77; exec sleep 300`
+		a.cmd = exec.Command("docker", "run", "--rm", "--name", a.container, "--network", "host",
+			"--env", "NEEDS="+strings.Join(tech.Needs, " "), "--volume", l.dir+":/corpus:ro",
+			l.image, "/bin/sh", "-c", keep, "/corpus/"+script, host, where)
+	}
+	// A file and not a pipe: a shell left behind would keep a pipe open.
+	a.cmd.Stdout, a.cmd.Stderr = output, output
+	if err := a.cmd.Start(); err != nil {
+		t.Fatalf("start %s: %v", tech.Name, err)
+	}
+	go func() {
+		_ = a.cmd.Wait()
+		a.gone <- a.cmd.ProcessState.ExitCode()
+	}()
+	return a
+}
+
+// refused returns why the technique was not tried, if the script has ended
+// saying so, and nil otherwise.
+func (a *attempt) refused() error {
+	select {
+	case status := <-a.gone:
+		a.gone <- status
+		switch status {
+		case notPossible:
+			return errNotPossible
+		case notInstalled:
+			return errNotInstalled
+		}
+	default:
+	}
+	return nil
+}
+
+// gaveUp waits a moment for the script to end and returns why the technique
+// was not tried, if the script says so. Some scripts cannot tell that the
+// technique is not possible here until they have connected and seen the shell
+// fail.
+func (a *attempt) gaveUp() error {
+	select {
+	case status := <-a.gone:
+		a.gone <- status
+		return a.refused()
+	case <-time.After(answer):
+		return nil
+	}
+}
+
+// end stops everything the technique started and returns what it printed.
+func (a *attempt) end() string {
+	if a.container != "" {
+		_ = exec.Command("docker", "rm", "--force", a.container).Run()
+	} else {
+		_ = syscall.Kill(-a.cmd.Process.Pid, syscall.SIGKILL)
+	}
+	select {
+	case <-a.gone:
+	case <-time.After(quiet):
+	}
+	printed, _ := os.ReadFile(a.output.Name())
+	_ = a.output.Close()
+	const most = 600
+	if len(printed) > most {
+		printed = printed[len(printed)-most:]
+	}
+	return strings.TrimSpace(string(printed))
+}
+
+// question returns a command for the shell and the answer only a shell that
+// ran it can give. The answer is not in the command, so a terminal echoing the
+// command back is not taken for the shell.
+func question(builtin bool) (command, want string) {
+	a, b := 100000+rand.IntN(900000), 100000+rand.IntN(900000)
+	if builtin {
+		return fmt.Sprintf("echo $((%d+%d))\n", a, b), strconv.Itoa(a + b)
+	}
+	return fmt.Sprintf("expr %d + %d\n", a, b), strconv.Itoa(a + b)
+}
+
+// wire is the two directions of a conversation with a shell.
+type wire struct {
+	send func([]byte) error
+	// recv reads what the shell sent, waiting until the given time.
+	recv func(until time.Time) ([]byte, error)
+}
+
+// ask sends a command down the wire and reports whether the shell answered.
+// heard is what came back.
+func ask(w wire, builtin bool) (answered bool, heard []byte) {
+	command, want := question(builtin)
+	// Let the shell print whatever it prints when it starts.
+	time.Sleep(300 * time.Millisecond)
+	if err := w.send([]byte(command)); err != nil {
+		return false, nil
+	}
+	for deadline := time.Now().Add(answer); time.Now().Before(deadline) && !bytes.Contains(heard, []byte(want)); {
+		data, err := w.recv(time.Now().Add(250 * time.Millisecond))
+		heard = append(heard, data...)
+		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+			break
+		}
+	}
+	_ = w.send([]byte("exit\n"))
+	return bytes.Contains(heard, []byte(want)), heard
+}
+
+// overStream is the wire of a TCP connection.
+func overStream(conn net.Conn) wire {
+	return wire{
+		send: func(data []byte) error {
+			_, err := conn.Write(data)
+			return err
+		},
+		recv: func(until time.Time) ([]byte, error) {
+			buf := make([]byte, 4096)
+			_ = conn.SetReadDeadline(until)
+			n, err := conn.Read(buf)
+			return buf[:n], err
+		},
+	}
+}
+
+// overDatagrams is the wire of a UDP socket talking to peer. A shell reads its
+// input a byte at a time and each read takes a whole datagram, so every byte
+// travels in a datagram of its own.
+func overDatagrams(pc net.PacketConn, peer net.Addr) wire {
+	return wire{
+		send: func(data []byte) error {
+			for i := range data {
+				if _, err := pc.WriteTo(data[i:i+1], peer); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		recv: func(until time.Time) ([]byte, error) {
+			buf := make([]byte, 4096)
+			_ = pc.SetReadDeadline(until)
+			n, _, err := pc.ReadFrom(buf)
+			return buf[:n], err
+		},
+	}
+}
+
+// loopback returns the address of this machine for a mode.
+func loopback(m Mode) (network, host string) {
+	switch m {
+	case ReverseTCP6:
+		return "tcp6", "::1"
+	case ReverseUDP:
+		return "udp4", "127.0.0.1"
+	default:
+		return "tcp4", "127.0.0.1"
+	}
+}
+
+// meet plays the other end of a technique: it waits for the shell, or goes to
+// it, asks it a question and reports whether it answered. port is the one the
+// technique used.
+func (l *lab) meet(t *testing.T, tech *Technique) (port int, a *attempt, answered bool, heard []byte, err error) {
+	t.Helper()
+	network, host := loopback(tech.Mode)
+	deadline := time.Now().Add(arrival)
+
+	switch tech.Mode {
+	case ReverseTCP, ReverseTCP6:
+		ln, err := net.Listen(network, net.JoinHostPort(host, "0"))
+		if err != nil {
+			return 0, nil, false, nil, fmt.Errorf("%w: %s: %v", errNoLoopback, network, err) //nolint:errorlint // one error is enough to wrap
+		}
+		defer ln.Close()
+		port = ln.Addr().(*net.TCPAddr).Port
+		a = l.start(t, tech, host, port)
+		for {
+			_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(200 * time.Millisecond))
+			conn, err := ln.Accept()
+			if err == nil {
+				defer conn.Close()
+				answered, heard = ask(overStream(conn), tech.Builtin)
+				return port, a, answered, heard, nil
+			}
+			if err := a.refused(); err != nil {
+				return port, a, false, nil, err
+			}
+			if time.Now().After(deadline) {
+				return port, a, false, nil, errors.New("nothing connected")
+			}
+		}
+
+	case ReverseUDP:
+		pc, err := net.ListenPacket(network, net.JoinHostPort(host, "0"))
+		if err != nil {
+			return 0, nil, false, nil, fmt.Errorf("%w: %s: %v", errNoLoopback, network, err) //nolint:errorlint // one error is enough to wrap
+		}
+		defer pc.Close()
+		port = pc.LocalAddr().(*net.UDPAddr).Port
+		a = l.start(t, tech, host, port)
+		for {
+			// The first datagram says where the shell is.
+			_ = pc.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+			_, peer, err := pc.ReadFrom(make([]byte, 4096))
+			if err == nil {
+				answered, heard = ask(overDatagrams(pc, peer), tech.Builtin)
+				return port, a, answered, heard, nil
+			}
+			if err := a.refused(); err != nil {
+				return port, a, false, nil, err
+			}
+			if time.Now().After(deadline) {
+				return port, a, false, nil, errors.New("nothing arrived")
+			}
+		}
+
+	default: // BindTCP
+		// A port that is free now; the technique listens on it.
+		probe, err := net.Listen(network, net.JoinHostPort(host, "0"))
+		if err != nil {
+			return 0, nil, false, nil, fmt.Errorf("%w: %s: %v", errNoLoopback, network, err) //nolint:errorlint // one error is enough to wrap
+		}
+		port = probe.Addr().(*net.TCPAddr).Port
+		_ = probe.Close()
+		a = l.start(t, tech, host, port)
+		for {
+			conn, err := net.DialTimeout(network, net.JoinHostPort(host, strconv.Itoa(port)), time.Second)
+			if err == nil {
+				defer conn.Close()
+				answered, heard = ask(overStream(conn), tech.Builtin)
+				return port, a, answered, heard, nil
+			}
+			if err := a.refused(); err != nil {
+				return port, a, false, nil, err
+			}
+			if time.Now().After(deadline) {
+				return port, a, false, nil, errors.New("nothing listened")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+}
+
+// uses reports whether one of the standard descriptors of the subject of an
+// alert is a socket with the given port at either end.
+func uses(a *detect.Alert, port int) bool {
+	for i := range a.Process.Stdio {
+		sock := &a.Process.Stdio[i].Sock
+		if int(sock.Local.Port()) == port || int(sock.Remote.Port()) == port {
+			return true
+		}
+	}
+	return false
+}
+
+// descends reports whether the subject of an alert is the process pid or
+// descends from it.
+func descends(a *detect.Alert, pid int) bool {
+	for i := range a.Lineage {
+		if int(a.Lineage[i].Key.PID) == pid {
+			return true
+		}
+	}
+	return false
+}
+
+// try runs one technique and checks what the sensor said about it.
+func (l *lab) try(t *testing.T, tech *Technique) {
+	res := result{tech: tech}
+	defer func() { l.results = append(l.results, res) }()
+
+	if l.image == "" {
+		for _, tool := range tech.Needs {
+			if _, err := exec.LookPath(tool); err != nil {
+				res.skipped = tool + " is not installed"
+				t.Skip(res.skipped)
+			}
+		}
+	}
+	l.settle(t)
+	mark := l.mark()
+
+	port, a, answered, heard, err := l.meet(t, tech)
+	if errors.Is(err, errNoLoopback) {
+		res.skipped = err.Error()
+		t.Skip(res.skipped)
+	}
+	if err == nil && !answered {
+		err = a.gaveUp()
+	}
+	printed := a.end()
+	l.settle(t)
+	if errors.Is(err, errNotPossible) || errors.Is(err, errNotInstalled) {
+		res.skipped = err.Error()
+		t.Skipf("%s: %s", res.skipped, printed)
+	}
+	res.worked = answered
+	if !answered {
+		t.Errorf("the technique did not give a working shell here (%v)\nthe shell said: %q\nthe script printed: %q", err, heard, printed)
+	}
+
+	// The alerts of this technique: about a process on the socket of this
+	// run, or one that descends from the script.
+	var mine []detect.Alert
+	var highest detect.Severity
+	for _, alert := range l.since(mark) {
+		if uses(&alert, port) || (l.image == "" && descends(&alert, a.cmd.Process.Pid)) {
+			mine = append(mine, alert)
+			highest = max(highest, alert.Severity)
+		}
+	}
+	res.measured = "none"
+	if len(mine) > 0 {
+		res.measured = "alert, " + highest.String()
+		res.why = strings.Join(mine[0].Reasons, "; ")
+	}
+	if want := tech.Expected(); res.measured != want {
+		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v", res.measured, want, mine)
+	}
+}
+
+// report prints what happened with every technique and, if asked, writes it
+// to a file.
+func (l *lab) report(t *testing.T) {
+	t.Helper()
+	var uts unix.Utsname
+	_ = unix.Uname(&uts)
+	where := "kernel " + unix.ByteSliceToString(uts.Release[:])
+	if l.image != "" {
+		where += ", in a container"
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Measured on %s.\n\n", where)
+	b.WriteString("| Technique | Expected | Measured | First reason given |\n| --- | --- | --- | --- |\n")
+	for _, res := range l.results {
+		measured := res.measured
+		switch {
+		case res.skipped != "":
+			measured = "not run: " + res.skipped
+		case !res.worked:
+			measured += " (the shell did not work)"
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", res.tech.Name, res.tech.Expected(), measured, res.why)
+	}
+	t.Log("\n" + b.String())
+	if path := os.Getenv(reportEnv); path != "" {
+		if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+			t.Errorf("write the report: %v", err)
+		}
+	}
+}
+
+func TestTechniques(t *testing.T) {
+	requireKernel(t)
+	list, err := All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := open(t, list)
+	for i := range list {
+		tech := &list[i]
+		t.Run(tech.Name, func(t *testing.T) { l.try(t, tech) })
+	}
+	l.report(t)
+}

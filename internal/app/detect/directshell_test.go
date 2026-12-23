@@ -309,6 +309,12 @@ func TestDescribeSaysWhatTheSocketIs(t *testing.T) {
 			domain.Socket{Type: domain.SockStream, Protocol: protoTCP, Remote: netip.AddrPortFrom(netip.MustParseAddr("fe80::1").WithZone("eth0"), 22)},
 			"a TCP socket connected to fe80::1 port 22",
 		},
+		{
+			"connected MPTCP",
+			domain.Socket{Type: domain.SockStream, Protocol: protoMPTCP, Remote: remoteEnd},
+			"an MPTCP socket connected to 10.0.0.9 port 4444",
+		},
+		{"datagram that claims to be MPTCP", domain.Socket{Type: domain.SockDgram, Protocol: protoMPTCP}, "a network socket that is not connected"},
 		{"raw", domain.Socket{Type: 3, Protocol: 1, Remote: remoteEnd}, "a network socket connected to 10.0.0.9 port 4444"},
 		{"stream that is not TCP", domain.Socket{Type: domain.SockStream, Protocol: 132}, "a network socket that is not connected"},
 		{"datagram that is not UDP", domain.Socket{Type: domain.SockDgram, Protocol: protoTCP}, "a network socket that is not connected"},

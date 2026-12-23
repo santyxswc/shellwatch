@@ -79,6 +79,16 @@ func TestDescriptorNames(t *testing.T) {
 			want: "tcp:10.0.0.5:51000->192.0.2.1:4444",
 		},
 		{
+			name: "connected MPTCP",
+			d:    inet(domain.AFInet, domain.SockStream, 262, "10.0.0.5:51000", "192.0.2.1:4444"),
+			want: "mptcp:10.0.0.5:51000->192.0.2.1:4444",
+		},
+		{
+			name: "datagram that claims to be MPTCP",
+			d:    inet(domain.AFInet, domain.SockDgram, 262, "10.0.0.5:51000", "192.0.2.1:4444"),
+			want: "inet(2/262):10.0.0.5:51000->192.0.2.1:4444",
+		},
+		{
 			name: "TCP that is not connected shows the local end",
 			d:    inet(domain.AFInet, domain.SockStream, tcp, "0.0.0.0:8080", "0.0.0.0:0"),
 			want: "tcp:0.0.0.0:8080",

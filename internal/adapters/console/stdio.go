@@ -22,6 +22,9 @@ const pipefsMagic = 0x50495045
 const (
 	protoTCP = 6
 	protoUDP = 17
+	// protoMPTCP is Multipath TCP. A program asks for it by this number, and
+	// some runtimes ask for it by default.
+	protoMPTCP = 262
 )
 
 // Major numbers of the character devices that are named, from the kernel's
@@ -116,6 +119,8 @@ func socket(s domain.Socket) string {
 		name = "tcp"
 	case s.Type == domain.SockDgram && s.Protocol == protoUDP:
 		name = "udp"
+	case s.Type == domain.SockStream && s.Protocol == protoMPTCP:
+		name = "mptcp"
 	default:
 		name = fmt.Sprintf("inet(%d/%d)", s.Type, s.Protocol)
 	}
