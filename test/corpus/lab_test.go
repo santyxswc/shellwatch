@@ -2,8 +2,9 @@
 
 /*
  * @file lab_test.go
- * @brief The lab: runs every technique of the corpus against the sensor, plays the other end of the shell to
- *        make sure the technique really worked, and checks that the sensor answered what the technique says.
+ * @brief The lab: a sensor wired as the command wires it, and the test that runs every technique of the corpus
+ *        against it, plays the other end of the shell to make sure the technique really worked, and checks
+ *        that the sensor answered what the technique says.
  * @author Santiago Caicedo
  */
 
@@ -85,12 +86,15 @@ type lab struct {
 	// home is the home directory the techniques are given.
 	home string
 
-	mu      sync.Mutex
-	table   *proctable.Table
-	engine  *detect.Engine
-	alerts  []detect.Alert
-	exited  map[uint32]bool
-	readErr error
+	mu     sync.Mutex
+	table  *proctable.Table
+	engine *detect.Engine
+	alerts []detect.Alert
+	exited map[uint32]bool
+	// programs is the path each program was last executed by, under the name
+	// the kernel gave the process. Only absolute paths are kept.
+	programs map[string]string
+	readErr  error
 
 	runs    int
 	results []result
@@ -117,15 +121,17 @@ func requireKernel(t *testing.T) {
 	t.Skip("needs root on a kernel with BTF; run `make lab`")
 }
 
-// open starts the sensor and writes the scripts out.
-func open(t *testing.T, list []Technique) *lab {
+// open starts the sensor, with the given options for its engine, and writes
+// the scripts out, each under its path.
+func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 	t.Helper()
 	l := &lab{
-		image:  os.Getenv(imageEnv),
-		table:  proctable.New(proctable.Options{}),
-		exited: make(map[uint32]bool),
+		image:    os.Getenv(imageEnv),
+		table:    proctable.New(proctable.Options{}),
+		exited:   make(map[uint32]bool),
+		programs: make(map[string]string),
 	}
-	l.engine = detect.New(l.table, detect.Options{})
+	l.engine = detect.New(l.table, opts)
 
 	// Not the directory of the test, which only root can enter: a container
 	// runtime mounts this one.
@@ -138,8 +144,12 @@ func open(t *testing.T, list []Technique) *lab {
 		t.Fatal(err)
 	}
 	l.dir, l.home = dir, t.TempDir()
-	for i := range list {
-		if err := os.WriteFile(filepath.Join(dir, list[i].Name+".sh"), list[i].Script, 0o755); err != nil {
+	for name, script := range scripts {
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, script, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -162,8 +172,14 @@ func open(t *testing.T, list []Technique) *lab {
 			}
 			l.table.Apply(ev)
 			l.alerts = append(l.alerts, l.engine.Apply(ev)...)
-			if ev.Kind == domain.KindExit {
+			switch ev.Kind {
+			case domain.KindExit:
 				l.exited[ev.Exit.Proc.PID] = true
+			case domain.KindExec:
+				if filepath.IsAbs(ev.Exec.Filename) {
+					l.programs[ev.Exec.Comm] = ev.Exec.Filename
+				}
+			default:
 			}
 			l.mu.Unlock()
 		}
@@ -613,7 +629,11 @@ func TestTechniques(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := open(t, list)
+	scripts := make(map[string][]byte, len(list))
+	for i := range list {
+		scripts[list[i].Name+".sh"] = list[i].Script
+	}
+	l := open(t, detect.Options{}, scripts)
 	for i := range list {
 		tech := &list[i]
 		t.Run(tech.Name, func(t *testing.T) { l.try(t, tech) })

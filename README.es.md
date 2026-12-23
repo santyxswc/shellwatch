@@ -135,6 +135,8 @@ La detección se corre contra un [corpus de ataques](docs/corpus.md): 50 formas 
 
 Las 50 dan el veredicto esperado en cada kernel de la matriz; `make lab` las corre, y también [un flujo de trabajo](.github/workflows/lab.yml), en máquinas virtuales, en el runner y con los ataques dentro de un contenedor. Qué se le escapa al sensor, y por qué, está en [docs/evasion.md](docs/evasion.md).
 
+El otro lado también se mide. Una [suite benigna](docs/benign.md) de 17 escenarios de trabajo cotidiano corre junto al sensor: ssh con y sin terminal, scp, rsync, git y ansible sobre ssh, `curl | sh`, un clonado y una compilación como los hace un trabajo de CI, `make -j`, `npm install`, tmux, servicios hechos con socat y rsync, y construir y entrar en contenedores con Docker. No se levanta nada sobre ninguno una vez que dos programas tienen una excepción: los dos a los que sshd entrega cada conexión, que es justo la forma que busca la detección, y un servicio arrancado como los arranca inetd.
+
 ## Hacia dónde va
 
 | Detección | Qué se comprueba | Estado |
@@ -149,7 +151,7 @@ Junto a las detecciones: la [matriz de evasión](docs/evasion.md), que crece con
 
 ## Limitaciones hoy
 
-- Hay una sola detección. Un servicio que recibe a propósito una conexión como sus descriptores estándar, como hace inetd, levanta una alerta hasta que se le escribe una [excepción](docs/exceptions.md).
+- Hay una sola detección. Un servicio que recibe a propósito una conexión como sus descriptores estándar, como hace inetd, levanta una alerta hasta que se le escribe una [excepción](docs/exceptions.md). sshd es uno de esos servicios, y necesita dos; [el archivo de ejemplo](examples/exceptions.yaml) las trae.
 - Una excepción toma la identidad de un programa cuando arranca el sensor. Después de que una actualización reemplaza el programa hay que reiniciar el sensor, y todavía no se puede nombrar un programa que está dentro de un contenedor.
 - Una shell que llega a la red a través de una tubería, una terminal o un socket local que tiene otro proceso no tiene un socket de red propio y todavía no se detecta. Esa es la siguiente detección.
 - Las alertas se imprimen como texto. Todavía no hay una salida para máquinas.

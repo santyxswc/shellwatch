@@ -15,6 +15,8 @@ KERNEL_PKGS := ./internal/adapters/ebpfsource/
 
 # The attack corpus can run inside a container of this image.
 LAB_IMAGE_NAME ?= shellwatch-corpus
+# What the lab runs: the attack corpus, the benign suite, and what an exception does not cover.
+LAB_TESTS ?= ^(TestTechniques|TestScenarios|TestExceptionForTheServiceDoesNotCoverAnotherSshd)$$
 
 # The kernel object is compiled and formatted only with the pinned builder image.
 BUILDER_IMAGE ?= shellwatch-builder
@@ -49,20 +51,22 @@ test-host-root:
 	go test -c -o bin/ebpfsource.test $(KERNEL_PKGS)
 	sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_DOCKER_TESTS=$(SHELLWATCH_DOCKER_TESTS) bin/ebpfsource.test -test.v -test.count=1
 
-## lab: the attack corpus against the sensor in a VM, e.g. make lab KERNEL=5.15
+## lab: the attack corpus and the benign suite against the sensor in a VM, e.g. make lab KERNEL=5.15
 lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
-	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m -run '^TestTechniques$$' ./test/corpus/
+	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m -run '$(LAB_TESTS)' ./test/corpus/
 
 ## lab-image: the container image with the programs the techniques use
 lab-image:
 	docker build -q -t $(LAB_IMAGE_NAME) test/corpus
 
-## lab-host-root: the attack corpus on the running kernel, with sudo (meant for CI runners);
-## LAB_IMAGE=name runs every technique inside a container of that image, LAB_REPORT=file writes the results
+## lab-host-root: the attack corpus and the benign suite on the running kernel, with sudo (meant for CI
+## runners); LAB_IMAGE=name runs every technique inside a container of that image and gives it to the
+## scenarios that use containers, LAB_REPORT=file and BENIGN_REPORT=file write the results
 lab-host-root:
 	go test -c -o bin/corpus.test ./test/corpus/
 	sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_LAB_IMAGE=$(LAB_IMAGE) SHELLWATCH_LAB_REPORT=$(LAB_REPORT) \
-		bin/corpus.test -test.v -test.count=1 -test.timeout 30m -test.run '^TestTechniques$$'
+		SHELLWATCH_BENIGN_REPORT=$(BENIGN_REPORT) \
+		bin/corpus.test -test.v -test.count=1 -test.timeout 30m -test.run '$(LAB_TESTS)'
 
 builder:
 	docker build -q -t $(BUILDER_IMAGE) build
