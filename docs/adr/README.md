@@ -1,0 +1,13 @@
+# Architecture decision records
+
+Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/madr/) format. Each record states the problem, the options that were considered, the choice and what it costs.
+
+| ADR | Decision |
+| --- | --- |
+| [0001](0001-supported-kernels.md) | Support x86-64 kernels from 5.15 and claim only what the test matrix covers |
+| [0002](0002-invariants-not-sequences.md) | Detect with invariants of kernel state at chokepoints, not with sequences of system calls |
+| [0003](0003-kernel-user-boundary.md) | Capture facts in the kernel and decide in user space |
+| [0004](0004-licensing.md) | License the eBPF programs as GPL-2.0-only OR BSD-2-Clause and the rest as Apache-2.0 |
+| [0005](0005-reproducible-kernel-object.md) | Commit the kernel object and build it with a pinned toolchain |
+
+A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
