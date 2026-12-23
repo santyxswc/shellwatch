@@ -97,12 +97,16 @@ func (t *Technique) Expected() string {
 
 // All returns the techniques of the corpus, in the order of their names.
 func All() ([]Technique, error) {
-	return load(scripts, "r1")
+	return load(scripts)
 }
 
-// load reads every script of a directory.
-func load(fsys fs.FS, dir string) ([]Technique, error) {
-	names, err := fs.Glob(fsys, path.Join(dir, "*.sh"))
+// directory is where the scripts of this detection are, in the repository and
+// in whatever file system a test hands to load.
+const directory = "r1"
+
+// load reads every script of the directory.
+func load(fsys fs.FS) ([]Technique, error) {
+	names, err := fs.Glob(fsys, path.Join(directory, "*.sh"))
 	if err != nil {
 		return nil, err
 	}

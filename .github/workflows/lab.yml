@@ -50,8 +50,9 @@ jobs:
       # installed here is what the techniques find there.
       - name: Install the programs the techniques use
         run: |
+          read -r -a packages <<< "${LAB_PACKAGES}"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ${LAB_PACKAGES}
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       # Installs vimto and QEMU, and gives the job access to KVM.
       - uses: go-vimto/vimto@ba5e860b2dab74788ee9ab69e962d1e892b59f76 # v0.5.0
       - name: Run the corpus in a virtual machine
@@ -72,8 +73,9 @@ jobs:
           go-version-file: go.mod
       - name: Install the programs the techniques use
         run: |
+          read -r -a packages <<< "${LAB_PACKAGES}"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ${LAB_PACKAGES}
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Run the corpus on the kernel of the runner
         run: make lab-host-root LAB_REPORT="${RUNNER_TEMP}/corpus.md"
       - name: Show the results

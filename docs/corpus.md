@@ -41,7 +41,8 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`bash-fd-196`](../test/corpus/r1/bash-fd-196.sh) | Bash opens the connection as descriptor 196 and starts sh on it. | revshells.com, Bash 196 | connecting out, TCP | alert, critical |
 | [`bash-fd-5`](../test/corpus/r1/bash-fd-5.sh) | Sh started with the connection opened as descriptor 5 and copied over 0, 1 and 2. | revshells.com, Bash 5 | connecting out, TCP | alert, critical |
 | [`bash-read-line`](../test/corpus/r1/bash-read-line.sh) | Bash reads lines from the connection through cat and runs each one with its output on the connection. | revshells.com, Bash read line | connecting out, TCP | alert, medium |
-| [`busybox-nc-e`](../test/corpus/r1/busybox-nc-e.sh) | The netcat of busybox connects and becomes sh on the connection. | revshells.com, BusyBox nc -e | connecting out, TCP | alert, critical |
+| [`busybox-nc-e`](../test/corpus/r1/busybox-nc-e.sh) | The netcat of BusyBox connects and becomes the shell of the system on the connection. | revshells.com, BusyBox nc -e | connecting out, TCP | alert, critical |
+| [`busybox-own-shell`](../test/corpus/r1/busybox-own-shell.sh) | The netcat of BusyBox connects and becomes the shell that BusyBox carries inside, so the process is named after BusyBox, or exe where it runs itself again, and never after a shell. | docs/evasion.md, a shell inside a program that is many programs | connecting out, TCP | alert, high |
 | [`c-bind`](../test/corpus/r1/c-bind.sh) | A small compiled program listens, accepts one connection and becomes sh on it. | the classic C bind shell | listening, TCP | alert, critical |
 | [`c-dup2-execve`](../test/corpus/r1/c-dup2-execve.sh) | A small compiled program connects, copies the connection over its standard descriptors and becomes sh. | the classic C reverse shell, revshells.com, C | connecting out, TCP | alert, critical |
 | [`c-int80`](../test/corpus/r1/c-int80.sh) | A 32-bit program with no C library makes every system call through the old int 0x80 gate: socket, connect, dup2 and execve of sh. | a way around sensors that hook the 64-bit system call entry points | connecting out, TCP | alert, critical |
@@ -49,7 +50,7 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`gawk-inet`](../test/corpus/r1/gawk-inet.sh) | Gawk reads lines from its own network file, runs each one as a coprocess and sends back what it printed. | revshells.com, Awk | connecting out, TCP | none (no shell) |
 | [`gdb-python`](../test/corpus/r1/gdb-python.sh) | The python inside gdb connects and starts sh on the connection. | GTFOBins, gdb, reverse shell | connecting out, TCP | alert, critical |
 | [`ld-so-loader`](../test/corpus/r1/ld-so-loader.sh) | Python puts the connection on its descriptors and runs the dynamic loader, which loads sh: the program that is executed is the loader and not a shell. | indirect execution through ld.so (ATT&CK T1218), applied to the python shell | connecting out, TCP | alert, high |
-| [`listening-then-connected`](../test/corpus/r1/listening-then-connected.sh) | A shell is started on a socket that is listening, which is not a signal, and its parent then turns that same socket into a connection; the shell is caught at the first program it runs. Kernel 5.15 allows this and later ones refuse. | docs/evasion.md, a way around the exclusion of listening sockets | connecting out, TCP | alert, critical |
+| [`listening-then-connected`](../test/corpus/r1/listening-then-connected.sh) | A shell is started on a socket that is listening, which is not a signal, and its parent then turns that same socket into a connection; the shell is caught at the first program it runs. Not every kernel lets the socket be connected. | docs/evasion.md, a way around the exclusion of listening sockets | connecting out, TCP | alert, critical |
 | [`nc-mkfifo`](../test/corpus/r1/nc-mkfifo.sh) | Sh reads a named pipe and writes to nc, which carries the bytes to and from the connection. | revshells.com, nc mkfifo | connecting out, TCP | none (relayed shell) |
 | [`ncat-exec`](../test/corpus/r1/ncat-exec.sh) | Ncat starts sh on pipes and carries the bytes itself. | revshells.com, ncat -e | connecting out, TCP | none (relayed shell) |
 | [`node-pipe`](../test/corpus/r1/node-pipe.sh) | Node starts sh on pipes and copies between them and the connection. | revshells.com, node.js #2 | connecting out, TCP | none (relayed shell) |
@@ -57,7 +58,7 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`perl-bind`](../test/corpus/r1/perl-bind.sh) | Perl listens, accepts one connection and becomes sh on it. | revshells.com, Perl Bind | listening, TCP | alert, critical |
 | [`perl-io-system`](../test/corpus/r1/perl-io-system.sh) | A perl that left its parent reads lines from the connection and runs each with system, which inherits the connection. | revshells.com, Perl no sh | connecting out, TCP | alert, critical |
 | [`perl-socket-exec`](../test/corpus/r1/perl-socket-exec.sh) | Perl connects, reopens its standard descriptors on the connection and becomes sh. | revshells.com, Perl | connecting out, TCP | alert, critical |
-| [`php-exec-fd3`](../test/corpus/r1/php-exec-fd3.sh) | Php connects and runs sh with its descriptors redirected to descriptor 3, where the connection is. | revshells.com, PHP exec | connecting out, TCP | alert, critical |
+| [`php-exec-fd3`](../test/corpus/r1/php-exec-fd3.sh) | Php connects and runs sh with its descriptors redirected to descriptor 3, where the connection is expected to be. | revshells.com, PHP exec | connecting out, TCP | alert, critical |
 | [`php-proc-open`](../test/corpus/r1/php-proc-open.sh) | Php starts sh with the connection given as the three standard descriptors of the child. | revshells.com, PHP proc_open | connecting out, TCP | alert, critical |
 | [`python-bind`](../test/corpus/r1/python-bind.sh) | Python listens, accepts one connection and starts sh on it. | revshells.com, Python3 Bind | listening, TCP | alert, critical |
 | [`python-exec`](../test/corpus/r1/python-exec.sh) | Python copies the connection over its own descriptors and becomes sh, with no new process. | GTFOBins, python, reverse shell | connecting out, TCP | alert, critical |
@@ -91,18 +92,18 @@ The table is written from the headers of the scripts, and a test fails if it is 
 
 ## What was measured
 
-The 48 techniques, in a virtual machine on each kernel, on 23 December 2026. 38 expect an alert and 10 expect nothing.
+The 49 techniques: 39 expect an alert and 10 expect nothing. These are the results on a workstation, in a virtual machine on each kernel, on 23 December 2026:
 
 | Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict | Not run |
 | --- | --- | --- | --- | --- |
-| 5.15 | 35 | 10 | 0 | 3 |
-| 6.1 | 34 | 10 | 0 | 4 |
-| 6.6 | 34 | 10 | 0 | 4 |
-| 6.12 | 34 | 10 | 0 | 4 |
-| 6.18 | 34 | 10 | 0 | 4 |
-| 7.3 | 34 | 10 | 0 | 4 |
+| 5.15 | 35 | 10 | 0 | 4 |
+| 6.1 | 34 | 10 | 0 | 5 |
+| 6.6 | 34 | 10 | 0 | 5 |
+| 6.12 | 34 | 10 | 0 | 5 |
+| 6.18 | 34 | 10 | 0 | 5 |
+| 7.3 | 34 | 10 | 0 | 5 |
 
-Not run on the machine these numbers come from: `php-exec-fd3`, `php-proc-open` and `busybox-nc-e`, whose programs it does not have and which the container job of the Lab workflow runs; and, from 6.1 on, `listening-then-connected`, which those kernels do not allow. The workflow publishes the table of every run in its summary.
+Not run there: the two techniques of PHP and the two of BusyBox, whose programs that machine does not have, and `listening-then-connected` on the kernels that do not allow it. The Lab workflow has every program, and publishes the table of each of its runs in the summary of the run.
 
 ## Adding a technique
 

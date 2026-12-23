@@ -365,11 +365,14 @@ func TestProcessAlreadyRunningOnAConnectionIsFoundAtStartup(t *testing.T) {
 // A listening socket is not a signal, because it carries no commands. But a
 // process that shares the socket can take it out of the listening state and
 // try to connect it, behind the back of the program that was started on it.
-// Kernels differ in what they allow next: 5.15 connects such a socket and 6.1
-// and later refuse. Either way the socket no longer listens, so the shell that
-// sits on it is caught at the first program it runs, the same as a process
-// that puts a connection on its own descriptors. The test checks that on
-// whatever the running kernel does, and says which it was.
+// Kernels differ in what they allow next: some connect such a socket and some
+// refuse, and it is not a matter of how new the kernel is. Of the ones this was
+// measured on, 5.15.221 and the 7.0 of Ubuntu connect it, and 6.1.196, 6.6.166,
+// 6.12.123, 6.18.70 and 7.3.10 refuse. Either way the socket no longer
+// listens, so the shell that sits on it is caught at the first program it
+// runs, the same as a process that puts a connection on its own descriptors.
+// The test checks that on whatever the running kernel does, and says which it
+// was.
 func TestSocketThatListenedAndIsConnectedLaterIsCaughtAtTheFirstProgram(t *testing.T) {
 	requireKernel(t)
 	target, err := net.Listen("tcp4", "127.0.0.1:0")

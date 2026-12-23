@@ -1,6 +1,6 @@
 #!/bin/sh
 # @file listening-then-connected.sh
-# @brief A shell is started on a socket that is listening, which is not a signal, and its parent then turns that same socket into a connection; the shell is caught at the first program it runs. Kernel 5.15 allows this and later ones refuse.
+# @brief A shell is started on a socket that is listening, which is not a signal, and its parent then turns that same socket into a connection; the shell is caught at the first program it runs. Not every kernel lets the socket be connected.
 # @author Santiago Caicedo
 #
 # source: docs/evasion.md, a way around the exclusion of listening sockets

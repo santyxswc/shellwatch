@@ -15,12 +15,13 @@ The detection is a statement about state: at the moment a process is created, at
 | Listens instead of connecting out | Alert on the accepted connection | [`python-bind`](../test/corpus/r1/python-bind.sh), [`perl-bind`](../test/corpus/r1/perl-bind.sh), [`c-bind`](../test/corpus/r1/c-bind.sh), [`socat-listen-nofork`](../test/corpus/r1/socat-listen-nofork.sh), [`systemd-socket-activate`](../test/corpus/r1/systemd-socket-activate.sh) |
 | Copies the shell under a name that says nothing | Alert, one level lower: `high` and not `critical`. The name of a program adds a level and never decides | [`renamed-shell`](../test/corpus/r1/renamed-shell.sh) |
 | Forges the name in the arguments, for example that of a kernel thread | Alert, `critical`. The arguments are shown and never trusted | [`fake-argv0`](../test/corpus/r1/fake-argv0.sh) |
+| Uses the shell inside a program that is many programs, as BusyBox is, so that the process is named after that program | Alert, `high`. See [below](#the-name-of-a-process) | [`busybox-own-shell`](../test/corpus/r1/busybox-own-shell.sh) |
 | Runs the shell from memory with `memfd_create`, with no file of it on disk | Alert, `high` | [`python-memfd`](../test/corpus/r1/python-memfd.sh) |
 | Runs the dynamic loader and has it load the shell, so that the program executed is `ld.so` | Alert, `high` | [`ld-so-loader`](../test/corpus/r1/ld-so-loader.sh) |
 | Detaches: new session, background, a parent that exits at once | Alert. The lineage is kept from the events, not from who the parent is now | [`bash-detached`](../test/corpus/r1/bash-detached.sh), [`perl-io-system`](../test/corpus/r1/perl-io-system.sh), [`ruby-spawn`](../test/corpus/r1/ruby-spawn.sh) |
 | Never executes a shell on the socket: an interpreter keeps the socket on its own descriptors and creates processes | Alert when the first process is created | [`python-pty-spawn`](../test/corpus/r1/python-pty-spawn.sh), [`perl-io-system`](../test/corpus/r1/perl-io-system.sh) |
 | Was already running when the sensor started | Alert at startup, from the snapshot of the processes that exist | `TestProcessAlreadyRunningOnAConnectionIsFoundAtStartup` |
-| Starts the shell on a socket that is listening, which is not a signal, and then turns that socket into a connection from a process that shares it | Alert at the first program the shell runs. Kernel 5.15 lets the socket be connected; 6.1 and later refuse, and leave a socket that no longer listens, which is a signal too | [`listening-then-connected`](../test/corpus/r1/listening-then-connected.sh), `TestSocketThatListenedAndIsConnectedLaterIsCaughtAtTheFirstProgram` |
+| Starts the shell on a socket that is listening, which is not a signal, and then turns that socket into a connection from a process that shares it | Alert at the first program the shell runs. Some kernels let the socket be connected and some refuse, and a refusal leaves a socket that no longer listens, which is a signal too. See [below](#a-socket-that-listened) | [`listening-then-connected`](../test/corpus/r1/listening-then-connected.sh), `TestSocketThatListenedAndIsConnectedLaterIsCaughtAtTheFirstProgram` |
 | Borrows an exception: runs something else in the place an exception names, runs the excepted program somewhere else, or replaces the program an exception descends from | Alert. An exception is the identity of a file that root controls, checked on every event, together with where it runs | `TestAnExceptionCoversOneProgramInOnePlace` |
 | Floods the sensor with events so that the kernel drops some | The loss is counted and reported; a process whose creation was lost is still placed in its lineage | `TestLossIsReported`, the property tests of the process table |
 
@@ -33,6 +34,29 @@ The detection is a statement about state: at the moment a process is created, at
 | Uses no shell: an implant reads commands from a socket of its own and runs each one apart | **No alert.** No process ever has the network as its input. Outside what this sensor looks for | [`ruby-popen`](../test/corpus/r1/ruby-popen.sh), [`gawk-inet`](../test/corpus/r1/gawk-inet.sh) |
 
 The second row is the price of reading state at three moments instead of following every call that moves a descriptor. What it buys is the first table: nothing there depends on which call the attacker chose.
+
+## The name of a process
+
+The name the kernel keeps for a process comes from the file it executed, and the process can change it at any time. Two things seen while running the corpus show how little it says:
+
+- A BusyBox built to prefer the programs it carries does not run `sh` when asked to: it executes itself again through `/proc/self/exe`. At that instant the kernel calls the process `exe`. BusyBox then renames itself `sh` with `prctl`, which is what `ps` shows afterwards. The same command, `busybox nc HOST PORT -e sh`, is a process named `sh` with one build of BusyBox and one named `exe` with another.
+- `busybox sh` is a shell in a process named `busybox`.
+
+This is why the name of the program adds one level to an alert and never decides whether there is one. Every case above is an alert: what changes is `high` or `critical`.
+
+## A socket that listened
+
+A listening socket on a standard descriptor is not a signal: nothing is read from it, and servers inherit one by convention. So the question was whether a shell can be started on a listening socket, unseen, and the socket be turned into a connection afterwards by a process that shares it.
+
+Whether the kernel allows that was measured, and it is not a matter of how new the kernel is:
+
+| Kernel | Connecting a socket that has listened |
+| --- | --- |
+| 5.15.221 | allowed |
+| 6.1.196, 6.6.166, 6.12.123, 6.18.70, 7.3.10 | refused, `EINVAL` |
+| 7.0.0-1024-azure, the Ubuntu kernel of the CI runner | allowed |
+
+The verdict is the same on all of them. Where the socket is connected, it is a connection on the descriptors of a shell. Where the kernel refuses, the attempt has already taken the socket out of the listening state, and an internet socket that does not listen is a signal whether or not it is connected. In both cases the alert comes at the first program the shell runs, which is the limit described under [Missed](#missed): until then the shell runs only its own built-in commands.
 
 ## Not an evasion, but worth knowing
 

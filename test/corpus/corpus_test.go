@@ -257,7 +257,7 @@ func TestOnlyTheScriptsOfTheDirectoryAreLoadedInTheOrderOfTheirNames(t *testing.
 		"outside.sh":         {Data: []byte("not read")},
 	}
 
-	list, err := load(fsys, "r1")
+	list, err := load(fsys)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestAnErrorOfLoadingNamesTheFile(t *testing.T) {
 		"r1/broken.sh": {Data: []byte("#!/bin/bash\n")},
 	}
 
-	list, err := load(fsys, "r1")
+	list, err := load(fsys)
 	if err == nil {
 		t.Fatalf("load accepted a broken script: %+v", list)
 	}
@@ -289,7 +289,7 @@ func TestAnErrorOfLoadingNamesTheFile(t *testing.T) {
 }
 
 func TestADirectoryWithNoScriptsGivesAnEmptyList(t *testing.T) {
-	list, err := load(fstest.MapFS{"r1/notes.md": {}}, "r1")
+	list, err := load(fstest.MapFS{"r1/notes.md": {}})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}

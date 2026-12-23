@@ -123,17 +123,17 @@ They are the upstream stable kernels published by [cilium/ci-kernels](https://gi
 
 ## What it was tried against
 
-The detection is run against an [attack corpus](docs/corpus.md): 48 ways of getting a shell over the network, one per script, taken from revshells.com, GTFOBins and the known ways around a sensor like this one. The lab plays the other end of each shell and asks it a question, so a technique that does not really work fails the run instead of counting as detected.
+The detection is run against an [attack corpus](docs/corpus.md): 49 ways of getting a shell over the network, one per script, taken from revshells.com, GTFOBins and the known ways around a sensor like this one. The lab plays the other end of each shell and asks it a question, so a technique that does not really work fails the run instead of counting as detected.
 
 | | Techniques | What the sensor says |
 | --- | --- | --- |
 | A shell or an interpreter with the connection on its descriptors: bash, zsh, python, perl, ruby, node, php, socat, busybox, compiled C; reverse and bind; TCP, UDP, IPv6 and MPTCP | 31 | alert |
-| The same, made hard to see: renamed, run from memory, run through `ld.so`, a forged name, 32-bit system calls, a descriptor passed from another process, a listening socket connected later | 7 | alert |
+| The same, made hard to see: renamed, run from memory, run through `ld.so`, inside BusyBox, a forged name, 32-bit system calls, a descriptor passed from another process, a listening socket connected later | 8 | alert |
 | A relayed shell: pipes, a pseudo-terminal or a local socket, with another process carrying the bytes | 7 | **nothing**, until the second detection |
 | An implant that uses no shell | 2 | **nothing**, out of scope |
 | A shell that is only ever given built-in commands | 1 | **nothing** until its first program |
 
-Every one of the 48 gives the expected verdict on each kernel of the matrix; `make lab` runs them, and so does [a workflow](.github/workflows/lab.yml), in virtual machines, on the runner and with the attacks inside a container. What gets past the sensor, and why, is in [docs/evasion.md](docs/evasion.md).
+Every one of the 49 gives the expected verdict on each kernel of the matrix; `make lab` runs them, and so does [a workflow](.github/workflows/lab.yml), in virtual machines, on the runner and with the attacks inside a container. What gets past the sensor, and why, is in [docs/evasion.md](docs/evasion.md).
 
 ## Where it is going
 

@@ -57,7 +57,7 @@ The details follow from the drivers:
 * Good, because the bind shell needs no rule of its own: the accepted connection on the standard descriptors is the same state.
 * Good, because the processes already running when the sensor starts are checked the same way.
 * Bad, because a service that is given the accepted connection as its standard descriptors by design raises an alert. inetd `nowait` services and units with `Accept=yes` and `StandardInput=socket` work this way, and they are the same state as a bind shell because they are one. They need an exception that names the executable and where it runs, not a name on a list.
-* Bad, because a listening socket on descriptor 0 can be taken out of the listening state and connected by another process that shares it. The process that holds it is then not noticed until it next creates a process or executes one. Measured later: kernel 5.15 lets such a socket be connected, and 6.1 and later refuse and leave it unconnected, which is a signal as well. On all of them the shell is caught at the first program it runs.
+* Bad, because a listening socket on descriptor 0 can be taken out of the listening state and connected by another process that shares it. The process that holds it is then not noticed until it next creates a process or executes one. Measured later: some kernels let such a socket be connected, and others refuse and leave it unconnected and no longer listening, which is a signal as well. On all of them the shell is caught at the first program it runs. The [evasion matrix](../evasion.md#a-socket-that-listened) says which kernel did what.
 * Bad, because the check happens at exec, at fork and at startup. A program that puts a socket on its own standard descriptors and runs commands without ever creating a process is not seen.
 * Bad, because the name is only a hint: a shell started as the interpreter of a script carries the name of the script.
 
@@ -65,7 +65,7 @@ The details follow from the drivers:
 
 `internal/adapters/ebpfsource/detect_kernel_test.go` creates each state with ordinary system calls and harmless programs and checks the alert that comes out of the whole pipeline, on every kernel of the test matrix: a program started on a connection, each combination of roles and its severity, a shell, a listening socket with a local socket next to it, a bound datagram socket, and a process that was already running. `test/replays/direct-shell.jsonl` is a recording of two shells that connect back over the loopback, and replaying it must give the same two alerts.
 
-The cases listed as bad above are in the [evasion matrix](../evasion.md), each with its measured result, and the [attack corpus](../corpus.md) runs 48 techniques against the detection on every kernel of the matrix.
+The cases listed as bad above are in the [evasion matrix](../evasion.md), each with its measured result, and the [attack corpus](../corpus.md) runs 49 techniques against the detection on every kernel of the matrix.
 
 ## Pros and Cons of the Options
 
