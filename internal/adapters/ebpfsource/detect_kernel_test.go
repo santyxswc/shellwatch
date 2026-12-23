@@ -56,7 +56,7 @@ func watch(t *testing.T) *watcher {
 }
 
 // until reads events until one matches.
-func (w *watcher) until(what string, match func(domain.Event) bool) domain.Event {
+func (w *watcher) until(what string, match func(domain.Event) bool) {
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -69,7 +69,7 @@ func (w *watcher) until(what string, match func(domain.Event) bool) domain.Event
 		w.table.Apply(ev)
 		w.alerts = append(w.alerts, w.engine.Apply(ev)...)
 		if match(ev) {
-			return ev
+			return
 		}
 	}
 }
