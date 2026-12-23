@@ -51,15 +51,15 @@ This table is written from the headers of the scripts; a test fails when the two
 
 ## What was measured
 
-The 17 scenarios, as the Lab workflow ran them on 23 December 2026. Each row is one place; the columns count scenarios.
+The 19 scenarios, as the Lab workflow ran them on 23 December 2026. Each row is one place; the columns count scenarios.
 
-| Where | Kernel | Quiet as they are | One alert by design, none with the exceptions | Any other alert | Not run |
+| Where | Kernel | Quiet as they are | Alerts by design, none with the exceptions | Any other alert | Not run |
 | --- | --- | --- | --- | --- | --- |
-| Virtual machine | 5.15.221, 6.1.196, 6.6.166, 6.12.123, 6.18.70, 7.3.10 | 8 | 6 | 0 | 3 |
-| The CI runner | 7.0.0-1024-azure | 8 | 7 | 0 | 2 |
-| The CI runner, with the container image | 7.0.0-1024-azure | 10 | 7 | 0 | 0 |
+| Virtual machine | 5.15.221, 6.1.196, 6.6.166, 6.12.123, 6.18.70, 7.3.10 | 8 | 8 | 0 | 3 |
+| The CI runner | 7.0.0-1021-aws | 8 | 9 | 0 | 2 |
+| The CI runner, with the container image | 7.0.0-1024-azure | 10 | 9 | 0 | 0 |
 
-The alerts by design are `high`, and about the program that is handed the connection: `sshd-session` in the six scenarios that go through sshd, and the program of the echo service. Three exceptions silence them: `sshd-session` and `sshd-auth` below `sshd`, and the program of the echo service below what starts it.
+The alerts by design are `high`. The first detection raises one about the program that is handed the connection: `sshd-session` in the eight scenarios that go through sshd, and the program of the echo service. In two of those eight, the login and the script sent to `sh -s`, the second detection raises one more, about the shell that `sshd-session` drives. Four exceptions silence them all: `sshd-session` and `sshd-auth` below `sshd` and the program of the echo service below what starts it, for the first detection, and `sshd-session` below `sshd` as a relay, for the second.
 
 What was not run somewhere cannot be done there, and the scenario says so: the two with Docker need a daemon and an image, which only the last row has, and ansible needs `/dev/shm`, which the virtual machines of the lab do not have. The workflow publishes the table of each of its runs in the summary of the run.
 
