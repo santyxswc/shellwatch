@@ -1,0 +1,172 @@
+/*
+ * @file directshell.go
+ * @brief R1: a program whose standard descriptors are a network socket.
+ * @author Santiago Caicedo
+ */
+
+package detect
+
+import (
+	"fmt"
+	"net/netip"
+	"path"
+	"strings"
+
+	"github.com/santyxswc/shellwatch/internal/domain"
+)
+
+// Protocol numbers of the internet families.
+const (
+	protoTCP = 6
+	protoUDP = 17
+)
+
+// conduit reports whether a descriptor is something commands or their output
+// can travel through to another machine: a socket of an internet family that
+// is not waiting for connections.
+//
+// A socket that is not connected yet counts. Another process that holds the
+// same socket can connect it a moment after this one was looked at, and a
+// datagram socket receives from anyone once it is bound.
+//
+// A listening socket does not count. Nothing is read from it, and a server
+// that inherits the socket it accepts on as descriptor 0 is the old and common
+// convention of inetd and FastCGI. A socket of the machine itself (AF_UNIX)
+// does not count either: the standard output of most services is one, to the
+// journal.
+func conduit(d domain.Descriptor) bool {
+	return d.Type() == domain.FileSocket && d.Sock.Internet() && !d.Sock.Listening()
+}
+
+// finding is what a rule saw about one process at one instant.
+type finding struct {
+	rule     Rule
+	severity Severity
+	reasons  []string
+	peer     netip.AddrPort
+}
+
+// directShell checks R1 on the descriptors a process had at the instant of an
+// event. program is the path or the name of what the process runs, when known.
+//
+// The check reads the table of open files, not how it came to be: dup2, dup3,
+// fcntl and a descriptor inherited or received from another process all end in
+// the same state. The name of the program does not decide either, since a copy
+// of a shell under another name is still a shell. It only makes the alert more
+// urgent.
+//
+// Reading from the network and answering to it is the whole shape of a remote
+// shell: high. Reading alone is a shell that works blind: medium. Writing
+// alone is more often a program sending its output somewhere: low. A shell or
+// a script interpreter that reads from the network is one step worse.
+func directShell(p *domain.Process, program string) (finding, bool) {
+	if p.KernelThread {
+		return finding{}, false
+	}
+	in := conduit(p.Stdio[0])
+	out, outFD := conduit(p.Stdio[1]), 1
+	if !out {
+		out, outFD = conduit(p.Stdio[2]), 2
+	}
+	if !in && !out {
+		return finding{}, false
+	}
+
+	f := finding{rule: DirectShell}
+	input, output := p.Stdio[0].Sock, p.Stdio[outFD].Sock
+	switch {
+	case in && out && p.Stdio[0].File == p.Stdio[outFD].File:
+		f.severity, f.peer = SeverityHigh, peer(input)
+		f.reasons = append(f.reasons, "standard input and "+stdName(outFD)+" are "+describe(input))
+	case in && out:
+		// Two sockets: each is described, and the peer is the one commands
+		// come from when it is known.
+		f.severity, f.peer = SeverityHigh, peer(input)
+		if !f.peer.IsValid() {
+			f.peer = peer(output)
+		}
+		f.reasons = append(f.reasons, "standard input is "+describe(input)+" and standard "+stdName(outFD)+" is "+describe(output))
+	case in:
+		f.severity, f.peer = SeverityMedium, peer(input)
+		f.reasons = append(f.reasons, "standard input is "+describe(input))
+	default:
+		f.severity, f.peer = SeverityLow, peer(output)
+		f.reasons = append(f.reasons, "standard "+stdName(outFD)+" is "+describe(output))
+	}
+
+	if name, ok := interpreter(program); ok && in {
+		f.severity++
+		f.reasons = append(f.reasons, "the program is named like a shell or a script interpreter: "+name)
+	}
+	return f, true
+}
+
+// peer returns the remote end of a socket without its zone, or the zero value
+// when the socket is not connected.
+func peer(s domain.Socket) netip.AddrPort {
+	if !s.Connected() {
+		return netip.AddrPort{}
+	}
+	return netip.AddrPortFrom(s.Remote.Addr().WithZone(""), s.Remote.Port())
+}
+
+// stdName names descriptor 1 or 2.
+func stdName(fd int) string {
+	if fd == 2 {
+		return "error"
+	}
+	return "output"
+}
+
+// describe says what a socket is in words. Everything in it comes from numbers
+// the kernel reported; a zone, which is free text, is dropped from an address.
+func describe(s domain.Socket) string {
+	name := "a network socket"
+	switch {
+	case s.Type == domain.SockStream && s.Protocol == protoTCP:
+		name = "a TCP socket"
+	case s.Type == domain.SockDgram && s.Protocol == protoUDP:
+		name = "a UDP socket"
+	}
+	switch {
+	case s.Connected():
+		return fmt.Sprintf("%s connected to %s port %d", name, s.Remote.Addr().WithZone(""), s.Remote.Port())
+	case s.Local.IsValid() && s.Local.Port() != 0:
+		return fmt.Sprintf("%s bound to port %d and not connected", name, s.Local.Port())
+	default:
+		return name + " that is not connected"
+	}
+}
+
+// shells are the names of programs whose job is to run what they are told.
+var shells = map[string]bool{
+	"sh": true, "bash": true, "dash": true, "ash": true, "zsh": true, "ksh": true, "mksh": true,
+	"csh": true, "tcsh": true, "fish": true, "busybox": true, "pwsh": true,
+	"python": true, "perl": true, "ruby": true, "php": true, "node": true, "nodejs": true,
+	"lua": true, "tclsh": true, "awk": true, "gawk": true,
+}
+
+// maxNameShown bounds the name of a program inside a reason.
+const maxNameShown = 32
+
+// interpreter reports whether a program is named like a shell or a script
+// interpreter, and under which name. A version at the end of the name is
+// ignored, so python3.12 and php8.3 are recognised.
+//
+// This is a hint and nothing more: the name is chosen by whoever starts the
+// program. It raises the severity of what the descriptors already showed; it
+// never decides whether there is an alert. The name returned is one of a fixed
+// list followed by digits and dots, so it is safe to show.
+func interpreter(program string) (string, bool) {
+	if program == "" {
+		return "", false
+	}
+	name := path.Base(program)
+	if len(name) > maxNameShown {
+		return "", false
+	}
+	if base := strings.TrimRight(name, "0123456789."); shells[base] {
+		return name, true
+	}
+	return "", false
+}

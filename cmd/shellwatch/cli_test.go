@@ -27,6 +27,12 @@ const (
 	replayFile      = "../../test/replays/lifecycle-basic.jsonl"
 	replayOutput    = "../../test/replays/lifecycle-basic.txt"
 	replayOutputAll = "../../test/replays/lifecycle-basic.all.txt"
+	// replayOutputExec is the output with the executions and the losses.
+	replayOutputExec = "../../test/replays/lifecycle-basic.exec.txt"
+
+	shellFile       = "../../test/replays/direct-shell.jsonl"
+	shellOutput     = "../../test/replays/direct-shell.txt"
+	shellOutputExec = "../../test/replays/direct-shell.exec.txt"
 )
 
 // fakeLive is a kernel source that yields its events and then fails with end.
@@ -155,7 +161,11 @@ func TestReplay(t *testing.T) {
 		want string
 	}{
 		{name: "text", args: []string{"replay", replayFile}, want: replayOutput},
-		{name: "default kinds by name", args: []string{"replay", "-show", "exec,loss", replayFile}, want: replayOutput},
+		{name: "default kinds by name", args: []string{"replay", "-show", "loss", replayFile}, want: replayOutput},
+		{name: "executions and losses", args: []string{"replay", "-show", "exec,loss", replayFile}, want: replayOutputExec},
+		{name: "reverse shells", args: []string{"replay", shellFile}, want: shellOutput},
+		{name: "reverse shells with executions", args: []string{"replay", "-show", "exec", shellFile}, want: shellOutputExec},
+		{name: "jsonl of reverse shells carries no alert", args: []string{"replay", "-output", "jsonl", shellFile}, want: shellFile},
 		{name: "every kind", args: []string{"replay", "-show", "all", replayFile}, want: replayOutputAll},
 		{name: "every kind with spaces", args: []string{"replay", "-show", " all ", replayFile}, want: replayOutputAll},
 		{
@@ -212,8 +222,9 @@ func TestReplayShowsTheChosenKinds(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			want := linesOfKinds(all, tt.kinds...)
-			if want == "" {
+			// Alerts are printed whatever is shown.
+			want := linesOfKinds(all, append(slices.Clone(tt.kinds), "alert")...)
+			if linesOfKinds(all, tt.kinds...) == "" {
 				t.Fatalf("test bug: the recording has no event of the kinds %v", tt.kinds)
 			}
 			code, stdout, stderr := invoke(deps{loc: time.UTC}, "replay", "-show", tt.show, replayFile)
@@ -254,7 +265,7 @@ func TestRunShowsTheChosenKinds(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{name: "by default", args: []string{"run"}, want: []string{"exec", "loss"}},
+		{name: "by default", args: []string{"run"}, want: []string{"loss"}},
 		{name: "all", args: []string{"run", "-show", "all"}, want: all},
 		{name: "a list", args: []string{"run", "-show", "fork,exit"}, want: []string{"fork", "exit"}},
 	}
@@ -330,7 +341,7 @@ func TestRun(t *testing.T) {
 	for _, format := range []string{formatText, formatJSONL} {
 		t.Run(format, func(t *testing.T) {
 			src := twoEvents()
-			code, stdout, stderr := invoke(testDeps(src), "run", "-output", format)
+			code, stdout, stderr := invoke(testDeps(src), "run", "-output", format, "-show", "exec")
 			if code != exitOK {
 				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
 			}
@@ -342,6 +353,56 @@ func TestRun(t *testing.T) {
 			}
 			if !src.closed {
 				t.Error("the source was not closed")
+			}
+		})
+	}
+}
+
+// networkShells returns a fake source with two events, followed by io.EOF, in
+// which two unrelated shells have the network as their standard input.
+func networkShells() *fakeLive {
+	src := twoEvents()
+	for i := range src.events {
+		e := src.events[i].Exec
+		e.Key.StartNs = 1
+		e.Stdio[0] = domain.Descriptor{Mode: 0o140777, Sock: domain.Socket{Family: domain.AFInet}}
+	}
+	return src
+}
+
+func TestRunEndsByCountingWhatItSaw(t *testing.T) {
+	tests := []struct {
+		name   string
+		source func() *fakeLive
+		args   []string
+		alerts int
+		stderr string
+	}{
+		{
+			name: "no alert", source: twoEvents, args: []string{"run"},
+			stderr: "shellwatch run: 2 event(s), 0 alert(s) in 0 incident(s)\n",
+		},
+		{
+			name: "alerts", source: networkShells, args: []string{"run"}, alerts: 2,
+			stderr: "shellwatch run: 2 event(s), 2 alert(s) in 2 incident(s)\n",
+		},
+		{
+			name: "jsonl", source: networkShells, args: []string{"run", "-output", "jsonl"},
+			stderr: "shellwatch run: 2 event(s)\n",
+		},
+		{
+			name: "record", source: networkShells, args: []string{"record", "-o", "-"},
+			stderr: "shellwatch record: 2 event(s)\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, stdout, stderr := invoke(testDeps(tt.source()), tt.args...)
+			if code != exitOK || stderr != tt.stderr {
+				t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr, tt.stderr)
+			}
+			if got := strings.Count(stdout, " alert incident="); got != tt.alerts {
+				t.Errorf("%d alert lines, want %d: %q", got, tt.alerts, stdout)
 			}
 		})
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
 	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
 	"github.com/santyxswc/shellwatch/internal/app"
+	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
@@ -45,15 +46,16 @@ const (
 const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
-  shellwatch run     [-output text|jsonl] [-show KINDS]        print kernel events as they happen
+  shellwatch run     [-output text|jsonl] [-show KINDS]        watch the kernel and print alerts as they happen
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
   shellwatch replay  [-output text|jsonl] [-show KINDS] FILE    read a recording ("-" for stdin); needs no privileges
   shellwatch doctor  [-output text|json]                        say whether the sensor can run on this machine, and why not
   shellwatch version
 
-Text output shows executions and losses unless -show names other kinds of event,
+Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, loss, or all.
-jsonl output and recordings always carry every event.
+Without -show it shows losses only. jsonl output and recordings carry every event
+and no alerts: replaying them gives the alerts again.
 
 run and record load eBPF programs, which needs CAP_BPF and CAP_PERFMON (or root)
 on a kernel 5.15 or newer with BTF.
@@ -144,9 +146,10 @@ func parseFlags(fs *flag.FlagSet, args []string, wantArgs int, stderr io.Writer)
 	return true, exitOK
 }
 
-// showDefault is what text output prints when -show is not given: what a
-// person can follow on a busy machine.
-const showDefault = "exec,loss"
+// showDefault is the kinds of event that text output prints next to the
+// alerts when -show is not given. A sensor is quiet until something is wrong,
+// except about its own holes.
+const showDefault = "loss"
 
 // showAll is the value of -show that prints every kind of event.
 const showAll = "all"
@@ -154,30 +157,43 @@ const showAll = "all"
 // newSink returns the sink for an output format. show chooses the kinds of
 // event that text output prints; the other formats always carry everything,
 // but a value that means nothing is refused for them too.
-func newSink(format, show string, w io.Writer, loc *time.Location) (app.EventSink, error) {
+//
+// engine is the detection engine behind the sink, for the totals of a run. It
+// is nil for a format that carries no alerts.
+func newSink(format, show string, w io.Writer, loc *time.Location) (sink app.EventSink, engine *detect.Engine, err error) {
 	all := strings.TrimSpace(show) == showAll
 	var kinds []domain.Kind
 	if !all {
-		var err error
 		if kinds, err = parseKinds(show); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	switch format {
 	case formatText:
-		// The table sees every event, whatever is printed: a process that is
-		// shown is explained by others that are not.
+		// The table and the engine see every event, whatever is printed: a
+		// process that is shown is explained by others that are not.
 		table := proctable.New(proctable.Options{})
 		out := console.NewWriter(w, loc).WithProcesses(table)
 		if !all {
 			out.Only(kinds...)
 		}
-		return app.NewTracker(table, out), nil
+		engine = detect.New(table, detect.Options{})
+		return app.NewTracker(table, app.NewDetector(engine, out, out)), engine, nil
 	case formatJSONL:
-		return eventlog.NewWriter(w), nil
+		return eventlog.NewWriter(w), nil, nil
 	default:
-		return nil, fmt.Errorf("unknown output format %q (want %s or %s)", format, formatText, formatJSONL)
+		return nil, nil, fmt.Errorf("unknown output format %q (want %s or %s)", format, formatText, formatJSONL)
 	}
+}
+
+// totals says how many alerts a run raised, for the line that closes it. It is
+// empty when the output carried no alerts.
+func totals(engine *detect.Engine) string {
+	if engine == nil {
+		return ""
+	}
+	s := engine.Stats()
+	return fmt.Sprintf(", %d alert(s) in %d incident(s)", s.Alerts, s.Opened)
 }
 
 // parseKinds parses a comma-separated list of kinds of event.
@@ -197,18 +213,18 @@ func parseKinds(list string) ([]domain.Kind, error) {
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("run", stderr)
 	format := fs.String("output", formatText, "output format: text or jsonl")
-	show := fs.String("show", showDefault, "kinds of event that text output prints, or all")
+	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
 		return code
 	}
-	sink, err := newSink(*format, *show, stdout, d.loc)
+	sink, engine, err := newSink(*format, *show, stdout, d.loc)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
 		return exitUsage
 	}
 	return pumpLive(ctx, "run", stderr, d, func() (app.EventSink, func(), error) {
 		return sink, func() {}, nil
-	})
+	}, func() string { return totals(engine) })
 }
 
 // cmdRecord writes live kernel events to a recording.
@@ -235,7 +251,7 @@ func cmdRecord(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 			_ = f.Sync()
 			_ = f.Close()
 		}, nil
-	})
+	}, func() string { return "" })
 }
 
 // createRecording creates the file a recording is written to.
@@ -255,8 +271,9 @@ func createRecording(path string) (*os.File, error) {
 
 // pumpLive opens the kernel source, then the sink, and moves events from one
 // to the other until the process is asked to stop. The sink is opened second
-// so that a run that cannot load its programs leaves no output behind.
-func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func() (app.EventSink, func(), error)) int {
+// so that a run that cannot load its programs leaves no output behind. more is
+// asked at the end for what else the closing line should say.
+func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func() (app.EventSink, func(), error), more func() string) int {
 	src, err := d.openLive()
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
@@ -277,7 +294,7 @@ func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSi
 		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, pumpErr)
 		return exitError
 	}
-	fmt.Fprintf(stderr, "shellwatch %s: %d event(s)\n", name, n)
+	fmt.Fprintf(stderr, "shellwatch %s: %d event(s)%s\n", name, n, more())
 	return exitOK
 }
 
@@ -305,11 +322,11 @@ func reportLosses(src liveSource, stderr io.Writer) {
 func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("replay", stderr)
 	format := fs.String("output", formatText, "output format: text or jsonl")
-	show := fs.String("show", showDefault, "kinds of event that text output prints, or all")
+	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	if ok, code := parseFlags(fs, args, 1, stderr); !ok {
 		return code
 	}
-	sink, err := newSink(*format, *show, stdout, d.loc)
+	sink, _, err := newSink(*format, *show, stdout, d.loc)
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
 		return exitUsage

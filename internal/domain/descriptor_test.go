@@ -95,3 +95,35 @@ func TestSocketSaysWhetherItIsThereAndWhetherItIsAnInternetOne(t *testing.T) {
 		})
 	}
 }
+
+func TestSocketListensOnlyInTheListeningState(t *testing.T) {
+	// The states as the kernel numbers those of TCP; 10 is TCP_LISTEN.
+	for state := range 13 {
+		s := Socket{Family: AFInet, Type: SockStream, State: uint8(state)} //nolint:gosec // a handful of states
+		if got, want := s.Listening(), state == 10; got != want {
+			t.Errorf("Listening() in state %d = %t, want %t", state, got, want)
+		}
+	}
+}
+
+func TestSocketIsConnectedWhenItHasARemoteEndWithAPort(t *testing.T) {
+	tests := []struct {
+		name   string
+		remote netip.AddrPort
+		want   bool
+	}{
+		{name: "no remote end"},
+		{name: "IPv4", remote: netip.MustParseAddrPort("10.0.0.1:443"), want: true},
+		{name: "IPv6", remote: netip.MustParseAddrPort("[2001:db8::1]:443"), want: true},
+		{name: "address without a port", remote: netip.MustParseAddrPort("0.0.0.0:0")},
+		{name: "port without an address", remote: netip.AddrPortFrom(netip.Addr{}, 443)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := Socket{Family: AFInet, Remote: tt.remote}
+			if got := s.Connected(); got != tt.want {
+				t.Errorf("Connected() with remote %v = %t, want %t", tt.remote, got, tt.want)
+			}
+		})
+	}
+}

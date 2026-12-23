@@ -1,0 +1,157 @@
+/*
+ * @file alert.go
+ * @brief What the detections say: severities, rules, and the alert that tells an incident was opened or got worse.
+ * @author Santiago Caicedo
+ */
+
+// Package detect decides what the facts captured in the kernel mean. Each
+// detection is an invariant of kernel state, checked at a point a process
+// cannot avoid, and what the detections find is grouped into incidents so that
+// one intrusion is one thing to look at.
+//
+// Like the process table it works from, it has no I/O, no clock and no
+// goroutines: a recording replays to exactly the same alerts.
+package detect
+
+import (
+	"net/netip"
+	"time"
+
+	"github.com/santyxswc/shellwatch/internal/domain"
+)
+
+// Severity says how much an alert deserves attention.
+type Severity uint8
+
+// Severities, from the least to the most urgent.
+const (
+	SeverityLow Severity = iota + 1
+	SeverityMedium
+	SeverityHigh
+	SeverityCritical
+)
+
+// String returns the name of the severity.
+func (s Severity) String() string {
+	switch s {
+	case SeverityLow:
+		return "low"
+	case SeverityMedium:
+		return "medium"
+	case SeverityHigh:
+		return "high"
+	case SeverityCritical:
+		return "critical"
+	default:
+		return "unknown"
+	}
+}
+
+// Rule names a detection.
+type Rule string
+
+// DirectShell is the detection of a program whose standard descriptors are a
+// network socket: the shape of a reverse shell and of a bind shell.
+const DirectShell Rule = "R1"
+
+// RuleInfo describes a rule to whoever reads its alerts.
+type RuleInfo struct {
+	// Name is a short name in words.
+	Name string
+	// Summary says what the rule checks, in one sentence.
+	Summary string
+	// Techniques are the MITRE ATT&CK techniques the rule gives evidence of.
+	Techniques []string
+}
+
+// Info returns the description of the rule. It is the zero value for a rule
+// that does not exist.
+func (r Rule) Info() RuleInfo {
+	switch r {
+	case DirectShell:
+		return RuleInfo{
+			Name:       "direct-shell",
+			Summary:    "Standard input, output or error of a process is a network socket.",
+			Techniques: []string{"T1059.004"},
+		}
+	default:
+		return RuleInfo{}
+	}
+}
+
+// Change says why an alert was raised.
+type Change uint8
+
+// Reasons for an alert.
+const (
+	// Opened is the first sign of an incident.
+	Opened Change = iota + 1
+	// Escalated is an incident that became more severe or tripped another
+	// rule.
+	Escalated
+)
+
+// String returns the name of the change.
+func (c Change) String() string {
+	switch c {
+	case Opened:
+		return "opened"
+	case Escalated:
+		return "escalated"
+	default:
+		return "unknown"
+	}
+}
+
+// Ancestor is one process in the lineage of the subject of an alert.
+type Ancestor struct {
+	Key  domain.ProcKey
+	Comm string
+	// ExePath is the path of its image when one is known. Like Comm it is
+	// chosen by the watched system: shown, never used to decide.
+	ExePath string
+}
+
+// Alert tells that an incident was opened or got worse. It carries what is
+// needed to judge it without going back to the events.
+type Alert struct {
+	// BootNs and Time are those of the event that caused the alert.
+	BootNs uint64
+	Time   time.Time
+	// Incident numbers the incident within a run, from 1.
+	Incident uint64
+	Change   Change
+	// Severity is the highest seen in the incident so far, and Rules every
+	// rule it has tripped, in the order they first did.
+	Severity Severity
+	Rules    []Rule
+	// Rule is the one that caused this alert, and Reasons what it saw, in
+	// words made by the sensor.
+	Rule    Rule
+	Reasons []string
+	// Peer is the remote end of the connection the rule saw, when there is
+	// one.
+	Peer netip.AddrPort
+	// Trigger is the kind of event the rule was checked on.
+	Trigger domain.Kind
+	// Process is the subject as the kernel described it at that instant, its
+	// descriptors included.
+	Process domain.Process
+	// Filename, Args and ExePath are those of the program the subject runs.
+	// They are chosen by the watched system.
+	Filename string
+	Args     []string
+	ExePath  string
+	// Lineage is the subject and then the processes it descends from, as far
+	// as they are known. Complete says whether it reaches the first process of
+	// the machine.
+	Lineage  []Ancestor
+	Complete bool
+	// Cgroup and Container place the subject, when known.
+	Cgroup    string
+	Container string
+	// Root is the process the incident started with, and Signals how many
+	// times a rule has fired in the incident, this one included.
+	Root    domain.ProcKey
+	Signals uint64
+}

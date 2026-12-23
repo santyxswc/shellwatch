@@ -144,29 +144,56 @@ func (c *Writer) origin(key domain.ProcKey) string {
 	if len(line) == 0 {
 		return ""
 	}
-	incomplete := !line[len(line)-1].Parent.IsZero()
-	shown := line
+	names := make([]string, len(line))
+	for i := range line {
+		names[i] = line[i].Comm
+	}
+	return ancestry(names, line[len(line)-1].Parent.IsZero()) + container(line[0].ContainerID)
+}
+
+// ancestry writes a lineage. names are those of a process and then of the
+// processes it descends from; the oldest is written first.
+func ancestry(names []string, complete bool) string {
+	shown := names
 	if len(shown) > maxShownLineage {
-		shown, incomplete = shown[:maxShownLineage], true
+		shown, complete = shown[:maxShownLineage], false
 	}
 
 	var b strings.Builder
 	b.WriteString(" lineage=[")
-	if incomplete {
+	if !complete {
 		b.WriteString("... ")
 	}
-	for i, e := range slices.Backward(shown) {
-		b.WriteString(quote(e.Comm))
+	for i, name := range slices.Backward(shown) {
+		b.WriteString(quote(name))
 		if i > 0 {
 			b.WriteByte(' ')
 		}
 	}
 	b.WriteByte(']')
-	// A container id was checked to be hexadecimal by whoever recognised it.
-	if id := line[0].ContainerID; len(id) >= shortIDLen {
-		b.WriteString(" container=" + id[:shortIDLen])
-	}
 	return b.String()
+}
+
+// container writes the short id of a container, or nothing when there is
+// none. An id is only letters and digits: it is cut, and quoted like any other
+// text of the watched system if it is not what it should be.
+func container(id string) string {
+	if len(id) < shortIDLen {
+		return ""
+	}
+	return " container=" + plain(id[:shortIDLen])
+}
+
+// plain returns a word as it is when it is made of letters and digits only,
+// and quoted otherwise.
+func plain(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			return quote(s)
+		}
+	}
+	return s
 }
 
 // process returns the part of a line that every event about a process shares.
