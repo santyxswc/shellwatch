@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 	"unsafe"
 
@@ -209,7 +210,40 @@ func process(t *shellwatchSwTask) domain.Process {
 		CgroupID:     t.CgroupId,
 		MntNS:        t.MntNs,
 		PidNS:        t.PidNs,
+		Stdio: [domain.StdioFDs]domain.Descriptor{
+			descriptor(&t.Stdio[0]),
+			descriptor(&t.Stdio[1]),
+			descriptor(&t.Stdio[2]),
+		},
 	}
+}
+
+// descriptor converts what the kernel read about a file descriptor.
+func descriptor(d *shellwatchSwFd) domain.Descriptor {
+	return domain.Descriptor{
+		File:    domain.FileID{Dev: d.File.Dev, Ino: d.File.Ino},
+		Mode:    d.Mode,
+		Rdev:    d.Rdev,
+		FSMagic: d.FsMagic,
+		Flags:   d.Flags,
+		Sock:    socket(&d.Sock),
+	}
+}
+
+// socket converts what the kernel read about a socket. The addresses mean
+// something only for the internet families; for any other they stay zero,
+// whatever the record holds.
+func socket(s *shellwatchSwSock) domain.Socket {
+	out := domain.Socket{Family: s.Family, Type: s.Type, Protocol: s.Protocol, State: s.State}
+	switch s.Family {
+	case domain.AFInet:
+		out.Local = netip.AddrPortFrom(netip.AddrFrom4([4]byte(s.Laddr[:4])), s.Lport)
+		out.Remote = netip.AddrPortFrom(netip.AddrFrom4([4]byte(s.Raddr[:4])), s.Rport)
+	case domain.AFInet6:
+		out.Local = netip.AddrPortFrom(netip.AddrFrom16(s.Laddr), s.Lport)
+		out.Remote = netip.AddrPortFrom(netip.AddrFrom16(s.Raddr), s.Rport)
+	}
+	return out
 }
 
 // argv splits the first used bytes of an argument area, where every argument

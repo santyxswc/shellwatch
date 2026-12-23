@@ -142,6 +142,9 @@ type Process struct {
 	// process and of the pid namespace its children are created in.
 	MntNS uint32
 	PidNS uint32
+	// Stdio is what descriptors 0, 1 and 2 referred to at the instant of the
+	// event.
+	Stdio [StdioFDs]Descriptor
 }
 
 // Exec is a process that replaced its image. It is captured after the point of

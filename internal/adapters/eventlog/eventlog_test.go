@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,10 +20,13 @@ import (
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
+// closedStdio is how three closed descriptors are recorded.
+const closedStdio = `"stdio":[null,null,null]`
+
 // validLine is a complete recorded event.
-const validLine = `{"v":2,"kind":"exec","boot_ns":1,"time":"2026-01-02T03:04:05Z",` +
+const validLine = `{"v":3,"kind":"exec","boot_ns":1,"time":"2026-01-02T03:04:05Z",` +
 	`"exec":{"proc":{"pid":2,"start_ns":3},"parent":{"pid":4,"start_ns":5},"uid":6,"euid":7,"comm":"ls",` +
-	`"exe":{"dev":8,"ino":9},"cgroup_id":10,"mnt_ns":11,"pid_ns":12,` +
+	`"exe":{"dev":8,"ino":9},"cgroup_id":10,"mnt_ns":11,"pid_ns":12,` + closedStdio + `,` +
 	`"filename":"/bin/ls","args":["ls","-l"],"exe_owner":0,"exe_mode":33261}}`
 
 // hostile is a string with everything that must not reach a recording as it is.
@@ -49,6 +53,49 @@ func process(comm string) domain.Process {
 		MntNS:    4026531841,
 		PidNS:    4026531836,
 	}
+}
+
+// Descriptors of every kind.
+var (
+	regularFD = domain.Descriptor{File: domain.FileID{Dev: 8, Ino: 901}, Mode: 0o100644, FSMagic: 0xef53, Flags: 1}
+	dirFD     = domain.Descriptor{File: domain.FileID{Dev: 8, Ino: 2}, Mode: 0o040755, FSMagic: 0xef53}
+	linkFD    = domain.Descriptor{File: domain.FileID{Dev: 8, Ino: 3}, Mode: 0o120777, FSMagic: 0xef53}
+	blockFD   = domain.Descriptor{File: domain.FileID{Dev: 6, Ino: 4}, Mode: 0o060660, Rdev: 8<<20 | 1}
+	ttyFD     = domain.Descriptor{
+		File: domain.FileID{Dev: 24, Ino: 6}, Mode: 0o020620, Rdev: 136<<20 | 300, FSMagic: 0x1cd1, Flags: 2,
+	}
+	pipeFD = domain.Descriptor{File: domain.FileID{Dev: 13, Ino: 70}, Mode: 0o010600, FSMagic: 0x50495045}
+	unixFD = socketFD(domain.Socket{Family: domain.AFUnix, Type: domain.SockStream, State: 1})
+	tcp4FD = socketFD(tcpSocket(domain.AFInet, "10.0.0.5:51000", "192.0.2.1:4444"))
+	tcp6FD = socketFD(tcpSocket(domain.AFInet6, "[2001:db8::1]:22", "[::1]:50000"))
+	// mappedFD is an IPv6 socket talking IPv4.
+	mappedFD = socketFD(tcpSocket(domain.AFInet6, "[::ffff:10.0.0.5]:80", "[::ffff:192.0.2.1]:4444"))
+	// bareFD is an internet socket whose addresses are not known.
+	bareFD = socketFD(domain.Socket{Family: domain.AFInet})
+)
+
+// socketFD returns a descriptor holding the given socket.
+func socketFD(s domain.Socket) domain.Descriptor {
+	return domain.Descriptor{
+		File: domain.FileID{Dev: 9, Ino: 5000}, Mode: 0o140777, FSMagic: 0x534f434b, Flags: 2, Sock: s,
+	}
+}
+
+// tcpSocket returns an established TCP connection between the two ends.
+func tcpSocket(family uint16, local, remote string) domain.Socket {
+	return domain.Socket{
+		Family: family, Type: domain.SockStream, Protocol: 6, State: 1,
+		Local:  netip.MustParseAddrPort(local),
+		Remote: netip.MustParseAddrPort(remote),
+	}
+}
+
+// withStdio returns the event, which must be about a process, with the given
+// descriptors.
+func withStdio(ev domain.Event, fds ...domain.Descriptor) domain.Event {
+	p := processOf(ev)
+	copy(p.Stdio[:], fds)
+	return ev
 }
 
 // execEvent returns an exec event with the given strings.
@@ -165,6 +212,27 @@ func TestRoundTrip(t *testing.T) {
 		{name: "fork", ev: forkEvent("sh")},
 		{name: "hostile fork", ev: forkEvent(hostile)},
 		{name: "fork that is not UTF-8", ev: forkEvent(notUTF8)},
+		{
+			name:     "closed descriptors",
+			ev:       forkEvent("sh"),
+			contains: []string{closedStdio},
+		},
+		{name: "files", ev: withStdio(forkEvent("sh"), regularFD, dirFD, linkFD)},
+		{
+			name:     "devices and a pipe",
+			ev:       withStdio(execEvent("sh", "/bin/sh"), ttyFD, blockFD, pipeFD),
+			contains: []string{`"rdev":142606636`},
+		},
+		{
+			name:     "sockets with addresses",
+			ev:       withStdio(snapshotEvent("sh", "/bin/sh"), tcp4FD, tcp6FD, mappedFD),
+			contains: []string{`"local":"10.0.0.5:51000","remote":"192.0.2.1:4444"`, `"local":"[2001:db8::1]:22","remote":"[::1]:50000"`},
+		},
+		{
+			name:     "sockets without addresses",
+			ev:       withStdio(forkEvent("sh"), unixFD, bareFD, socketFD(domain.Socket{})),
+			contains: []string{`"sock":{"family":1,"type":1,"state":1}}`, `"sock":{"family":2,"type":0,"state":0}}`},
+		},
 		{name: "exit", ev: exitEvent()},
 		{name: "snapshot", ev: snapshotEvent("init", "/sbin/init")},
 		{name: "kernel thread", ev: kernelThread, contains: []string{`"kernel_thread":true`, `"exe_path":""`}},
@@ -233,6 +301,7 @@ func TestWriterErrors(t *testing.T) {
 		w    io.Writer
 		ev   domain.Event
 		is   error
+		says string
 	}{
 		{name: "exec without payload", ev: event(domain.KindExec), is: errNoPayload},
 		{name: "fork without payload", ev: event(domain.KindFork), is: errNoPayload},
@@ -246,6 +315,43 @@ func TestWriterErrors(t *testing.T) {
 		{name: "unknown kind", ev: domain.Event{Kind: 200}},
 		{name: "loss of an unknown kind", ev: lossEvent(map[domain.Kind]uint64{domain.KindExec: 1, 200: 1})},
 		{name: "no kind", ev: domain.Event{}},
+		{
+			name: "address with a zone",
+			ev:   withStdio(forkEvent("sh"), socketFD(tcpSocket(domain.AFInet6, "[fe80::1%eth0]:80", "[::1]:1"))),
+			says: "descriptor 0: a socket address with a zone",
+		},
+		{
+			name: "remote address with a zone",
+			ev:   withStdio(execEvent("sh", "/bin/sh"), ttyFD, socketFD(tcpSocket(domain.AFInet6, "[::1]:1", "[fe80::1%\x1b]:80"))),
+			says: "descriptor 1: a socket address with a zone",
+		},
+		{
+			name: "IPv6 address on an IPv4 socket",
+			ev:   withStdio(snapshotEvent("sh", "/bin/sh"), ttyFD, ttyFD, socketFD(tcpSocket(domain.AFInet, "[::1]:80", "10.0.0.1:1"))),
+			says: "descriptor 2: the address [::1]:80 does not belong to a socket of family 2",
+		},
+		{
+			name: "IPv4 address on an IPv6 socket",
+			ev:   withStdio(forkEvent("sh"), socketFD(tcpSocket(domain.AFInet6, "[::1]:80", "10.0.0.1:1"))),
+			says: "does not belong to a socket of family 10",
+		},
+		{
+			name: "address on a local socket",
+			ev:   withStdio(forkEvent("sh"), socketFD(tcpSocket(domain.AFUnix, "127.0.0.1:80", "127.0.0.1:81"))),
+			says: "does not belong to a socket of family 1",
+		},
+		{
+			name: "closed descriptor that describes a file",
+			ev:   withStdio(forkEvent("sh"), domain.Descriptor{File: domain.FileID{Dev: 9, Ino: 1}}),
+			says: "descriptor 0: a closed descriptor that describes a file",
+		},
+		{
+			name: "socket described on a regular file",
+			ev: withStdio(forkEvent("sh"), ttyFD, domain.Descriptor{
+				File: domain.FileID{Dev: 9, Ino: 1}, Mode: 0o100644, Sock: tcpSocket(domain.AFInet, "10.0.0.1:1", "10.0.0.2:2"),
+			}),
+			says: "descriptor 1: a socket described on a file that is not one",
+		},
 		{name: "underlying writer fails", w: failingWriter{broken}, ev: execEvent("ls", "/bin/ls"), is: broken},
 	}
 	for _, tt := range tests {
@@ -262,6 +368,9 @@ func TestWriterErrors(t *testing.T) {
 			if tt.is != nil && !errors.Is(err, tt.is) {
 				t.Errorf("error = %v, want it to wrap %v", err, tt.is)
 			}
+			if !strings.Contains(err.Error(), tt.says) {
+				t.Errorf("error = %v, want it to say %q", err, tt.says)
+			}
 			if buf.Len() != 0 {
 				t.Errorf("output = %q, want nothing", buf.String())
 			}
@@ -277,7 +386,16 @@ func TestReaderRejects(t *testing.T) {
 		return strings.Replace(validLine, old, repl, 1)
 	}
 	line := func(kind, payloads string) string {
-		return `{"v":2,"kind":"` + kind + `","boot_ns":1,"time":"2026-01-02T03:04:05Z"` + payloads + `}`
+		return `{"v":3,"kind":"` + kind + `","boot_ns":1,"time":"2026-01-02T03:04:05Z"` + payloads + `}`
+	}
+	stdio := func(elements string) string {
+		return replace(closedStdio, `"stdio":[`+elements+`]`)
+	}
+	sock := func(object string) string {
+		return stdio(`{"dev":9,"ino":1,"mode":49663,"fs":1397703499,"flags":2,"sock":` + object + `},null,null`)
+	}
+	ends := func(family, local string) string {
+		return sock(`{"family":` + family + `,"type":1,"protocol":6,"state":1,"local":"` + local + `"}`)
 	}
 	const (
 		gone = `,"cgroup_gone":{"id":1}`
@@ -289,7 +407,7 @@ func TestReaderRejects(t *testing.T) {
 		line string
 		want string
 	}{
-		{name: "unknown field", line: replace(`"v":2`, `"v":2,"extra":true`), want: "unknown field"},
+		{name: "unknown field", line: replace(`"v":3`, `"v":3,"extra":true`), want: "unknown field"},
 		{name: "unknown field in exec", line: replace(`"uid":6`, `"uid":6,"gid":0`), want: "unknown field"},
 		{name: "unknown field in text", line: replace(`"comm":"ls"`, `"comm":{"b64":"","x":1}`), want: "unknown field"},
 		{name: "bad base64", line: replace(`"comm":"ls"`, `"comm":{"b64":"!!"}`), want: "decode b64"},
@@ -302,8 +420,53 @@ func TestReaderRejects(t *testing.T) {
 				`"comm":"ls","filename":"/bin/ls"}}`,
 			want: "version 1 is not supported",
 		},
-		{name: "later version", line: replace(`"v":2`, `"v":3`), want: "version 3 is not supported"},
-		{name: "missing version", line: replace(`"v":2,`, ``), want: "version 0 is not supported"},
+		{
+			name: "version 2 line",
+			line: strings.Replace(replace(`"v":3`, `"v":2`), closedStdio+`,`, ``, 1),
+			want: "version 2 is not supported",
+		},
+		{name: "later version", line: replace(`"v":3`, `"v":4`), want: "version 4 is not supported"},
+		{name: "missing version", line: replace(`"v":3,`, ``), want: "version 0 is not supported"},
+
+		{name: "IPv4 socket with an IPv6 address", line: ends("2", "[::1]:80"), want: "does not belong to a socket of family 2"},
+		{name: "IPv6 socket with an IPv4 address", line: ends("10", "127.0.0.1:80"), want: "does not belong to a socket of family 10"},
+		{name: "local socket with an address", line: ends("1", "127.0.0.1:80"), want: "does not belong to a socket of family 1"},
+		{name: "address with a zone", line: ends("10", "[fe80::1%eth0]:80"), want: "a socket address with a zone"},
+		{name: "zone holding an escape sequence", line: ends("10", `[fe80::1%\u001b[2J]:80`), want: "a socket address with a zone"},
+		{name: "address that does not parse", line: ends("2", "localhost:80"), want: "socket address"},
+		{
+			name: "closed descriptor that describes a file",
+			line: stdio(`{"dev":9,"ino":1,"mode":0,"fs":0,"flags":0},null,null`),
+			want: "a closed descriptor that describes a file",
+		},
+		{
+			name: "socket described on a regular file",
+			line: stdio(`{"dev":9,"ino":1,"mode":33188,"fs":0,"flags":0,"sock":{"family":2,"type":1,"protocol":6,"state":1}},null,null`),
+			want: "a socket described on a file that is not one",
+		},
+		{name: "unparsable address holding an escape sequence", line: ends("2", `\u001b[2J:80`), want: "socket address"},
+		{name: "unparsable port holding an escape sequence", line: ends("2", `127.0.0.1:\u001b[2J`), want: "socket address"},
+		{name: "address without a port", line: ends("2", "127.0.0.1"), want: "socket address"},
+		{
+			name: "remote address that does not parse",
+			line: sock(`{"family":2,"type":1,"state":1,"remote":"x"}`),
+			want: "socket address",
+		},
+		{name: "address spelled in full", line: ends("10", "[0:0:0:0:0:0:0:1]:80"), want: "not in canonical form"},
+		{name: "port with a leading zero", line: ends("2", "127.0.0.1:080"), want: "not in canonical form"},
+		{name: "empty address", line: ends("2", ""), want: "not in canonical form"},
+		{name: "no stdio", line: replace(closedStdio+`,`, ``), want: "not in canonical form"},
+		{name: "null stdio", line: replace(closedStdio, `"stdio":null`), want: "not in canonical form"},
+		{name: "two descriptors", line: stdio(`null,null`), want: "not in canonical form"},
+		{name: "four descriptors", line: stdio(`null,null,null,null`), want: "not in canonical form"},
+		{
+			name: "zero descriptor written as an object",
+			line: stdio(`{"dev":0,"ino":0,"mode":0,"fs":0,"flags":0},null,null`),
+			want: "not in canonical form",
+		},
+		{name: "zero sock object", line: sock(`{"family":0,"type":0,"state":0}`), want: "not in canonical form"},
+		{name: "unknown field in a descriptor", line: stdio(`{"x":1},null,null`), want: "unknown field"},
+		{name: "unknown field in a socket", line: sock(`{"x":1}`), want: "unknown field"},
 		{name: "unknown kind", line: replace(`"kind":"exec"`, `"kind":"ptrace"`), want: `unknown event kind "ptrace"`},
 		{name: "no exec object", line: line("exec", ""), want: `without its "exec" object`},
 		{name: "no fork object", line: line("fork", ""), want: `without its "fork" object`},
@@ -343,7 +506,7 @@ func TestReaderRejects(t *testing.T) {
 		{name: "half a surrogate pair", line: replace(`"comm":"ls"`, `"comm":"l\ud83d"`), want: "not in canonical form"},
 		{name: "base64 for valid UTF-8", line: replace(`"comm":"ls"`, `"comm":{"b64":"bHM="}`), want: "not in canonical form"},
 		{name: "base64 with stray bits", line: replace(`"comm":"ls"`, `"comm":{"b64":"//5="}`), want: "not in canonical form"},
-		{name: "space between tokens", line: replace(`"v":2`, `"v": 2`), want: "not in canonical form"},
+		{name: "space between tokens", line: replace(`"v":3`, `"v": 3`), want: "not in canonical form"},
 		{name: "time with an offset", line: replace(`05Z`, `05+00:00`), want: "not in canonical form"},
 		{name: "time with trailing zeros", line: replace(`05Z`, `05.100Z`), want: "not in canonical form"},
 		{name: "time that cannot be written in UTC", line: replace(`2026-01-02T03:04:05Z`, `0000-01-01T00:00:00+01:00`), want: "not in canonical form"},
@@ -362,6 +525,11 @@ func TestReaderRejects(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "line 3:") || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want line 3 and %q", err, tt.want)
+			}
+			// The error is shown on a terminal: nothing from the line may
+			// reach it as a control character.
+			if strings.ContainsFunc(err.Error(), func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+				t.Errorf("the error holds a control character: %q", err.Error())
 			}
 		})
 	}
@@ -385,6 +553,8 @@ func pinned() []struct {
 	fork := forkEvent("kworker")
 	fork.Fork.KernelThread = true
 	snapshot := snapshotEvent("init", "/sbin/\u00e9")
+	withStdio(exec, tcp4FD, domain.Descriptor{}, tcp6FD)
+	withStdio(snapshot, ttyFD, pipeFD, unixFD)
 	cgroup := cgroupEvent("/a\n")
 	cgroup.Cgroup.PathTruncated = true
 	cgroup.Cgroup.Existing = true
@@ -400,7 +570,13 @@ func pinned() []struct {
 		{
 			name: "exec",
 			ev:   exec,
-			line: `{"v":2,"kind":"exec",` + head + `"exec":{` + who + `"comm":"a\tb\n\u0000\u007f",` + where + `,` +
+			line: `{"v":3,"kind":"exec",` + head + `"exec":{` + who + `"comm":"a\tb\n\u0000\u007f",` + where + `,` +
+				`"stdio":[` +
+				`{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,` +
+				`"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"10.0.0.5:51000","remote":"192.0.2.1:4444"}},` +
+				`null,` +
+				`{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,` +
+				`"sock":{"family":10,"type":1,"protocol":6,"state":1,"local":"[2001:db8::1]:22","remote":"[::1]:50000"}}],` +
 				`"filename":"/tmp/\u001b[2J\r\u0008\u000c\"\\<&>\u00e9\u009b\u2028\u202e\ud83d\ude00",` +
 				`"filename_truncated":true,"args":["sh","",{"b64":"//4="}],"args_truncated":true,` +
 				`"exe_owner":33,"exe_mode":35309}}`,
@@ -408,35 +584,40 @@ func pinned() []struct {
 		{
 			name: "fork",
 			ev:   fork,
-			line: `{"v":2,"kind":"fork",` + head + `"fork":{` + who + `"comm":"kworker",` +
-				`"exe":{"dev":8,"ino":900},"kernel_thread":true,"cgroup_id":77,"mnt_ns":4026531841,"pid_ns":4026531836}}`,
+			line: `{"v":3,"kind":"fork",` + head + `"fork":{` + who + `"comm":"kworker",` +
+				`"exe":{"dev":8,"ino":900},"kernel_thread":true,"cgroup_id":77,"mnt_ns":4026531841,"pid_ns":4026531836,` +
+				closedStdio + `}}`,
 		},
 		{
 			name: "exit",
 			ev:   exitEvent(),
-			line: `{"v":2,"kind":"exit",` + head + `"exit":{"proc":{"pid":42,"start_ns":1000},"code":777}}`,
+			line: `{"v":3,"kind":"exit",` + head + `"exit":{"proc":{"pid":42,"start_ns":1000},"code":777}}`,
 		},
 		{
 			name: "snapshot",
 			ev:   snapshot,
-			line: `{"v":2,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"init",` + where + `,` +
+			line: `{"v":3,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"init",` + where + `,` +
+				`"stdio":[` +
+				`{"dev":24,"ino":6,"mode":8592,"rdev":142606636,"fs":7377,"flags":2},` +
+				`{"dev":13,"ino":70,"mode":4480,"fs":1346981957,"flags":0},` +
+				`{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":1,"type":1,"state":1}}],` +
 				`"exe_path":"/sbin/\u00e9"}}`,
 		},
 		{
 			name: "cgroup",
 			ev:   cgroup,
-			line: `{"v":2,"kind":"cgroup",` + head +
+			line: `{"v":3,"kind":"cgroup",` + head +
 				`"cgroup":{"id":5150,"path":"/a\n","path_truncated":true,"existing":true}}`,
 		},
 		{
 			name: "cgroup_gone",
 			ev:   cgroupGoneEvent(),
-			line: `{"v":2,"kind":"cgroup_gone",` + head + `"cgroup_gone":{"id":5150}}`,
+			line: `{"v":3,"kind":"cgroup_gone",` + head + `"cgroup_gone":{"id":5150}}`,
 		},
 		{
 			name: "loss",
 			ev:   loss,
-			line: `{"v":2,"kind":"loss",` + head + `"loss":{"cgroup":3,"cgroup_gone":4,"exec":1,"exit":5,"fork":2}}`,
+			line: `{"v":3,"kind":"loss",` + head + `"loss":{"cgroup":3,"cgroup_gone":4,"exec":1,"exit":5,"fork":2}}`,
 		},
 	}
 }
@@ -507,6 +688,17 @@ func FuzzReader(f *testing.F) {
 	f.Add([]byte(strings.Replace(validLine, `"ls"`, `null`, 1)))
 	f.Add([]byte(strings.Replace(validLine, `05Z`, `05.123456789+05:30`, 1)))
 	f.Add([]byte("{}"))
+	for _, fds := range [][]domain.Descriptor{{regularFD, dirFD, linkFD}, {blockFD, mappedFD, bareFD}} {
+		var buf bytes.Buffer
+		if err := NewWriter(&buf).Emit(withStdio(forkEvent("sh"), fds...)); err != nil {
+			f.Fatalf("Emit: %v", err)
+		}
+		f.Add(buf.Bytes())
+	}
+	for _, address := range []string{`[fe80::1%\u001b]:80`, `[0:0:0:0:0:0:0:1]:80`, "127.0.0.1:080"} {
+		object := `{"dev":9,"ino":1,"mode":49663,"fs":1,"flags":2,"sock":{"family":10,"type":1,"state":1,"local":"` + address + `"}}`
+		f.Add([]byte(strings.Replace(validLine, `[null,`, `[`+object+`,`, 1)))
+	}
 	for _, p := range pinned() {
 		f.Add([]byte(p.line + "\n"))
 	}

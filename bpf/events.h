@@ -14,6 +14,8 @@
 #define SW_PATH_LEN	   256
 #define SW_ARGS_LEN	   512
 #define SW_CGROUP_PATH_LEN 256
+#define SW_STDIO_FDS	   3
+#define SW_ADDR_LEN	   16
 
 /* Kinds of record in the ring. The value doubles as the index into the sw_lost counters. */
 enum sw_event_kind {
@@ -53,6 +55,33 @@ struct sw_file_id {
 	__u32 _pad;
 };
 
+/* The socket behind a descriptor. All zero when the descriptor is not a socket. */
+struct sw_sock {
+	__u16 family;	/* AF_* */
+	__u16 type;	/* SOCK_* */
+	__u16 protocol; /* IPPROTO_*, for the internet families */
+	__u16 lport;	/* local port, in host byte order */
+	__u16 rport;	/* remote port, in host byte order; zero when not connected */
+	__u8 state;	/* state of the connection, as the kernel numbers the TCP states */
+	__u8 _pad[5];
+	__u8 laddr[SW_ADDR_LEN]; /* local address; an IPv4 address fills the first four bytes */
+	__u8 raddr[SW_ADDR_LEN]; /* remote address */
+};
+
+/*
+ * What a file descriptor refers to at the instant of the event. All zero when it is closed. The
+ * facts are the kernel's own; what they mean (a terminal, a pipe, a connection to somewhere) is
+ * decided in user space.
+ */
+struct sw_fd {
+	struct sw_file_id file; /* the inode behind the descriptor */
+	__u32 mode;	/* its type and permission bits; never zero for an open descriptor */
+	__u32 rdev;	/* for a device, which one, in the kernel's encoding */
+	__u32 fs_magic; /* magic number of the filesystem the inode lives in */
+	__u32 flags;	/* flags of the open file: access mode, O_NONBLOCK and the rest */
+	struct sw_sock sock;
+};
+
 /* What is read from a task every time a process is reported. */
 struct sw_task {
 	struct sw_proc_key proc;
@@ -66,6 +95,7 @@ struct sw_task {
 	__u32 flags;
 	__u32 _pad;
 	char comm[SW_COMM_LEN];
+	struct sw_fd stdio[SW_STDIO_FDS]; /* descriptors 0, 1 and 2 */
 };
 
 /* Common prefix of every record in the ring. */

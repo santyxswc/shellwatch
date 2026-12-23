@@ -15,27 +15,30 @@ Compilar solo necesita Go. El objeto del kernel está dentro del repositorio, as
 ```console
 $ make build
 $ sudo bin/shellwatch run
-08:59:00.488495 exec pid=72 ppid=61 uid=0 euid=0 comm="ls" file="/bin/ls" args=["/bin/ls" "/"] lineage=["init" "capture.sh" "ls"]
-08:59:00.495788 exec pid=73 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "uname -r; id -u"] lineage=["init" "capture.sh" "sh"]
-08:59:00.513148 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] lineage=["init" "capture.sh" "sh" "uname"]
+09:32:07.016251 exec pid=74 ppid=73 uid=0 euid=0 comm="sh" file="/bin/sh" args=["sh" "-c" "ls / >/dev/null; uname -r"] stdio=[pts/0 pts/0 pts/0] lineage=["init" "demo.sh" "script" "sh"]
+09:32:07.023860 exec pid=75 ppid=74 uid=0 euid=0 comm="ls" file="/usr/bin/ls" args=["ls" "/"] stdio=[pts/0 null pts/0] lineage=["init" "demo.sh" "script" "sh" "ls"]
+09:32:07.030981 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] stdio=[pts/0 pts/0 pts/0] lineage=["init" "demo.sh" "script" "uname"]
 ```
 
 `lineage` es de dónde viene el proceso, con el ancestro más antiguo primero. Llega hacia atrás a través de procesos que ya estaban corriendo cuando arrancó el sensor y de ancestros que ya terminaron. Un proceso dentro de un contenedor lleva además `container=` con el id corto del contenedor. Una cadena a la que le falta un ancestro empieza con `...` en lugar de parecer completa.
 
+`stdio` es lo que eran los descriptores 0, 1 y 2 del proceso en ese instante: una terminal (`pts/0`), `null`, un archivo (`file`), una tubería (`pipe`), un socket local (`unix`), una conexión de red con sus dos extremos (`tcp:LOCAL->REMOTO`), o `-` si está cerrado. Los nombres se arman con números que el kernel reportó sobre el archivo abierto (su tipo, su dispositivo, su sistema de archivos, la familia y las direcciones de un socket), nunca con una ruta ni con el nombre del programa.
+
 Toda cadena que viene del sistema vigilado se pone entre comillas y se escapa antes de llegar a la terminal: un nombre de archivo, un argumento o el nombre de un ancestro no puede repintar la pantalla ni falsificar una línea.
 
-La salida de texto muestra las ejecuciones, salvo que `-show` pida más. El sensor reporta la vida completa de un proceso:
+La salida de texto muestra las ejecuciones, salvo que `-show` pida más. El sensor reporta la vida completa de un proceso. Aquí un shell arranca un programa con una conexión TCP como entrada, salida y error estándar, que es la forma de una reverse shell:
 
 ```console
 $ sudo bin/shellwatch run -show fork,exec,exit
-08:59:00.556665 fork pid=77 ppid=61 uid=0 euid=0 comm="capture.sh"
-08:59:00.557955 exec pid=77 ppid=61 uid=0 euid=0 comm="sh" file="/bin/sh" args=["/bin/sh" "-c" "exit 3"] lineage=["init" "capture.sh" "sh"]
-08:59:00.566546 exit pid=77 status=3
+09:32:07.057914 fork pid=78 ppid=77 uid=0 euid=0 comm="bash" stdio=[pts/0 pts/0 pts/0]
+09:32:07.059315 exec pid=78 ppid=77 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["env" "true"] stdio=[tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444] lineage=["init" "demo.sh" "script" "bash" "env"]
+09:32:07.061897 exec pid=78 ppid=77 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] stdio=[tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444 tcp:127.0.0.1:38056->127.0.0.1:4444] lineage=["init" "demo.sh" "script" "bash" "true"]
+09:32:07.063017 exit pid=78 status=0
 ```
 
 | Evento | Cuándo | Qué lleva |
 | --- | --- | --- |
-| `exec` | Un proceso reemplaza su imagen | Quién es y quién lo creó, su uid real y efectivo, el archivo que se ejecuta (dispositivo e inodo, dueño y modo), la ruta que se le pasó a `execve`, los argumentos, su grupo de control y sus espacios de nombres de montaje y de pid |
+| `exec` | Un proceso reemplaza su imagen | Quién es y quién lo creó, su uid real y efectivo, el archivo que se ejecuta (dispositivo e inodo, dueño y modo), la ruta que se le pasó a `execve`, los argumentos, su grupo de control, sus espacios de nombres de montaje y de pid, y qué son sus descriptores 0, 1 y 2: el tipo de archivo y su identidad y, si es un socket, su familia, protocolo, estado y sus dos extremos |
 | `fork` | Se crea un proceso. Los hilos no son procesos y no se reportan | Los mismos datos sobre el proceso nuevo |
 | `exit` | Termina el último hilo de un proceso | Su código de salida, o la señal que lo mató |
 | `snapshot` | Una vez por cada proceso que ya estaba corriendo cuando arrancó el sensor | Los mismos datos que `fork`, más la ruta de su imagen |
@@ -100,7 +103,7 @@ Son los kernels estables de kernel.org que publica [cilium/ci-kernels](https://g
 
 | Detección | Qué se comprueba | Estado |
 | --- | --- | --- |
-| Shell directa | En cada exec y fork: si la entrada, la salida o el error estándar son un socket de red, se llame como se llame el binario | planeada |
+| Shell directa | En cada exec y fork: si la entrada, la salida o el error estándar son un socket de red, se llame como se llame el binario | en curso: los descriptores ya se capturan, todavía no se levanta ninguna alerta |
 | Shell retransmitida | Un intérprete que lee órdenes de una tubería, FIFO, socketpair o pty cuyo otro extremo lo tiene un proceso con una conexión de red | planeada |
 | Root sin camino legítimo | Una transición a uid 0 que no es el exec de un binario setuid ni un cambio que las credenciales anteriores permitían | planeada |
 | Integridad de credenciales | Credenciales que cambiaron sin pasar por el camino del propio kernel | planeada |
@@ -113,6 +116,8 @@ Junto a las detecciones: una matriz de evasión que registra, técnica por técn
 - Se reportan eventos; todavía no se detecta nada.
 - La ruta de una ejecución es la que se le pasó a `execve`, así que puede ser relativa; el archivo que de verdad se ejecuta se identifica por dispositivo e inodo. Los argumentos se cortan a 512 bytes y las rutas a 255, y el corte queda marcado.
 - No se conocen los argumentos de los procesos que ya estaban corriendo cuando arrancó el sensor.
+- Los descriptores 0, 1 y 2 se leen cuando se crea un proceso, cuando ejecuta y cuando arranca el sensor. Uno que cambia en medio no se ve hasta el siguiente de esos momentos.
+- Los dos extremos de un socket se reportan solo para IPv4 e IPv6. Cualquier otro socket se reporta por su familia.
 - El contexto de contenedor sale de la jerarquía unificada de grupos de control (cgroup v2). En una máquina que solo usa las jerarquías antiguas un proceso no queda unido a su contenedor.
 - Un proceso se une a su contenedor por el nombre de su grupo de control, que lo elige quien pueda crear grupos, y los nombres de un linaje los eligen los propios procesos. Ambos dicen dónde mirar; ninguno es una prueba.
 - Un proceso al que mueven a otro grupo de control y que después no ejecuta nada conserva su grupo anterior en la tabla.

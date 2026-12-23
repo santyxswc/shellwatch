@@ -61,6 +61,16 @@ type shellwatchSwExitEvent struct {
 	Pad      uint32
 }
 
+type shellwatchSwFd struct {
+	_       structs.HostLayout
+	File    shellwatchSwFileId
+	Mode    uint32
+	Rdev    uint32
+	FsMagic uint32
+	Flags   uint32
+	Sock    shellwatchSwSock
+}
+
 type shellwatchSwFileId struct {
 	_   structs.HostLayout
 	Ino uint64
@@ -87,6 +97,19 @@ type shellwatchSwSnapshotRecord struct {
 	Task shellwatchSwTask
 }
 
+type shellwatchSwSock struct {
+	_        structs.HostLayout
+	Family   uint16
+	Type     uint16
+	Protocol uint16
+	Lport    uint16
+	Rport    uint16
+	State    uint8
+	Pad      [5]uint8
+	Laddr    [16]uint8
+	Raddr    [16]uint8
+}
+
 type shellwatchSwTask struct {
 	_        structs.HostLayout
 	Proc     shellwatchSwProcKey
@@ -100,6 +123,7 @@ type shellwatchSwTask struct {
 	Flags    uint32
 	Pad      uint32
 	Comm     [16]int8
+	Stdio    [3]shellwatchSwFd
 }
 
 // Names of all BPF objects in the ELF.

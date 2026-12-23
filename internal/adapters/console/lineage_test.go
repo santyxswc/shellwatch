@@ -76,10 +76,10 @@ func TestExecShowsWhereTheProcessCameFrom(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := emitWith(t, tt.line)
-			const before = ` args=["python3"]`
+			const before = ` args=["python3"] stdio=[- - -]`
 			_, after, found := strings.Cut(strings.TrimSuffix(got, "\n"), before)
 			if !found || after != tt.want {
-				t.Errorf("line = %q\nwant after the arguments %q", got, tt.want)
+				t.Errorf("line = %q\nwant after the descriptors %q", got, tt.want)
 			}
 		})
 	}
