@@ -186,7 +186,9 @@ func TestAlertOnExecCarriesEverythingKnown(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("alert = %+v\nwant    %+v", got, want)
 	}
-	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1}, 1)
+	// The one question is about the shell of the prelude, which reads from a
+	// terminal. It is not answered.
+	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Asked: 1}, 1)
 }
 
 func TestAlertOnForkTakesTheProgramFromTheTable(t *testing.T) {
@@ -255,7 +257,9 @@ func TestOrdinaryDescriptorsRaiseNothing(t *testing.T) {
 		snapEv(otherKey, initKey, "/bin/sh", [3]domain.Descriptor{}),
 		exitEv(kidKey),
 	)...)
-	s.check(t, Stats{}, 0)
+	// The one question is about the shell of the prelude, which reads from a
+	// terminal. It is not answered.
+	s.check(t, Stats{Asked: 1}, 0)
 }
 
 func TestLaterSignalsOfTheSameIncidentRaiseNothing(t *testing.T) {
@@ -583,7 +587,9 @@ func TestAnExceptedFindingRaisesNothingAndOpensNoIncident(t *testing.T) {
 	x := toolInContainer(t)
 	s := newSensor(Options{Exceptions: x})
 	s.none(t, stream...)
-	s.check(t, Stats{Excepted: 1}, 0)
+	// The one question is about the shell of the prelude, which reads from a
+	// terminal. It is not answered.
+	s.check(t, Stats{Excepted: 1, Asked: 1}, 0)
 	if len(s.engine.members) != 0 || len(s.engine.pids) != 0 {
 		t.Errorf("members %v and pids %v of an excepted finding", s.engine.members, s.engine.pids)
 	}
@@ -600,7 +606,7 @@ func TestAnExceptedFindingRaisesNothingAndOpensNoIncident(t *testing.T) {
 	if len(alerts) != 1 || alerts[0].Process.Key != kidKey {
 		t.Fatalf("alerts without exceptions = %+v, want one on the tool", alerts)
 	}
-	plain.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1}, 1)
+	plain.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Asked: 1}, 1)
 }
 
 func TestEveryKindOfProcessEventCanBeExcepted(t *testing.T) {
@@ -611,7 +617,9 @@ func TestEveryKindOfProcessEventCanBeExcepted(t *testing.T) {
 		running(forkEv(grdKey, kidKey, netAll), toolFile),
 		running(execEv(otherKey, shKey, "/usr/bin/tool", netAll), toolFile),
 	)
-	s.check(t, Stats{Excepted: 3}, 0)
+	// The one question is about the shell of the prelude, which reads from a
+	// terminal. It is not answered.
+	s.check(t, Stats{Excepted: 3, Asked: 1}, 0)
 }
 
 func TestAnExceptedProcessThatGoesBeyondTheExceptionAlerts(t *testing.T) {
@@ -623,7 +631,9 @@ func TestAnExceptedProcessThatGoesBeyondTheExceptionAlerts(t *testing.T) {
 	if got.Incident != 1 || got.Change != Opened || got.Root != kidKey || got.Signals != 1 {
 		t.Errorf("alert = %+v, want incident 1 opened by the shell", got)
 	}
-	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Excepted: 1}, 1)
+	// The one question is about the shell of the prelude, which reads from a
+	// terminal. It is not answered.
+	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Excepted: 1, Asked: 1}, 1)
 }
 
 func TestAnExceptedFindingAddsNothingToAnIncident(t *testing.T) {
@@ -637,7 +647,9 @@ func TestAnExceptedFindingAddsNothingToAnIncident(t *testing.T) {
 	if _, held := s.engine.members[kidKey]; held {
 		t.Error("an excepted finding made its process a member")
 	}
-	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Excepted: 1}, 1)
+	// The one question is about the shell of the prelude, which reads from a
+	// terminal. It is not answered.
+	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Excepted: 1, Asked: 1}, 1)
 	s.none(t, exitEv(shKey))
-	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Closed: 1, Excepted: 1}, 0)
+	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Closed: 1, Excepted: 1, Asked: 1}, 0)
 }

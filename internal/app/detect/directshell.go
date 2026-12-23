@@ -47,6 +47,9 @@ type finding struct {
 	severity Severity
 	reasons  []string
 	peer     netip.AddrPort
+	// relays are the processes between the subject and the network, for a
+	// rule that finds the connection in another process.
+	relays []Relay
 }
 
 // directShell checks R1 on the descriptors a process had at the instant of an

@@ -1,51 +1,53 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around the first detection, a shell whose standard descriptors are a network socket, each one tried against the sensor. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its two detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+
+## The direct shell
 
 The detection is a statement about state: at the moment a process is created, at the moment it runs a program, and for every process that exists when the sensor starts, descriptors 0, 1 and 2 are read from the kernel. How the socket got there is never looked at. Most of what follows is a consequence of that.
 
-## Caught
+### Caught
 
 | What the attacker does | Result | Measured by |
 | --- | --- | --- |
-| Puts the socket on the descriptors with `fcntl` and `F_DUPFD`, never calling `dup2` or `dup3` | Alert. No call is watched; the state is read | [`python-fcntl-dupfd`](../test/corpus/r1/python-fcntl-dupfd.sh) |
-| Has one process connect and hand the socket to another with `SCM_RIGHTS`, so that the shell belongs to a process that never connected | Alert | [`python-scm-rights`](../test/corpus/r1/python-scm-rights.sh) |
-| Makes every system call through the 32-bit `int 0x80` gate, which sensors that hook the 64-bit entry points do not see | Alert. No hook is a system call | [`c-int80`](../test/corpus/r1/c-int80.sh) |
-| Uses UDP, IPv6 or Multipath TCP instead of TCP over IPv4 | Alert. Any socket of the internet families counts | [`bash-dev-udp`](../test/corpus/r1/bash-dev-udp.sh), [`python-udp`](../test/corpus/r1/python-udp.sh), [`python-ipv6`](../test/corpus/r1/python-ipv6.sh), [`python-mptcp`](../test/corpus/r1/python-mptcp.sh) |
-| Listens instead of connecting out | Alert on the accepted connection | [`python-bind`](../test/corpus/r1/python-bind.sh), [`perl-bind`](../test/corpus/r1/perl-bind.sh), [`c-bind`](../test/corpus/r1/c-bind.sh), [`socat-listen-nofork`](../test/corpus/r1/socat-listen-nofork.sh), [`systemd-socket-activate`](../test/corpus/r1/systemd-socket-activate.sh) |
-| Copies the shell under a name that says nothing | Alert, one level lower: `high` and not `critical`. The name of a program adds a level and never decides | [`renamed-shell`](../test/corpus/r1/renamed-shell.sh) |
-| Forges the name in the arguments, for example that of a kernel thread | Alert, `critical`. The arguments are shown and never trusted | [`fake-argv0`](../test/corpus/r1/fake-argv0.sh) |
-| Has the shell execute itself again through `/proc/self/exe`, so that the kernel names the process `exe` | Alert, `high`. See [below](#the-name-of-a-process) | [`proc-self-exe`](../test/corpus/r1/proc-self-exe.sh) |
-| Runs the shell from memory with `memfd_create`, with no file of it on disk | Alert, `high` | [`python-memfd`](../test/corpus/r1/python-memfd.sh) |
-| Runs the dynamic loader and has it load the shell, so that the program executed is `ld.so` | Alert, `high` | [`ld-so-loader`](../test/corpus/r1/ld-so-loader.sh) |
-| Detaches: new session, background, a parent that exits at once | Alert. The lineage is kept from the events, not from who the parent is now | [`bash-detached`](../test/corpus/r1/bash-detached.sh), [`perl-io-system`](../test/corpus/r1/perl-io-system.sh), [`ruby-spawn`](../test/corpus/r1/ruby-spawn.sh) |
-| Never executes a shell on the socket: an interpreter keeps the socket on its own descriptors and creates processes | Alert when the first process is created | [`python-pty-spawn`](../test/corpus/r1/python-pty-spawn.sh), [`perl-io-system`](../test/corpus/r1/perl-io-system.sh) |
+| Puts the socket on the descriptors with `fcntl` and `F_DUPFD`, never calling `dup2` or `dup3` | Alert. No call is watched; the state is read | [`python-fcntl-dupfd`](../test/corpus/shells/python-fcntl-dupfd.sh) |
+| Has one process connect and hand the socket to another with `SCM_RIGHTS`, so that the shell belongs to a process that never connected | Alert | [`python-scm-rights`](../test/corpus/shells/python-scm-rights.sh) |
+| Makes every system call through the 32-bit `int 0x80` gate, which sensors that hook the 64-bit entry points do not see | Alert. No hook is a system call | [`c-int80`](../test/corpus/shells/c-int80.sh) |
+| Uses UDP, IPv6 or Multipath TCP instead of TCP over IPv4 | Alert. Any socket of the internet families counts | [`bash-dev-udp`](../test/corpus/shells/bash-dev-udp.sh), [`python-udp`](../test/corpus/shells/python-udp.sh), [`python-ipv6`](../test/corpus/shells/python-ipv6.sh), [`python-mptcp`](../test/corpus/shells/python-mptcp.sh) |
+| Listens instead of connecting out | Alert on the accepted connection | [`python-bind`](../test/corpus/shells/python-bind.sh), [`perl-bind`](../test/corpus/shells/perl-bind.sh), [`c-bind`](../test/corpus/shells/c-bind.sh), [`socat-listen-nofork`](../test/corpus/shells/socat-listen-nofork.sh), [`systemd-socket-activate`](../test/corpus/shells/systemd-socket-activate.sh) |
+| Copies the shell under a name that says nothing | Alert, one level lower: `high` and not `critical`. The name of a program adds a level and never decides | [`renamed-shell`](../test/corpus/shells/renamed-shell.sh) |
+| Forges the name in the arguments, for example that of a kernel thread | Alert, `critical`. The arguments are shown and never trusted | [`fake-argv0`](../test/corpus/shells/fake-argv0.sh) |
+| Has the shell execute itself again through `/proc/self/exe`, so that the kernel names the process `exe` | Alert, `high`. See [below](#the-name-of-a-process) | [`proc-self-exe`](../test/corpus/shells/proc-self-exe.sh) |
+| Runs the shell from memory with `memfd_create`, with no file of it on disk | Alert, `high` | [`python-memfd`](../test/corpus/shells/python-memfd.sh) |
+| Runs the dynamic loader and has it load the shell, so that the program executed is `ld.so` | Alert, `high` | [`ld-so-loader`](../test/corpus/shells/ld-so-loader.sh) |
+| Detaches: new session, background, a parent that exits at once | Alert. The lineage is kept from the events, not from who the parent is now | [`bash-detached`](../test/corpus/shells/bash-detached.sh), [`perl-io-system`](../test/corpus/shells/perl-io-system.sh), [`ruby-spawn`](../test/corpus/shells/ruby-spawn.sh) |
+| Never executes a shell on the socket: an interpreter keeps the socket on its own descriptors and creates processes | Alert when the first process is created | [`python-pty-spawn`](../test/corpus/shells/python-pty-spawn.sh), [`perl-io-system`](../test/corpus/shells/perl-io-system.sh) |
 | Was already running when the sensor started | Alert at startup, from the snapshot of the processes that exist | `TestProcessAlreadyRunningOnAConnectionIsFoundAtStartup` |
-| Starts the shell on a socket that is listening, which is not a signal, and then turns that socket into a connection from a process that shares it | Alert at the first program the shell runs. Some kernels let the socket be connected and some refuse, and a refusal leaves a socket that no longer listens, which is a signal too. See [below](#a-socket-that-listened) | [`listening-then-connected`](../test/corpus/r1/listening-then-connected.sh), `TestSocketThatListenedAndIsConnectedLaterIsCaughtAtTheFirstProgram` |
+| Starts the shell on a socket that is listening, which is not a signal, and then turns that socket into a connection from a process that shares it | Alert at the first program the shell runs. Some kernels let the socket be connected and some refuse, and a refusal leaves a socket that no longer listens, which is a signal too. See [below](#a-socket-that-listened) | [`listening-then-connected`](../test/corpus/shells/listening-then-connected.sh), `TestSocketThatListenedAndIsConnectedLaterIsCaughtAtTheFirstProgram` |
 | Borrows an exception: runs something else in the place an exception names, runs the excepted program somewhere else, or replaces the program an exception descends from | Alert. An exception is the identity of a file that root controls, checked on every event, together with where it runs | `TestAnExceptionCoversOneProgramInOnePlace` |
 | Starts an sshd of their own, so that what it serves hangs below a program that has an exception | Alert, when the exception names the control group of the service. **No alert when it names only the lineage**: the sshd of a user is the same file as that of the system | `TestExceptionForTheServiceDoesNotCoverAnotherSshd`, and the [benign suite](benign.md#the-exception-for-sshd), whose own sshd is covered by an exception with the lineage alone |
 | Floods the sensor with events so that the kernel drops some | The loss is counted and reported; a process whose creation was lost is still placed in its lineage | `TestLossIsReported`, the property tests of the process table |
 
-## Missed
+### Missed
 
 | What the attacker does | Result | Measured by |
 | --- | --- | --- |
-| Relays the shell: it holds pipes, a pseudo-terminal or a local socket, and another process carries the bytes to the network | **No alert.** This detection looks at one process at a time. It is what the second detection is for | [`nc-mkfifo`](../test/corpus/r1/nc-mkfifo.sh), [`ncat-exec`](../test/corpus/r1/ncat-exec.sh), [`socat-exec`](../test/corpus/r1/socat-exec.sh), [`socat-pty`](../test/corpus/r1/socat-pty.sh), [`node-pipe`](../test/corpus/r1/node-pipe.sh), [`python-pty-relay`](../test/corpus/r1/python-pty-relay.sh), [`telnet-fifo`](../test/corpus/r1/telnet-fifo.sh) |
-| Puts the connection on the descriptors of a process and from then on neither creates a process nor runs a program: a shell that is only given its built-in commands | **No alert until the first program is run**, and then the alert is `critical`. The window is as long as the attacker can do without a program | [`bash-builtins-only`](../test/corpus/r1/bash-builtins-only.sh) raises nothing; [`bash-builtins-then-command`](../test/corpus/r1/bash-builtins-then-command.sh) is the same shell asked for one program |
-| Uses no shell: an implant reads commands from a socket of its own and runs each one apart | **No alert.** No process ever has the network as its input. Outside what this sensor looks for | [`ruby-popen`](../test/corpus/r1/ruby-popen.sh), [`gawk-inet`](../test/corpus/r1/gawk-inet.sh) |
+| Relays the shell: it holds pipes, a pseudo-terminal or a local socket, and another process carries the bytes to the network | **No alert from this detection**, which looks at one process at a time. It is what the second detection is for: see [the relayed shell](#the-relayed-shell) | the eight techniques listed there |
+| Puts the connection on the descriptors of a process and from then on neither creates a process nor runs a program: a shell that is only given its built-in commands | **No alert until the first program is run**, and then the alert is `critical`. The window is as long as the attacker can do without a program | [`bash-builtins-only`](../test/corpus/shells/bash-builtins-only.sh) raises nothing; [`bash-builtins-then-command`](../test/corpus/shells/bash-builtins-then-command.sh) is the same shell asked for one program |
+| Uses no shell: an implant reads commands from a socket of its own and runs each one apart | **No alert.** No process ever has the network as its input. Outside what this sensor looks for | [`ruby-popen`](../test/corpus/shells/ruby-popen.sh), [`gawk-inet`](../test/corpus/shells/gawk-inet.sh) |
 
 The second row is the price of reading state at three moments instead of following every call that moves a descriptor. What it buys is the first table: nothing there depends on which call the attacker chose.
 
-## The name of a process
+### The name of a process
 
 The name the kernel keeps for a process is the last part of the path it executed, and the process can change it afterwards. It says little, and running the corpus on other machines showed how little:
 
 - A program executed through `/proc/self/exe` is named `exe`, whatever it is. A shell that executes itself again that way, with the connection on its descriptors, is a shell named `exe`.
 - BusyBox does this on its own. Built to prefer the programs it carries, it does not run `sh` when `busybox nc HOST PORT -e sh` asks for it: it executes itself again through `/proc/self/exe`, and renames itself `sh` afterwards with `prctl`, which is what `ps` shows from then on. The same command is a process named `sh` with one build of BusyBox and one named `exe` with another, and the first run of the corpus on the CI runner differed from the run in the container image for exactly that reason.
 
-This is why the name of the program adds one level to an alert and never decides whether there is one. Every case above is an alert: what changes is `high` or `critical`.
+This is why the name of the program adds one level to an alert and never decides whether there is one. Every case above is an alert: what changes is `high` or `critical`. The relayed shell is another matter, and [says so](#missed-1).
 
-## A socket that listened
+### A socket that listened
 
 A listening socket on a standard descriptor is not a signal: nothing is read from it, and servers inherit one by convention. So the question was whether a shell can be started on a listening socket, unseen, and the socket be turned into a connection afterwards by a process that shares it.
 
@@ -59,6 +61,35 @@ Whether the kernel allows that was measured, and it is not a matter of how new t
 
 The verdict is the same on all of them. Where the socket is connected, it is a connection on the descriptors of a shell. Where the kernel refuses, the attempt has already taken the socket out of the listening state, and an internet socket that does not listen is a signal whether or not it is connected. In both cases the alert comes at the first program the shell runs, which is the limit described under [Missed](#missed): until then the shell runs only its own built-in commands.
 
+## The relayed shell
+
+The second detection is about a shell that never holds the connection. It asks the kernel who holds the other end of what the shell reads and of what it writes, and raises an alert when both lead to a process with a connection ([ADR 0011](adr/0011-a-relayed-shell-is-a-shell-whose-two-sides-lead-to-a-connection.md)). The kernel is not asked about every process. It is asked about the ones that are named like a shell or an interpreter and were started to read what they run from a pipe, a socket of the machine or a terminal. Most of what gets past it gets past that list.
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Feeds the shell from a named pipe and sends what it prints to `nc` or `telnet`, the classic one-liner | Alert, `high`. The `cat` in between only passes data on and is followed | [`nc-mkfifo`](../test/corpus/shells/nc-mkfifo.sh), [`telnet-fifo`](../test/corpus/shells/telnet-fifo.sh) |
+| Has the relay start the shell itself on pipes or on a pair of local sockets | Alert, `high` | [`ncat-exec`](../test/corpus/shells/ncat-exec.sh), [`socat-exec`](../test/corpus/shells/socat-exec.sh), [`node-pipe`](../test/corpus/shells/node-pipe.sh) |
+| Gives the shell a pseudo-terminal, so that it behaves as in a login and its descriptors look like those of any terminal | Alert, `high`. The master of the terminal is found from its other side | [`socat-pty`](../test/corpus/shells/socat-pty.sh), [`python-pty-relay`](../test/corpus/shells/python-pty-relay.sh) |
+| Uses UDP for the relay | Alert, `high`. Any socket of the internet families that is not listening counts | [`ncat-udp-mkfifo`](../test/corpus/shells/ncat-udp-mkfifo.sh) |
+| Encrypts what the relay sends | Alert. Nothing that goes through is ever read: the verdict is about who holds what | by construction; no technique of the corpus encrypts yet |
+| Connects the relay after the shell has started, so that the first look finds nobody with a connection | Alert at a later look: 300 ms and 2 s after the first, then about once a minute, and within ten seconds when the shell creates a process. The `nc` of the classic one-liner connects after its shell starts, and is found at the second look | `TestAShellRelayedOnOneSideOnlyIsLookedAtAgainAndAgain`, `TestAShellThatStartsAProcessIsLookedAtSoonerButNotAtOnce`, and the [recording](../test/replays/relayed-shell.jsonl) of the repository |
+| Was already running when the sensor started | Alert at startup. The arguments of the processes that exist are read then, and the kernel is asked about the ones that qualify | `TestShellAlreadyRelayedWhenTheSensorStartsIsFound` |
+| Borrows an exception: relays through a copy of a program that has one, through that program started somewhere else, or through a program whose exception is for the first detection | Alert. An exception names a relay by the identity of a file that root controls and by where it runs, the same check as for the first detection, and it covers one detection | `TestAnExceptionCoversOneProgramInOnePlace`, `TestAnExceptionOfAnotherRuleDoesNotCoverARelay` |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Copies the shell under a name that says nothing and relays that | **No alert.** For the first detection a name only adds a level. Here it decides who the kernel is asked about, and a copy called `worker` is not asked about | [`socat-renamed-shell`](../test/corpus/shells/socat-renamed-shell.sh) |
+| Starts the shell with a program on its command line that reads the commands itself: `sh -c 'while read line; do eval "$line"; done'` | **No alert.** The arguments say the shell was given its program, and it was; that the program reads more from standard input is not in them | [`socat-sh-loop`](../test/corpus/shells/socat-sh-loop.sh) |
+| Puts two relays in a row, joined by a socket of the machine: one holds the shell, the other the connection | **No alert.** The other end is looked at, and one step further only through pipes. Following the sockets of every process leads from any shell to something with a connection | [`socat-double-relay`](../test/corpus/shells/socat-double-relay.sh) |
+| Sends everything at once and closes: a shell that reads a script from a pipe whose writer is already gone | **No alert, or an alert, by a matter of milliseconds.** The detection is about a shell that can still be driven, and when the kernel is asked nobody holds the other end any more | the note in [`ssh-script-stdin`](../test/corpus/benign/ssh-script-stdin.sh) |
+| Starts the shell, gives it only built-in commands, and connects the relay later than the first looks | **No alert for up to a minute and a half**, which is the longest time between two looks at a shell that creates no process | `TestAShellRelayedOnOneSideOnlyIsLookedAtAgainAndAgain` |
+
+The first three rows are the price of not walking the tables of open files for every process of every pipeline. The list of who is asked about is made from what the attacker chooses, a name and a command line, and each can be chosen to stay off it. What the list buys is the table above it and a [benign suite](benign.md) that is quiet: a detection that asked about everything would be about every program driven from the network, which is how most services work.
+
 ## Not an evasion, but worth knowing
 
 - **The alert can name a copy of the shell that started the program.** Some shells, dash among them, carry out `program <&3 >&3` by putting the connection on their own descriptors and then creating the process. For an instant the new process is a copy of the shell that holds the connection, and that is what the alert is about: it says `sh`, and `critical`, a moment before the process becomes the program. Nothing is missed, but the severity is one level higher than the program alone would get, and an [exception](exceptions.md) for the program does not cover that copy.
@@ -66,6 +97,8 @@ The verdict is the same on all of them. Where the socket is connected, it is a c
 
 ## Not measured yet
 
+- A relay that encrypts, with a listener that speaks TLS in the lab. Nothing the second detection reads depends on what goes through the relay.
+- A shell reached through a symbolic link with another name. The name is taken from the path that was executed, so today the link hides the shell from the second detection as a copy does.
 - A connection made through `io_uring`. Nothing the detection reads depends on how the socket was connected, but no script tries it yet.
 - SCTP. It is a socket of the internet families and is treated as one; the lab has no technique for it.
 - An attacker who is root and turns on the sensor itself: unloading its programs or killing it. Nothing here prevents that.

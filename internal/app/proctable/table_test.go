@@ -472,3 +472,18 @@ func TestDefaultsAndOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestASnapshotKeepsItsArguments(t *testing.T) {
+	ev := snapEv(shKey, initKey, "/bin/bash")
+	ev.Snapshot.Args = []string{"bash", "-i"}
+	table := run(Options{}, ev)
+	// The event belongs to the caller, who may reuse its slice.
+	ev.Snapshot.Args[1] = "changed"
+	if got := must(t, table, shKey).Args; !slices.Equal(got, []string{"bash", "-i"}) {
+		t.Errorf("Args = %q, want those of the snapshot", got)
+	}
+	table.Apply(forkEv(kidKey, shKey))
+	if got := must(t, table, kidKey).Args; !slices.Equal(got, []string{"bash", "-i"}) {
+		t.Errorf("Args of the child = %q, want those of its creator", got)
+	}
+}

@@ -3,7 +3,8 @@
 /*
  * @file benign_lab_test.go
  * @brief Runs the benign suite next to the sensor: every scenario must raise nothing, except for the programs
- *        a scenario declares as handed a connection by design, which must be silenced by an exception.
+ *        a scenario declares as handed a connection, or as driving a shell from one, by design, which must
+ *        be silenced by an exception.
  * @author Santiago Caicedo
  */
 
@@ -71,12 +72,34 @@ func (p *played) said() string {
 	var highest detect.Severity
 	var names []string
 	for i := range p.alerts {
-		highest = max(highest, p.alerts[i].Severity)
-		if name := p.alerts[i].Process.Comm; !slices.Contains(names, name) {
+		a := &p.alerts[i]
+		highest = max(highest, a.Severity)
+		if name := fmt.Sprintf("`%s` by %s", a.Process.Comm, a.Rule); !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
-	return fmt.Sprintf("alert, %s, about `%s`", highest, strings.Join(names, "`, `"))
+	return fmt.Sprintf("alert, %s, about %s", highest, strings.Join(names, ", "))
+}
+
+// declared reports whether an alert is one the scenario says is by design:
+// the first detection about a program that is handed a connection, or the
+// second about a shell that only declared programs drive.
+func declared(sc *Scenario, a *detect.Alert) bool {
+	switch a.Rule {
+	case detect.DirectShell:
+		return slices.Contains(sc.Excepted, a.Process.Comm)
+	case detect.RelayedShell:
+		return len(a.Relays) > 0 && !slices.ContainsFunc(a.Relays, func(r detect.Relay) bool {
+			return !slices.Contains(sc.Relays, r.Comm)
+		})
+	default:
+		return false
+	}
+}
+
+// by reports whether one of the alerts was raised by a rule.
+func by(alerts []detect.Alert, rule detect.Rule) bool {
+	return slices.ContainsFunc(alerts, func(a detect.Alert) bool { return a.Rule == rule })
 }
 
 // play runs one scenario and returns what the sensor said about it.
@@ -149,7 +172,19 @@ func (l *lab) play(t *testing.T, sc *Scenario) played {
 // exception is one exception the benign suite needs, as an operator would
 // write it after seeing the alert.
 type exception struct {
-	id, program, executable, below string
+	id         string
+	rule       detect.Rule
+	program    string
+	executable string
+	below      string
+}
+
+// reason says why the exception is there, as its file must.
+func (e *exception) reason() string {
+	if e.rule == detect.RelayedShell {
+		return fmt.Sprintf("%s holds the connection of a session and runs its shell, below %s, by design", e.program, filepath.Base(e.below))
+	}
+	return fmt.Sprintf("%s is started below %s with the connection as its standard input, by design", e.program, filepath.Base(e.below))
 }
 
 // exceptionsFor writes a file of exceptions for the programs the scenarios
@@ -166,27 +201,33 @@ func (l *lab) exceptionsFor(t *testing.T, list []Scenario, ran map[string]bool) 
 
 	var needed []exception
 	seen := map[string]bool{}
+	need := func(sc *Scenario, rule detect.Rule, id, program string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		executable, ok := programs[program]
+		if !ok {
+			t.Errorf("%s declares %s, and the sensor never saw it executed", sc.Name, program)
+			return
+		}
+		below, ok := find(sc.Below)
+		if !ok {
+			t.Errorf("%s: %s is not installed", sc.Name, sc.Below)
+			return
+		}
+		needed = append(needed, exception{id: id, rule: rule, program: program, executable: executable, below: below})
+	}
 	for i := range list {
 		sc := &list[i]
 		if !ran[sc.Name] {
 			continue
 		}
 		for _, program := range sc.Excepted {
-			if seen[program] {
-				continue
-			}
-			seen[program] = true
-			executable, ok := programs[program]
-			if !ok {
-				t.Errorf("%s says %s is handed a connection, and the sensor never saw it executed", sc.Name, program)
-				continue
-			}
-			below, ok := find(sc.Below)
-			if !ok {
-				t.Errorf("%s: %s is not installed", sc.Name, sc.Below)
-				continue
-			}
-			needed = append(needed, exception{id: program, program: program, executable: executable, below: below})
+			need(sc, detect.DirectShell, program, program)
+		}
+		for _, program := range sc.Relays {
+			need(sc, detect.RelayedShell, program+"-relay", program)
 		}
 	}
 	sort.Slice(needed, func(i, j int) bool { return needed[i].id < needed[j].id })
@@ -200,8 +241,7 @@ func loadExceptions(t *testing.T, needed []exception, cgroup string) *config.Exc
 	var b strings.Builder
 	b.WriteString("version: 1\nexceptions:\n")
 	for _, e := range needed {
-		fmt.Fprintf(&b, "  - id: %s\n    rule: R1\n    reason: %s is started below %s with the connection as its standard input, by design\n",
-			e.id, e.program, filepath.Base(e.below))
+		fmt.Fprintf(&b, "  - id: %s\n    rule: %s\n    reason: %s\n", e.id, e.rule, e.reason())
 		fmt.Fprintf(&b, "    executable: %s\n    descends_from: %s\n", e.executable, e.below)
 		if cgroup != "" {
 			fmt.Fprintf(&b, "    cgroup: %s\n", cgroup)
@@ -237,9 +277,10 @@ func scenarioScripts(t *testing.T, list []Scenario) map[string][]byte {
 
 // TestScenarios is the benign suite. It runs twice. The first time the sensor
 // has no exceptions: a scenario must raise nothing, unless it declares
-// programs that are handed a connection by design, and then the alerts must
-// be about those and nothing else. The second time the sensor has an
-// exception for each of those programs, and nothing at all may be raised.
+// programs that are handed a connection, or that drive a shell from one, by
+// design, and then the alerts must be about those and nothing else. The
+// second time the sensor has an exception for each of those programs, and
+// nothing at all may be raised.
 func TestScenarios(t *testing.T) {
 	requireKernel(t)
 	list, err := Scenarios()
@@ -264,12 +305,16 @@ func TestScenarios(t *testing.T) {
 				}
 				ran[sc.Name] = true
 				for i := range p.alerts {
-					if a := &p.alerts[i]; !slices.Contains(sc.Excepted, a.Process.Comm) {
-						t.Errorf("an alert about %s, which the scenario does not declare: %s, %v", a.Process.Comm, a.Severity, a.Reasons)
+					if a := &p.alerts[i]; !declared(sc, a) {
+						t.Errorf("an alert by %s about %s, which the scenario does not declare: %s, %v, relays %+v",
+							a.Rule, a.Process.Comm, a.Severity, a.Reasons, a.Relays)
 					}
 				}
-				if len(sc.Excepted) > 0 && len(p.alerts) == 0 && p.worked {
-					t.Errorf("the scenario declares %v as handed a connection, and nothing was raised", sc.Excepted)
+				if len(sc.Excepted) > 0 && !by(p.alerts, detect.DirectShell) && p.worked {
+					t.Errorf("the scenario declares %v as handed a connection, and %s raised nothing", sc.Excepted, detect.DirectShell)
+				}
+				if len(sc.Relays) > 0 && !by(p.alerts, detect.RelayedShell) && p.worked {
+					t.Errorf("the scenario declares %v as driving a shell, and %s raised nothing", sc.Relays, detect.RelayedShell)
 				}
 			})
 		}
@@ -291,7 +336,8 @@ func TestScenarios(t *testing.T) {
 				}
 				for i := range p.alerts {
 					a := &p.alerts[i]
-					t.Errorf("an alert about %s in spite of the exceptions: %s, %v", a.Process.Comm, a.Severity, a.Reasons)
+					t.Errorf("an alert by %s about %s in spite of the exceptions: %s, %v, relays %+v",
+						a.Rule, a.Process.Comm, a.Severity, a.Reasons, a.Relays)
 				}
 			})
 		}
@@ -319,7 +365,7 @@ func reportScenarios(t *testing.T, list []Scenario, plain, excepted map[string]p
 		first, second := plain[name], excepted[name]
 		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", name, first.said(), second.said())
 	}
-	b.WriteString("\n| Exception | Program | Below | Times it applied |\n| --- | --- | --- | --- |\n")
+	b.WriteString("\n| Exception | Rule | Program | Below | Times it applied |\n| --- | --- | --- | --- | --- |\n")
 	for _, e := range needed {
 		var count uint64
 		for _, hit := range hits {
@@ -327,7 +373,7 @@ func reportScenarios(t *testing.T, list []Scenario, plain, excepted map[string]p
 				count = hit.Count
 			}
 		}
-		fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %d |\n", e.id, e.executable, e.below, count)
+		fmt.Fprintf(&b, "| `%s` | %s | `%s` | `%s` | %d |\n", e.id, e.rule, e.executable, e.below, count)
 	}
 	t.Log("\n" + b.String())
 	if path := os.Getenv(benignReportEnv); path != "" {
@@ -377,8 +423,8 @@ func TestExceptionForTheServiceDoesNotCoverAnotherSshd(t *testing.T) {
 		t.Fatalf("an sshd that is not the service raised nothing with an exception for %s", service)
 	}
 	for i := range p.alerts {
-		if a := &p.alerts[i]; !slices.Contains(sc.Excepted, a.Process.Comm) {
-			t.Errorf("an alert about %s, want one about %v", a.Process.Comm, sc.Excepted)
+		if a := &p.alerts[i]; !declared(sc, a) {
+			t.Errorf("an alert by %s about %s, want one about %v", a.Rule, a.Process.Comm, sc.Excepted)
 		}
 	}
 }

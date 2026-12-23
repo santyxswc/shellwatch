@@ -77,6 +77,9 @@ func (w *watcher) until(what string, match func(domain.Event) bool) {
 		w.events++
 		w.table.Apply(ev)
 		w.alerts = append(w.alerts, w.engine.Apply(ev)...)
+		for _, q := range w.engine.Questions() {
+			w.src.Ask(q)
+		}
 		if match(ev) {
 			return
 		}

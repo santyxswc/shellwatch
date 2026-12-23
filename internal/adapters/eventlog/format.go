@@ -140,7 +140,9 @@ type exitRec struct {
 // snapshotRec is the recorded form of domain.Snapshot.
 type snapshotRec struct {
 	processRec
-	ExePath text `json:"exe_path"`
+	ExePath       text   `json:"exe_path"`
+	Args          []text `json:"args,omitempty"`
+	ArgsTruncated bool   `json:"args_truncated,omitempty"`
 }
 
 // cgroupRec is the recorded form of domain.Cgroup.
@@ -283,7 +285,12 @@ func toRecord(ev domain.Event) (record, error) {
 		}
 	case domain.KindSnapshot:
 		if missing = ev.Snapshot == nil; !missing {
-			rec.Snapshot = &snapshotRec{processRec: fromProcess(ev.Snapshot.Process), ExePath: text(ev.Snapshot.ExePath)}
+			rec.Snapshot = &snapshotRec{
+				processRec:    fromProcess(ev.Snapshot.Process),
+				ExePath:       text(ev.Snapshot.ExePath),
+				Args:          toTexts(ev.Snapshot.Args),
+				ArgsTruncated: ev.Snapshot.ArgsTruncated,
+			}
 		}
 	case domain.KindCgroup:
 		if missing = ev.Cgroup == nil; !missing {
@@ -428,7 +435,12 @@ func (rec record) toEvent() (domain.Event, error) {
 			if err != nil {
 				return domain.Event{}, err
 			}
-			ev.Snapshot = &domain.Snapshot{Process: p, ExePath: string(rec.Snapshot.ExePath)}
+			ev.Snapshot = &domain.Snapshot{
+				Process:       p,
+				ExePath:       string(rec.Snapshot.ExePath),
+				Args:          fromTexts(rec.Snapshot.Args),
+				ArgsTruncated: rec.Snapshot.ArgsTruncated,
+			}
 		}
 	case domain.KindCgroup:
 		if missing = rec.Cgroup == nil; !missing {

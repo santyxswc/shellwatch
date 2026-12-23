@@ -26,8 +26,8 @@ const sampleFile = "sample-shell.sh"
 
 // The verdicts a made up header can end with.
 const (
-	alertVerdict = "# expect: alert\n# severity: critical\n"
-	noneVerdict  = "# expect: none\n# gap: R2\n"
+	alertVerdict = "# expect: alert\n# rule: R1\n# severity: critical\n"
+	noneVerdict  = "# expect: none\n# gap: moments\n"
 )
 
 // sample returns a script with a valid header that ends with the given lines.
@@ -72,6 +72,7 @@ func TestEveryFieldOfAHeaderIsReadAsWritten(t *testing.T) {
 		Needs:    []string{"bash", "mkfifo"},
 		Builtin:  true,
 		Alert:    true,
+		Rule:     RuleDirect,
 		Severity: "critical",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -80,7 +81,7 @@ func TestEveryFieldOfAHeaderIsReadAsWritten(t *testing.T) {
 }
 
 func TestATechniqueThatExpectsNothingKeepsItsGap(t *testing.T) {
-	for _, gap := range []string{GapRelay, GapMoments} {
+	for _, gap := range []string{GapMoments, GapImplant, GapName, GapArguments, GapChain} {
 		t.Run(gap, func(t *testing.T) {
 			script := sample("# expect: none\n# gap: " + gap + "\n")
 			got, err := parse(sampleFile, []byte(script))
@@ -101,7 +102,7 @@ func TestATechniqueThatExpectsNothingKeepsItsGap(t *testing.T) {
 func TestTheExpectedVerdictNamesTheSeverityOfAnAlert(t *testing.T) {
 	for _, severity := range []string{"low", "medium", "high", "critical"} {
 		t.Run(severity, func(t *testing.T) {
-			script := sample("# expect: alert\n# severity: " + severity + "\n")
+			script := sample("# expect: alert\n# rule: R2\n# severity: " + severity + "\n")
 			got, err := parse(sampleFile, []byte(script))
 			if err != nil {
 				t.Fatalf("parse: %v", err)
@@ -162,16 +163,21 @@ func TestAHeaderThatIsWrongIsRefused(t *testing.T) {
 		{"an unknown command", "# command: external\n" + alertVerdict, "", "", `no command "external"`},
 		{"no verdict", "", "", "", `expect is ""`},
 		{"an unknown verdict", "# expect: maybe\n", "", "", `expect is "maybe"`},
-		{"an alert with no severity", "# expect: alert\n", "", "", `no severity ""`},
-		{"an alert with an unknown severity", "# expect: alert\n# severity: urgent\n", "", "",
+		{"an alert with no severity", "# expect: alert\n# rule: R1\n", "", "", `no severity ""`},
+		{"an alert with an unknown severity", "# expect: alert\n# rule: R1\n# severity: urgent\n", "", "",
 			`no severity "urgent"`},
-		{"an alert with a gap", alertVerdict + "# gap: R2\n", "", "", "an alert is expected and a gap is given"},
+		{"an alert with no rule", "# expect: alert\n# severity: high\n", "", "", `the rule is ""`},
+		{"an alert with an unknown rule", "# expect: alert\n# rule: R9\n# severity: high\n", "", "", `the rule is "R9"`},
+		{"an alert with a gap", alertVerdict + "# gap: moments\n", "", "", "an alert is expected and a gap is given"},
 		{"nothing expected and no gap", "# expect: none\n", "", "", `the gap is ""`},
 		{"nothing expected and an unknown gap", "# expect: none\n# gap: R3\n", "", "", `the gap is "R3"`},
+		{"nothing expected and the gap the second detection closed", "# expect: none\n# gap: R2\n", "", "", `the gap is "R2"`},
+		{"nothing expected with a rule", noneVerdict + "# rule: R2\n", "", "",
+			"nothing is expected and a severity or a rule is given"},
 		{"an alert with the gap of an implant", alertVerdict + "# gap: implant\n", "", "",
 			"an alert is expected and a gap is given"},
 		{"nothing expected with a severity", noneVerdict + "# severity: low\n", "", "",
-			"nothing is expected and a severity is given"},
+			"nothing is expected and a severity or a rule is given"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,7 +224,7 @@ func TestTheFirstLineThatIsNotACommentEndsTheHeader(t *testing.T) {
 }
 
 func TestAVerdictBelowTheHeaderIsNotRead(t *testing.T) {
-	script := sample("") + "# expect: none\n# gap: R2\n"
+	script := sample("") + "# expect: none\n# gap: moments\n"
 
 	_, err := parse(sampleFile, []byte(script))
 	if err == nil || !strings.Contains(err.Error(), `expect is ""`) {
@@ -247,14 +253,14 @@ func file(t *testing.T, name string) *fstest.MapFile {
 
 func TestOnlyTheScriptsOfTheDirectoryAreLoadedInTheOrderOfTheirNames(t *testing.T) {
 	fsys := fstest.MapFS{
-		"r1/zeta.sh":         file(t, "zeta.sh"),
-		"r1/alpha.sh":        file(t, "alpha.sh"),
-		"r1/mid.sh":          file(t, "mid.sh"),
-		"r1/notes.md":        {Data: []byte("not a script")},
-		"r1/alpha.sh.orig":   {Data: []byte("not a script")},
-		"r1/deeper/inner.sh": {Data: []byte("not read")},
-		"r2/other.sh":        {Data: []byte("not read")},
-		"outside.sh":         {Data: []byte("not read")},
+		"shells/zeta.sh":         file(t, "zeta.sh"),
+		"shells/alpha.sh":        file(t, "alpha.sh"),
+		"shells/mid.sh":          file(t, "mid.sh"),
+		"shells/notes.md":        {Data: []byte("not a script")},
+		"shells/alpha.sh.orig":   {Data: []byte("not a script")},
+		"shells/deeper/inner.sh": {Data: []byte("not read")},
+		"r2/other.sh":            {Data: []byte("not read")},
+		"outside.sh":             {Data: []byte("not read")},
 	}
 
 	list, err := load(fsys)
@@ -272,15 +278,15 @@ func TestOnlyTheScriptsOfTheDirectoryAreLoadedInTheOrderOfTheirNames(t *testing.
 
 func TestAnErrorOfLoadingNamesTheFile(t *testing.T) {
 	fsys := fstest.MapFS{
-		"r1/good.sh":   file(t, "good.sh"),
-		"r1/broken.sh": {Data: []byte("#!/bin/bash\n")},
+		"shells/good.sh":   file(t, "good.sh"),
+		"shells/broken.sh": {Data: []byte("#!/bin/bash\n")},
 	}
 
 	list, err := load(fsys)
 	if err == nil {
 		t.Fatalf("load accepted a broken script: %+v", list)
 	}
-	if !strings.HasPrefix(err.Error(), "r1/broken.sh: ") {
+	if !strings.HasPrefix(err.Error(), "shells/broken.sh: ") {
 		t.Errorf("error = %q, want it to start with the file", err)
 	}
 	if list != nil {
@@ -289,7 +295,7 @@ func TestAnErrorOfLoadingNamesTheFile(t *testing.T) {
 }
 
 func TestADirectoryWithNoScriptsGivesAnEmptyList(t *testing.T) {
-	list, err := load(fstest.MapFS{"r1/notes.md": {}})
+	list, err := load(fstest.MapFS{"shells/notes.md": {}})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -310,18 +316,18 @@ func TestTheTableOfNothingIsOnlyItsHeader(t *testing.T) {
 
 func TestTheTableHasARowForEachTechniqueInWords(t *testing.T) {
 	list := []Technique{
-		{Name: "one", Brief: "First.", Source: "here", Mode: ReverseTCP, Alert: true, Severity: "critical"},
-		{Name: "two", Brief: "Second.", Source: "there", Mode: ReverseTCP6, Alert: true, Severity: "low"},
-		{Name: "three", Brief: "Third.", Source: "a book", Mode: ReverseUDP, Gap: GapRelay},
+		{Name: "one", Brief: "First.", Source: "here", Mode: ReverseTCP, Alert: true, Rule: RuleDirect, Severity: "critical"},
+		{Name: "two", Brief: "Second.", Source: "there", Mode: ReverseTCP6, Alert: true, Rule: RuleDirect, Severity: "low"},
+		{Name: "three", Brief: "Third.", Source: "a book", Mode: ReverseUDP, Alert: true, Rule: RuleRelayed, Severity: "high"},
 		{Name: "four", Brief: "Fourth.", Source: "a talk", Mode: BindTCP, Gap: GapMoments},
 		{Name: "five", Brief: "Fifth.", Source: "a tool", Mode: ReverseTCP, Gap: GapImplant},
 	}
 	want := tableHeader +
-		"| [`one`](../test/corpus/r1/one.sh) | First. | here | connecting out, TCP | alert, critical |\n" +
-		"| [`two`](../test/corpus/r1/two.sh) | Second. | there | connecting out, TCP over IPv6 | alert, low |\n" +
-		"| [`three`](../test/corpus/r1/three.sh) | Third. | a book | sending out, UDP | none (relayed shell) |\n" +
-		"| [`four`](../test/corpus/r1/four.sh) | Fourth. | a talk | listening, TCP | none (nothing is started) |\n" +
-		"| [`five`](../test/corpus/r1/five.sh) | Fifth. | a tool | connecting out, TCP | none (no shell) |\n"
+		"| [`one`](../test/corpus/shells/one.sh) | First. | here | connecting out, TCP | alert, critical, by R1 |\n" +
+		"| [`two`](../test/corpus/shells/two.sh) | Second. | there | connecting out, TCP over IPv6 | alert, low, by R1 |\n" +
+		"| [`three`](../test/corpus/shells/three.sh) | Third. | a book | sending out, UDP | alert, high, by R2 |\n" +
+		"| [`four`](../test/corpus/shells/four.sh) | Fourth. | a talk | listening, TCP | none (nothing is started) |\n" +
+		"| [`five`](../test/corpus/shells/five.sh) | Fifth. | a tool | connecting out, TCP | none (no shell) |\n"
 
 	if got := Table(list); got != want {
 		t.Errorf("Table =\n%s\nwant\n%s", got, want)
@@ -371,9 +377,8 @@ func TestEveryTechniqueThatExpectsNothingSaysWhyWithAKnownGap(t *testing.T) {
 	list := corpusOfTheProject(t)
 	for i := range list {
 		technique := &list[i]
-		known := technique.Gap == GapRelay || technique.Gap == GapMoments || technique.Gap == GapImplant
-		if !technique.Alert && !known {
-			t.Errorf("%s: gap = %q, want %q, %q or %q", technique.Name, technique.Gap, GapRelay, GapMoments, GapImplant)
+		if !technique.Alert && gaps[technique.Gap] == "" {
+			t.Errorf("%s: gap = %q, which is not one of the known ones", technique.Name, technique.Gap)
 		}
 	}
 }
@@ -409,7 +414,7 @@ func TestEveryProgramATechniqueNeedsAppearsInItsScript(t *testing.T) {
 // for each technique of the corpus.
 func scriptsOnDisk(t *testing.T) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("r1", "*.sh"))
+	files, err := filepath.Glob(filepath.Join(directory, "*.sh"))
 	if err != nil {
 		t.Fatalf("glob: %v", err)
 	}

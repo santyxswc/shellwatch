@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -30,7 +32,7 @@ import (
 // scripts holds the techniques. They travel inside the test binary, so the lab
 // does not depend on where it is run from.
 //
-//go:embed r1/*.sh
+//go:embed shells/*.sh
 var scripts embed.FS
 
 // Mode is how the other end reaches the shell of a technique.
@@ -48,11 +50,19 @@ const (
 	BindTCP Mode = "bind-tcp"
 )
 
+// The detections a technique can be expected to be caught by, as the sensor
+// names them.
+const (
+	// RuleDirect is the direct shell: the process itself has the connection
+	// on its standard descriptors.
+	RuleDirect = "R1"
+	// RuleRelayed is the relayed shell: another process carries the bytes
+	// between the connection and the shell.
+	RuleRelayed = "R2"
+)
+
 // Reasons why a technique is expected to raise nothing.
 const (
-	// GapRelay is a shell that never holds the socket: another process
-	// carries the bytes. It is the subject of the second detection.
-	GapRelay = "R2"
 	// GapMoments is a process that puts the connection on its own descriptors
 	// and never starts or creates another: descriptors are read when a
 	// process is created, when it runs a program and when the sensor starts.
@@ -61,7 +71,27 @@ const (
 	// of its own and runs each one apart. It is outside what the sensor
 	// looks for.
 	GapImplant = "implant"
+	// GapName is a relayed shell that is a copy of a shell under another
+	// name: the second detection asks about programs named like a shell.
+	GapName = "name"
+	// GapArguments is a relayed shell whose command line gives it a program
+	// to run, which then reads the commands itself: the second detection
+	// asks about shells started to read what they run from standard input.
+	GapArguments = "arguments"
+	// GapChain is a relayed shell with two relays in a row, joined by a
+	// socket of the machine: the second detection looks at who holds the
+	// other end, and one step further only through pipes.
+	GapChain = "chain"
 )
+
+// gaps are the reasons a technique may give, with what each means in words.
+var gaps = map[string]string{
+	GapMoments:   "nothing is started",
+	GapImplant:   "no shell",
+	GapName:      "a shell under another name",
+	GapArguments: "a program on the command line",
+	GapChain:     "two relays in a row",
+}
 
 // Technique is one script of the corpus.
 type Technique struct {
@@ -79,8 +109,10 @@ type Technique struct {
 	// Builtin means the command the other end sends must be one the shell
 	// runs by itself, without starting a program.
 	Builtin bool
-	// Alert is whether the sensor is expected to raise an alert.
+	// Alert is whether the sensor is expected to raise an alert, and Rule
+	// the detection that is expected to raise it.
 	Alert bool
+	Rule  string
 	// Severity is the highest severity expected among the alerts.
 	Severity string
 	// Gap is why nothing is expected, when nothing is.
@@ -100,9 +132,9 @@ func All() ([]Technique, error) {
 	return load(scripts)
 }
 
-// directory is where the scripts of this detection are, in the repository and
-// in whatever file system a test hands to load.
-const directory = "r1"
+// directory is where the scripts are, in the repository and in whatever file
+// system a test hands to load.
+const directory = "shells"
 
 // load reads every script of the directory.
 func load(fsys fs.FS) ([]Technique, error) {
@@ -199,7 +231,7 @@ func (t *Technique) fill(file string, fields map[string]string) error {
 	}
 	t.Brief, t.Source, t.Mode = take("@brief"), take("source"), Mode(take("mode"))
 	t.Needs = strings.Fields(take("needs"))
-	t.Severity, t.Gap = take("severity"), take("gap")
+	t.Severity, t.Gap, t.Rule = take("severity"), take("gap"), take("rule")
 	command, expect := take("command"), take("expect")
 	for key := range fields {
 		return fmt.Errorf("%q is not a field of a technique", key)
@@ -236,15 +268,18 @@ func (t *Technique) fill(file string, fields map[string]string) error {
 		default:
 			return fmt.Errorf("there is no severity %q", t.Severity)
 		}
+		if t.Rule != RuleDirect && t.Rule != RuleRelayed {
+			return fmt.Errorf("an alert is expected and the rule is %q: say which with %s or %s", t.Rule, RuleDirect, RuleRelayed)
+		}
 		if t.Gap != "" {
 			return errors.New("an alert is expected and a gap is given")
 		}
 	case "none":
-		if t.Gap != GapRelay && t.Gap != GapMoments && t.Gap != GapImplant {
-			return fmt.Errorf("nothing is expected and the gap is %q: say why with %s, %s or %s", t.Gap, GapRelay, GapMoments, GapImplant)
+		if gaps[t.Gap] == "" {
+			return fmt.Errorf("nothing is expected and the gap is %q: say why with one of %s", t.Gap, strings.Join(slices.Sorted(maps.Keys(gaps)), ", "))
 		}
-		if t.Severity != "" {
-			return errors.New("nothing is expected and a severity is given")
+		if t.Severity != "" || t.Rule != "" {
+			return errors.New("nothing is expected and a severity or a rule is given")
 		}
 	default:
 		return fmt.Errorf("expect is %q, want alert or none", expect)
@@ -260,10 +295,12 @@ func Table(list []Technique) string {
 	for i := range list {
 		t := &list[i]
 		expected := t.Expected()
-		if !t.Alert {
+		if t.Alert {
+			expected += ", by " + t.Rule
+		} else {
 			expected += " (" + gapName(t.Gap) + ")"
 		}
-		fmt.Fprintf(&b, "| [`%s`](../test/corpus/r1/%s.sh) | %s | %s | %s | %s |\n",
+		fmt.Fprintf(&b, "| [`%s`](../test/corpus/shells/%s.sh) | %s | %s | %s | %s |\n",
 			t.Name, t.Name, t.Brief, t.Source, modeName(t.Mode), expected)
 	}
 	return b.String()
@@ -271,14 +308,7 @@ func Table(list []Technique) string {
 
 // gapName says in words why a technique is expected to raise nothing.
 func gapName(gap string) string {
-	switch gap {
-	case GapRelay:
-		return "relayed shell"
-	case GapImplant:
-		return "no shell"
-	default:
-		return "nothing is started"
-	}
+	return gaps[gap]
 }
 
 // modeName says in words how the other end reaches the shell.

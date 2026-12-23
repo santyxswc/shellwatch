@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -173,6 +174,54 @@ func TestExePath(t *testing.T) {
 			}
 			if got := exePath(proc, key); got != tt.want {
 				t.Errorf("exePath = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCmdline(t *testing.T) {
+	const ticks = 25623
+	key := domain.ProcKey{PID: 321, StartNs: ticks * nsPerTick}
+	matching := statLine("demo", strconv.Itoa(ticks))
+	long := strings.Repeat("a", maxCmdline-3)
+
+	tests := []struct {
+		name      string
+		cmdline   *string
+		stat      string
+		want      []string
+		truncated bool
+	}{
+		{name: "arguments", cmdline: new("sh\x00-c\x00echo hi\x00"), stat: matching, want: []string{"sh", "-c", "echo hi"}},
+		{name: "empty argument", cmdline: new("a\x00\x00b\x00"), stat: matching, want: []string{"a", "", "b"}},
+		{name: "rewritten without a terminator", cmdline: new("sshd: user@pts/0"), stat: matching, want: []string{"sshd: user@pts/0"}},
+		{name: "exactly what is kept", cmdline: new("sh\x00" + long), stat: matching, want: []string{"sh", long}},
+		{name: "longer than what is kept", cmdline: new("sh\x00" + long + "bc\x00d\x00"), stat: matching, want: []string{"sh", long}, truncated: true},
+		{name: "kernel thread", cmdline: new(""), stat: matching},
+		{name: "pid reused", cmdline: new("sh\x00"), stat: statLine("demo", strconv.Itoa(ticks+1))},
+		{name: "no stat file", cmdline: new("sh\x00")},
+		{name: "no process"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			proc := t.TempDir()
+			dir := filepath.Join(proc, "321")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tt.cmdline != nil {
+				if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(*tt.cmdline), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.stat != "" {
+				if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(tt.stat), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, truncated := cmdline(proc, key)
+			if !slices.Equal(got, tt.want) || truncated != tt.truncated {
+				t.Errorf("cmdline = %q, truncated %t; want %q, truncated %t", got, truncated, tt.want, tt.truncated)
 			}
 		})
 	}
