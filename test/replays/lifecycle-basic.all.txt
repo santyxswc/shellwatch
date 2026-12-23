@@ -87,6 +87,7 @@
 09:25:30.674362 exec pid=79 ppid=60 uid=0 euid=0 comm="bash" file="/bin/bash" args=["/bin/bash" "-c" "/usr/bin/env true 0<>/dev/tcp/127.0.0.1/4444 1>&0 2>&0"] stdio=[chr(249:2) chr(249:2) chr(249:2)] lineage=["init" "capture.sh" "bash"]
 09:25:30.678120 fork pid=80 ppid=79 uid=0 euid=0 comm="bash" stdio=[chr(249:2) chr(249:2) chr(249:2)]
 09:25:30.679510 exec pid=80 ppid=79 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444] lineage=["init" "capture.sh" "bash" "env"]
+09:25:30.679510 alert incident=1 change=opened severity=high rule=R1 name=direct-shell pid=80 ppid=79 uid=0 euid=0 comm="env" file="/usr/bin/env" args=["/usr/bin/env" "true"] stdio=[tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444] peer=127.0.0.1:4444 lineage=["init" "capture.sh" "bash" "env"] why=["standard input and output are a TCP socket connected to 127.0.0.1 port 4444"]
 09:25:30.681622 exec pid=80 ppid=79 uid=0 euid=0 comm="true" file="/usr/bin/true" args=["true"] stdio=[tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444 tcp:127.0.0.1:33648->127.0.0.1:4444] lineage=["init" "capture.sh" "bash" "true"]
 09:25:30.682866 exit pid=80 status=0
 09:25:30.683280 exit pid=79 status=0

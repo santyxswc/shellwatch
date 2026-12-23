@@ -152,3 +152,18 @@ func (s Socket) IsZero() bool {
 func (s Socket) Internet() bool {
 	return s.Family == AFInet || s.Family == AFInet6
 }
+
+// stateListen is the state of a socket that waits for connections, TCP_LISTEN.
+// The other protocols that can listen use the same number.
+const stateListen = 10
+
+// Listening reports whether the socket waits for connections. Nothing can be
+// read from or written to such a socket: what arrives on it are new sockets.
+func (s Socket) Listening() bool {
+	return s.State == stateListen
+}
+
+// Connected reports whether the socket has a remote end.
+func (s Socket) Connected() bool {
+	return s.Remote.IsValid() && s.Remote.Port() != 0
+}

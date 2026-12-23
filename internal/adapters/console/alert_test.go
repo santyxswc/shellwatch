@@ -1,0 +1,258 @@
+/*
+ * @file alert_test.go
+ * @brief Tests of the line of an alert: its exact text, and that strings from the monitored system cannot reach
+ *        the terminal unescaped.
+ * @author Santiago Caicedo
+ */
+
+package console
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"testing"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/internal/domain"
+)
+
+// sampleAlert returns an alert with every part of a line filled in.
+func sampleAlert() detect.Alert {
+	p := processNamed("bash")
+	sock := domain.Descriptor{Mode: 0o140777, Sock: domain.Socket{
+		Family: domain.AFInet, Type: domain.SockStream, Protocol: 6,
+		Local: netip.MustParseAddrPort("10.0.0.5:40000"), Remote: netip.MustParseAddrPort("10.0.0.9:4444"),
+	}}
+	p.Stdio = [3]domain.Descriptor{sock, sock, {}}
+	return detect.Alert{
+		Time:     event(domain.KindExec).Time,
+		Incident: 3, Change: detect.Opened, Severity: detect.SeverityCritical,
+		Rules: []detect.Rule{detect.DirectShell}, Rule: detect.DirectShell,
+		Reasons:  []string{"first reason", "second reason"},
+		Peer:     netip.MustParseAddrPort("10.0.0.9:4444"),
+		Process:  p,
+		Filename: "/usr/bin/bash", Args: []string{"bash", "-i"},
+		Lineage:   []detect.Ancestor{{Comm: "bash"}, {Comm: "sshd"}, {Comm: "systemd"}},
+		Complete:  true,
+		Container: strings.Repeat("3f2a9c1d", 8),
+	}
+}
+
+// printed returns what the writer prints for an alert.
+func printed(t *testing.T, a detect.Alert) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := NewWriter(&buf, testZone).Alert(a); err != nil {
+		t.Fatalf("Alert: %v", err)
+	}
+	return buf.String()
+}
+
+func TestAlertLine(t *testing.T) {
+	const (
+		stdioText = "stdio=[tcp:10.0.0.5:40000->10.0.0.9:4444 tcp:10.0.0.5:40000->10.0.0.9:4444 -]"
+		subject   = `pid=42 ppid=7 uid=1000 euid=0 comm="bash" file="/usr/bin/bash" args=["bash" "-i"] ` + stdioText
+		tail      = ` peer=10.0.0.9:4444 lineage=["systemd" "sshd" "bash"] container=3f2a9c1d3f2a why=["first reason" "second reason"]` + "\n"
+	)
+	escalated := sampleAlert()
+	escalated.Change, escalated.Severity = detect.Escalated, detect.SeverityHigh
+
+	bare := sampleAlert()
+	bare.Peer, bare.Lineage, bare.Container, bare.Args, bare.Reasons = netip.AddrPort{}, nil, "", nil, nil
+
+	unknown := bare
+	unknown.Rule = "R9"
+
+	// A process that was already running: no execution was seen, only the
+	// path of its image is known.
+	running := bare
+	running.Filename, running.ExePath = "", "/usr/bin/ba\x1bsh"
+
+	nameless := bare
+	nameless.Filename = ""
+
+	tests := []struct {
+		name  string
+		alert detect.Alert
+		want  string
+	}{
+		{
+			"opened", sampleAlert(),
+			"08:04:05.123456 alert incident=3 change=opened severity=critical rule=R1 name=direct-shell " + subject + tail,
+		},
+		{
+			"escalated", escalated,
+			"08:04:05.123456 alert incident=3 change=escalated severity=high rule=R1 name=direct-shell " + subject + tail,
+		},
+		{
+			"without peer, lineage or container", bare,
+			"08:04:05.123456 alert incident=3 change=opened severity=critical rule=R1 name=direct-shell " +
+				`pid=42 ppid=7 uid=1000 euid=0 comm="bash" file="/usr/bin/bash" args=[] ` + stdioText + " why=[]\n",
+		},
+		{
+			"a process that was already running", running,
+			"08:04:05.123456 alert incident=3 change=opened severity=critical rule=R1 name=direct-shell " +
+				`pid=42 ppid=7 uid=1000 euid=0 comm="bash" exe="/usr/bin/ba\x1bsh" ` + stdioText + " why=[]\n",
+		},
+		{
+			"nothing known about what runs", nameless,
+			"08:04:05.123456 alert incident=3 change=opened severity=critical rule=R1 name=direct-shell " +
+				`pid=42 ppid=7 uid=1000 euid=0 comm="bash" file="" args=[] ` + stdioText + " why=[]\n",
+		},
+		{
+			"a rule without a name", unknown,
+			"08:04:05.123456 alert incident=3 change=opened severity=critical rule=R9 " +
+				`pid=42 ppid=7 uid=1000 euid=0 comm="bash" file="/usr/bin/bash" args=[] ` + stdioText + " why=[]\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := printed(t, tt.alert); got != tt.want {
+				t.Errorf("line = %q\nwant   %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAlertShowsAContainerOnlyForAWholeShortID(t *testing.T) {
+	tests := []struct {
+		name string
+		id   string
+		want string
+	}{
+		{"none", "", ""},
+		{"too short", "3f2a9c1d5e7", ""},
+		{"exactly twelve", "3f2a9c1d5e7b", " container=3f2a9c1d5e7b"},
+		{"longer is cut", "3f2a9c1d5e7b0011", " container=3f2a9c1d5e7b"},
+		{"not letters and digits", "ab cd\nef\x1bghijklmn", ` container="ab cd\nef\x1bghi"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sampleAlert()
+			a.Container = tt.id
+			got := printed(t, a)
+			_, after, found := strings.Cut(got, `"bash"]`)
+			if !found {
+				t.Fatalf("no lineage in %q", got)
+			}
+			if shown, _, _ := strings.Cut(after, " why="); shown != tt.want {
+				t.Errorf("after the lineage: %q, want %q", shown, tt.want)
+			}
+		})
+	}
+}
+
+func TestAlertLineageIsOldestFirstAndSaysWhenItIsCut(t *testing.T) {
+	ancestors := func(n int) []detect.Ancestor {
+		line := make([]detect.Ancestor, n)
+		for i := range line {
+			line[i].Comm = fmt.Sprintf("p%d", i)
+		}
+		return line
+	}
+	const sixteen = `"p15" "p14" "p13" "p12" "p11" "p10" "p9" "p8" "p7" "p6" "p5" "p4" "p3" "p2" "p1" "p0"]`
+	tests := []struct {
+		name     string
+		n        int
+		complete bool
+		want     string
+	}{
+		{"complete", 2, true, ` lineage=["p1" "p0"]`},
+		{"incomplete", 2, false, ` lineage=[... "p1" "p0"]`},
+		{"sixteen", 16, true, ` lineage=[` + sixteen},
+		{"more than sixteen", 17, true, ` lineage=[... ` + sixteen},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sampleAlert()
+			a.Lineage, a.Complete = ancestors(tt.n), tt.complete
+			if got := printed(t, a); !strings.Contains(got, tt.want+" container=") {
+				t.Errorf("line = %q\nwant it to contain %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAlertEscapesHostileStrings(t *testing.T) {
+	hostile := []string{
+		"\x1b[2J\x1b[31m", "a\nb alert incident=9", "a\rb", "\x00\x07\x08\x7f", "\xff\xfe\xc0",
+		"\u0085\u009b", "\u2028\u2029", "\u202eevil", `" why=["forged"]`,
+	}
+	for _, s := range hostile {
+		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
+			a := sampleAlert()
+			a.Process.Comm = s
+			a.Filename = s
+			a.Args = []string{s, s}
+			a.Lineage = []detect.Ancestor{{Comm: s, ExePath: s}, {Comm: s}}
+			a.Reasons = []string{s}
+			a.Rule = detect.Rule(s)
+			a.Container = s + strings.Repeat("x", 12)
+			a.ExePath, a.Cgroup = s, s
+			a.Peer = netip.AddrPortFrom(netip.MustParseAddr("fe80::1").WithZone(s), 1)
+			a.Process.Stdio[0].Sock.Family = domain.AFInet6
+			a.Process.Stdio[0].Sock.Remote = a.Peer
+
+			got := printed(t, a)
+			body, ok := strings.CutSuffix(got, "\n")
+			if !ok || !utf8.ValidString(body) {
+				t.Fatalf("line = %q, want one valid line", got)
+			}
+			if i := strings.IndexFunc(body, func(r rune) bool { return !unicode.IsPrint(r) }); i >= 0 {
+				t.Errorf("an unprintable character reached the output at %d: %q", i, got)
+			}
+		})
+	}
+}
+
+func TestAlertsArePrintedWhateverOnlyChose(t *testing.T) {
+	for _, w := range []struct {
+		name   string
+		choose func(*Writer) *Writer
+	}{
+		{"losses only", func(w *Writer) *Writer { return w.Only(domain.KindLoss) }},
+		{"nothing", func(w *Writer) *Writer { return w.Only() }},
+	} {
+		t.Run(w.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := w.choose(NewWriter(&buf, testZone)).Alert(sampleAlert()); err != nil {
+				t.Fatalf("Alert: %v", err)
+			}
+			if !strings.Contains(buf.String(), " alert incident=3 ") {
+				t.Errorf("output = %q, want the alert", buf.String())
+			}
+		})
+	}
+}
+
+func TestAlertReturnsWriteErrors(t *testing.T) {
+	broken := errors.New("broken pipe")
+	if err := NewWriter(failingWriter{err: broken}, testZone).Alert(sampleAlert()); !errors.Is(err, broken) {
+		t.Errorf("Alert = %v, want %v", err, broken)
+	}
+}
+
+func TestPlainQuotesAnythingButLettersAndDigits(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"R1", "R1"},
+		{"azAZ09", "azAZ09"},
+		{"", ""},
+		{"a b", `"a b"`},
+		{"a-b", `"a-b"`},
+		{"a\n", `"a\n"`},
+		{"é", `"é"`},
+		{"\xff", `"\xff"`},
+		// The neighbours of the ranges of letters and digits.
+		{"/", `"/"`}, {":", `":"`}, {"@", `"@"`}, {"[", `"["`}, {"`", "\"`\""}, {"{", `"{"`},
+	}
+	for _, tt := range tests {
+		if got := plain(tt.in); got != tt.want {
+			t.Errorf("plain(%q) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}
