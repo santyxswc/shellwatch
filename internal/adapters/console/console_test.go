@@ -87,6 +87,13 @@ func lossEvent(lost map[domain.Kind]uint64) domain.Event {
 	return ev
 }
 
+// holdingsEvent returns the answer to a question.
+func holdingsEvent(h *domain.Holdings) domain.Event {
+	ev := event(domain.KindHoldings)
+	ev.Holdings = h
+	return ev
+}
+
 // oneOfEachKind returns a printable event of every kind.
 func oneOfEachKind() []domain.Event {
 	return []domain.Event{
@@ -97,6 +104,7 @@ func oneOfEachKind() []domain.Event {
 		cgroupEvent("/a", false, false),
 		cgroupGoneEvent(),
 		lossEvent(map[domain.Kind]uint64{domain.KindExec: 1}),
+		holdingsEvent(&domain.Holdings{}),
 	}
 }
 
@@ -154,6 +162,17 @@ func TestEmitLine(t *testing.T) {
 			}),
 			want: at + "loss the kernel dropped records: cgroup=3 cgroup_gone=4 exec=1 exit=5 fork=2",
 		},
+		{
+			name: "answer about who holds what",
+			ev:   holdingsEvent(&domain.Holdings{Files: make([]domain.FileID, 2), Procs: make([]domain.ProcKey, 1), Held: make([]domain.Holding, 3)}),
+			want: at + "holdings asked=2 file(s), 1 process(es) found=3 open file(s)",
+		},
+		{
+			name: "answer that is not all there was",
+			ev:   holdingsEvent(&domain.Holdings{Files: make([]domain.FileID, 1), Truncated: true}),
+			want: at + "holdings asked=1 file(s), 0 process(es) found=0 open file(s) (truncated)",
+		},
+		{name: "answer to a question about nothing", ev: holdingsEvent(&domain.Holdings{}), want: at + "holdings asked=nothing"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

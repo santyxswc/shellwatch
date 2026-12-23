@@ -27,7 +27,7 @@ import (
 // Version is the format version written to every line. A reader refuses lines
 // of a version it does not know instead of guessing. The format may still
 // change between releases before 1.0, and the number changes with it.
-const Version = 4
+const Version = 5
 
 // record is one line of a recording. Exactly one payload is present: the one
 // named by Kind.
@@ -43,6 +43,7 @@ type record struct {
 	Cgroup     *cgroupRec        `json:"cgroup,omitempty"`
 	CgroupGone *cgroupGoneRec    `json:"cgroup_gone,omitempty"`
 	Loss       map[string]uint64 `json:"loss,omitempty"`
+	Holdings   *holdingsRec      `json:"holdings,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -96,6 +97,29 @@ type sockRec struct {
 	State    uint8  `json:"state"`
 	Local    string `json:"local,omitempty"`
 	Remote   string `json:"remote,omitempty"`
+}
+
+// fileRec is the recorded form of domain.FileID.
+type fileRec struct {
+	Dev uint32 `json:"dev"`
+	Ino uint64 `json:"ino"`
+}
+
+// heldRec is the recorded form of domain.Holding.
+type heldRec struct {
+	Proc procRec  `json:"proc"`
+	FD   uint32   `json:"fd"`
+	File *fdRec   `json:"file"`
+	Peer *fileRec `json:"peer,omitempty"`
+}
+
+// holdingsRec is the recorded form of domain.Holdings. The answer to a
+// question that named nothing is an empty object.
+type holdingsRec struct {
+	Files     []fileRec `json:"files,omitempty"`
+	Procs     []procRec `json:"procs,omitempty"`
+	Held      []heldRec `json:"held,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"`
 }
 
 // execRec is the recorded form of domain.Exec.
@@ -287,6 +311,14 @@ func toRecord(ev domain.Event) (record, error) {
 				rec.Loss[name] = n
 			}
 		}
+	case domain.KindHoldings:
+		if missing = ev.Holdings == nil; !missing {
+			h, err := fromHoldings(ev.Holdings)
+			if err != nil {
+				return record{}, err
+			}
+			rec.Holdings = h
+		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
 	}
@@ -294,6 +326,61 @@ func toRecord(ev domain.Event) (record, error) {
 		return record{}, fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
 	return rec, nil
+}
+
+// errClosedHolding is a holding that names no file: the kernel reports only
+// files that are open.
+var errClosedHolding = errors.New("a file that is held cannot be closed")
+
+// fromHoldings converts the answer to a question to its recorded form.
+func fromHoldings(h *domain.Holdings) (*holdingsRec, error) {
+	rec := &holdingsRec{Truncated: h.Truncated}
+	for _, f := range h.Files {
+		rec.Files = append(rec.Files, fileRec(f))
+	}
+	for _, p := range h.Procs {
+		rec.Procs = append(rec.Procs, procRec(p))
+	}
+	for i := range h.Held {
+		held := &h.Held[i]
+		if !held.Open() {
+			return nil, errClosedHolding
+		}
+		out := heldRec{Proc: procRec(held.Proc), FD: held.FD, File: fromDescriptor(held.Descriptor)}
+		if !held.Peer.IsZero() {
+			peer := fileRec(held.Peer)
+			out.Peer = &peer
+		}
+		rec.Held = append(rec.Held, out)
+	}
+	return rec, nil
+}
+
+// toHoldings converts a recorded answer back.
+func (rec *holdingsRec) toHoldings() (*domain.Holdings, error) {
+	h := &domain.Holdings{Truncated: rec.Truncated}
+	for _, f := range rec.Files {
+		h.Files = append(h.Files, domain.FileID(f))
+	}
+	for _, p := range rec.Procs {
+		h.Procs = append(h.Procs, domain.ProcKey(p))
+	}
+	for i := range rec.Held {
+		held := &rec.Held[i]
+		d, err := held.File.toDescriptor()
+		if err != nil {
+			return nil, err
+		}
+		if !d.Open() {
+			return nil, errClosedHolding
+		}
+		out := domain.Holding{Proc: domain.ProcKey(held.Proc), FD: held.FD, Descriptor: d}
+		if held.Peer != nil {
+			out.Peer = domain.FileID(*held.Peer)
+		}
+		h.Held = append(h.Held, out)
+	}
+	return h, nil
 }
 
 // toEvent converts a recorded line back to an event, rejecting anything a
@@ -367,6 +454,14 @@ func (rec record) toEvent() (domain.Event, error) {
 				lost[lostKind] = n
 			}
 			ev.Loss = &domain.Loss{Lost: lost}
+		}
+	case domain.KindHoldings:
+		if missing = rec.Holdings == nil; !missing {
+			h, err := rec.Holdings.toHoldings()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Holdings = h
 		}
 	}
 	if missing {

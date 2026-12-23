@@ -65,6 +65,17 @@ type Source struct {
 	// undecodable counts ring records that did not parse. It should stay at
 	// zero: both ends are built from the same header.
 	undecodable uint64
+
+	// holders is the file iterator, attached once and read for every answer.
+	holders *link.Iter
+	// pending are the questions that wait to be answered, in the order they
+	// were asked, and unasked counts the ones that did not fit.
+	pending []domain.Question
+	unasked uint64
+	// wantedFiles and wantedProcs are what the maps of the iterator hold, to
+	// take it out before the next question.
+	wantedFiles []shellwatchSwFileId
+	wantedProcs []uint32
 }
 
 // Open loads the programs into the running kernel, attaches them and takes
@@ -122,6 +133,10 @@ func (s *Source) start(opts Options) error {
 	}
 
 	var err error
+	s.holders, err = link.AttachIter(link.IterOptions{Program: s.objs.SwHolders})
+	if err != nil {
+		return wrapLoadError("attach the file iterator", err)
+	}
 	s.reader, err = ringbuf.NewReader(s.objs.SwEvents)
 	if err != nil {
 		return fmt.Errorf("open the event ring: %w", err)
@@ -174,8 +189,9 @@ func wrapLoadError(doing string, err error) error {
 
 // Next returns the next event: first what already existed when the source was
 // opened, then what the kernel reports, in the order it happened. A Loss event
-// is slipped in when the kernel had to drop records. Next returns the context
-// error when ctx is done and io.EOF once the source is closed.
+// is slipped in when the kernel had to drop records, and the answer to a
+// question that is due comes before whatever waits in the ring. Next returns
+// the context error when ctx is done and io.EOF once the source is closed.
 func (s *Source) Next(ctx context.Context) (domain.Event, error) {
 	if len(s.startup) > 0 {
 		ev := s.startup[0]
@@ -186,13 +202,16 @@ func (s *Source) Next(ctx context.Context) (domain.Event, error) {
 		if err := ctx.Err(); err != nil {
 			return domain.Event{}, err
 		}
+		if ev, answered, err := s.answerDue(); err != nil || answered {
+			return ev, err
+		}
 		if s.sinceLossCheck >= lossCheckEvery {
 			if ev, lost, err := s.lossEvent(); err != nil || lost {
 				return ev, err
 			}
 		}
 
-		s.reader.SetDeadline(time.Now().Add(pollInterval))
+		s.reader.SetDeadline(time.Now().Add(s.untilDue(pollInterval)))
 		err := s.reader.ReadInto(&s.record)
 		switch {
 		case err == nil:
@@ -293,6 +312,10 @@ func (s *Source) Close() error {
 		errs = append(errs, l.Close())
 	}
 	s.links = nil
+	if s.holders != nil {
+		errs = append(errs, s.holders.Close())
+		s.holders = nil
+	}
 	errs = append(errs, s.objs.Close())
 	return errors.Join(errs...)
 }

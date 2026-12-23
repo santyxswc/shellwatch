@@ -18,11 +18,14 @@
 /* File type bits of an inode mode, from include/uapi/linux/stat.h. */
 #define SW_S_IFMT   0170000
 #define SW_S_IFSOCK 0140000
+#define SW_S_IFCHR  0020000
+#define SW_S_IFIFO  0010000
 
 /* Magic number of sockfs, the filesystem every socket lives in (include/uapi/linux/magic.h). */
 #define SW_SOCKFS_MAGIC 0x534F434B
 
 /* Address families, from include/linux/socket.h. */
+#define SW_AF_UNIX  1
 #define SW_AF_INET  2
 #define SW_AF_INET6 10
 
