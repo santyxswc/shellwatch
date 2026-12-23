@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -77,14 +78,12 @@ func changeCreds(act string) {
 }
 
 // changing returns the command that has a copy of the test binary make a
-// change of credentials.
+// change of credentials. The copy is where everyone can reach it: the root of
+// a user namespace has no power over the directories of a user that the
+// namespace does not know.
 func changing(t *testing.T, act string) *exec.Cmd {
 	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(self)
+	cmd := exec.Command(launcher(t))
 	cmd.Env = append(os.Environ(), credsEnv+"="+act)
 	cmd.Stderr = os.Stderr
 	return cmd
@@ -341,6 +340,10 @@ func TestTakingRootWithTheCapabilityIsReportedWithIt(t *testing.T) {
 
 func TestRootOfItsOwnUserNamespaceIsNotReported(t *testing.T) {
 	requireKernel(t)
+	const restricted = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+	if value, err := os.ReadFile(restricted); err == nil && strings.TrimSpace(string(value)) != "0" {
+		t.Skipf("this system does not let an ordinary user be root in a namespace: %s is %s", restricted, value)
+	}
 	if got := changes(t, asNobody(exec.Command(program(t, "unshare"), "--map-root-user", program(t, "true")))); len(got) != 0 {
 		t.Errorf("reported %+v, want nothing: that root is an ordinary user outside", got)
 	}
