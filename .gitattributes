@@ -1,0 +1,6 @@
+# Kernel type definitions taken from a running kernel, not written here.
+bpf/vmlinux/** linguist-vendored
+
+# Written by bpf2go.
+internal/adapters/ebpfsource/*_bpfel.go linguist-generated
+internal/adapters/ebpfsource/*_bpfel.o linguist-generated binary
