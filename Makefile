@@ -21,7 +21,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build test test-vm test-host-root builder generate check-generate lint lint-go lint-c fmt-c
+.PHONY: all build test test-vm test-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -58,6 +58,10 @@ check-generate: generate
 	@test -z "$$(git status --porcelain -- $(GENERATED_DIR))" || { \
 		echo "generated files are stale; run 'make generate' and commit the result:"; \
 		git status --short -- $(GENERATED_DIR); exit 1; }
+
+## vmlinux: regenerate the kernel type header from a kernel of the test matrix (see bpf/vmlinux/README.md)
+vmlinux: builder $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	VIMTO=$(VIMTO) BUILDER_IMAGE=$(BUILDER_IMAGE) build/vmlinux.sh
 
 lint: lint-go lint-c
 

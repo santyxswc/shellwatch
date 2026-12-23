@@ -2,7 +2,7 @@
 
 /*
  * @file decode.go
- * @brief Turns the raw records of the ring buffer into domain events. Pure code: it is tested and fuzzed
+ * @brief Turns the raw records of the kernel programs into domain events. Pure code: it is tested and fuzzed
  *        without a kernel.
  * @author Santiago Caicedo
  */
@@ -25,17 +25,26 @@ import (
 // Layout facts taken from the generated types, so they cannot drift from the C
 // header.
 const (
-	hdrSize    = int(unsafe.Sizeof(shellwatchSwExecEvent{}.Hdr))
-	kindOffset = int(unsafe.Offsetof(shellwatchSwExecEvent{}.Hdr.Kind))
-	execSize   = int(unsafe.Sizeof(shellwatchSwExecEvent{}))
+	hdrSize      = int(unsafe.Sizeof(shellwatchSwEventHdr{}))
+	kindOffset   = int(unsafe.Offsetof(shellwatchSwEventHdr{}.Kind))
+	snapshotSize = int(unsafe.Sizeof(shellwatchSwSnapshotRecord{}))
 )
 
-// execFilenameTruncated mirrors SW_EXEC_FILENAME_TRUNCATED in bpf/events.h.
-const execFilenameTruncated = 1 << 0
+// Flag bits, mirrored from bpf/events.h.
+const (
+	taskKernelThread      = 1 << 0
+	execFilenameTruncated = 1 << 0
+	execArgsTruncated     = 1 << 1
+	cgroupPathTruncated   = 1 << 0
+)
 
 // wireKinds maps the kinds of the wire format to the domain ones.
 var wireKinds = map[shellwatchSwEventKind]domain.Kind{
-	shellwatchSwEventKindSW_EVENT_EXEC: domain.KindExec,
+	shellwatchSwEventKindSW_EVENT_EXEC:         domain.KindExec,
+	shellwatchSwEventKindSW_EVENT_FORK:         domain.KindFork,
+	shellwatchSwEventKindSW_EVENT_EXIT:         domain.KindExit,
+	shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR: domain.KindCgroup,
+	shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR: domain.KindCgroupGone,
 }
 
 // errShortRecord is returned for a record smaller than its kind requires.
@@ -51,16 +60,40 @@ type bootClock struct {
 // newBootClock samples both clocks once. Later adjustments of the wall clock
 // are not followed; events are ordered by their boot-time reading anyway.
 func newBootClock() (bootClock, error) {
+	boot, err := bootNow()
+	if err != nil {
+		return bootClock{}, err
+	}
+	return bootClock{offset: time.Now().UnixNano() - int64(boot)}, nil //nolint:gosec // nanoseconds since boot fit in int64 for centuries
+}
+
+// bootNow reads CLOCK_BOOTTIME, the clock the kernel programs stamp records
+// with.
+func bootNow() (uint64, error) {
 	var ts unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
-		return bootClock{}, fmt.Errorf("read CLOCK_BOOTTIME: %w", err)
+		return 0, fmt.Errorf("read CLOCK_BOOTTIME: %w", err)
 	}
-	return bootClock{offset: time.Now().UnixNano() - ts.Nano()}, nil
+	return uint64(ts.Nano()), nil //nolint:gosec // a clock reading is not negative
 }
 
 // wall returns the wall-clock time of a boot-time reading.
 func (c bootClock) wall(bootNs uint64) time.Time {
 	return time.Unix(0, int64(bootNs)+c.offset).UTC() //nolint:gosec // nanoseconds since boot fit in int64 for centuries
+}
+
+// event starts an event of the given kind stamped with a boot-time reading.
+func (c bootClock) event(kind domain.Kind, bootNs uint64) domain.Event {
+	return domain.Event{Kind: kind, BootNs: bootNs, Time: c.wall(bootNs)}
+}
+
+// read fills rec, a generated wire struct, from the start of raw.
+func read[T any](raw []byte, rec *T) error {
+	size := int(unsafe.Sizeof(*rec))
+	if len(raw) < size {
+		return errShortRecord
+	}
+	return binary.Read(bytes.NewReader(raw[:size]), binary.LittleEndian, rec)
 }
 
 // decode parses one ring record. The bytes come from the kernel programs of
@@ -70,43 +103,131 @@ func decode(raw []byte, clock bootClock) (domain.Event, error) {
 	if len(raw) < hdrSize {
 		return domain.Event{}, errShortRecord
 	}
-	wire := shellwatchSwEventKind(binary.LittleEndian.Uint32(raw[kindOffset:]))
-	kind, ok := wireKinds[wire]
-	if !ok {
-		return domain.Event{}, fmt.Errorf("unknown record kind %d", wire)
-	}
-
-	switch kind {
-	case domain.KindExec:
+	switch wire := shellwatchSwEventKind(binary.LittleEndian.Uint32(raw[kindOffset:])); wire {
+	case shellwatchSwEventKindSW_EVENT_EXEC:
 		return decodeExec(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_FORK:
+		return decodeFork(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_EXIT:
+		return decodeExit(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR, shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR:
+		return decodeCgroup(raw, clock)
 	default:
-		return domain.Event{}, fmt.Errorf("no decoder for %s records", kind)
+		return domain.Event{}, fmt.Errorf("unknown record kind %d", wire)
 	}
 }
 
 // decodeExec parses an exec record.
 func decodeExec(raw []byte, clock bootClock) (domain.Event, error) {
-	if len(raw) < execSize {
-		return domain.Event{}, errShortRecord
-	}
 	var rec shellwatchSwExecEvent
-	if err := binary.Read(bytes.NewReader(raw[:execSize]), binary.LittleEndian, &rec); err != nil {
-		return domain.Event{}, fmt.Errorf("decode exec record: %w", err)
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
 	}
-	return domain.Event{
-		Kind:   domain.KindExec,
-		BootNs: rec.Hdr.TsNs,
-		Time:   clock.wall(rec.Hdr.TsNs),
-		Exec: &domain.Exec{
-			Proc:              domain.ProcKey{PID: rec.Proc.Pid, StartNs: rec.Proc.StartNs},
-			Parent:            domain.ProcKey{PID: rec.Parent.Pid, StartNs: rec.Parent.StartNs},
-			UID:               rec.Uid,
-			EUID:              rec.Euid,
-			Comm:              cString(rec.Comm[:]),
-			Filename:          cString(rec.Filename[:]),
-			FilenameTruncated: rec.Flags&execFilenameTruncated != 0,
-		},
-	}, nil
+	ev := clock.event(domain.KindExec, rec.Hdr.TsNs)
+	ev.Exec = &domain.Exec{
+		Process:           process(&rec.Task),
+		Filename:          cString(rec.Filename[:]),
+		FilenameTruncated: rec.Flags&execFilenameTruncated != 0,
+		Args:              argv(rec.Args[:], rec.ArgsLen),
+		ArgsTruncated:     rec.Flags&execArgsTruncated != 0,
+		ExeOwner:          rec.ExeOwner,
+		ExeMode:           rec.ExeMode,
+	}
+	return ev, nil
+}
+
+// decodeFork parses a fork record.
+func decodeFork(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwForkEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindFork, rec.Hdr.TsNs)
+	ev.Fork = &domain.Fork{Process: process(&rec.Task)}
+	return ev, nil
+}
+
+// decodeExit parses an exit record.
+func decodeExit(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwExitEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindExit, rec.Hdr.TsNs)
+	ev.Exit = &domain.Exit{Proc: procKey(rec.Proc), Code: rec.ExitCode}
+	return ev, nil
+}
+
+// decodeCgroup parses the record of a control group that was created or
+// removed.
+func decodeCgroup(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwCgroupEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	if shellwatchSwEventKind(rec.Hdr.Kind) == shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR {
+		ev := clock.event(domain.KindCgroupGone, rec.Hdr.TsNs)
+		ev.CgroupGone = &domain.CgroupGone{ID: rec.Id}
+		return ev, nil
+	}
+	ev := clock.event(domain.KindCgroup, rec.Hdr.TsNs)
+	ev.Cgroup = &domain.Cgroup{
+		ID:            rec.Id,
+		Path:          cString(rec.Path[:]),
+		PathTruncated: rec.Flags&cgroupPathTruncated != 0,
+	}
+	return ev, nil
+}
+
+// decodeSnapshot parses one record written by the task iterator. The path of
+// the executable is not part of the record; the caller resolves it.
+func decodeSnapshot(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwSnapshotRecord
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindSnapshot, rec.TsNs)
+	ev.Snapshot = &domain.Snapshot{Process: process(&rec.Task)}
+	return ev, nil
+}
+
+// procKey converts the identity of a process.
+func procKey(k shellwatchSwProcKey) domain.ProcKey {
+	return domain.ProcKey{PID: k.Pid, StartNs: k.StartNs}
+}
+
+// process converts what the kernel read from a task.
+func process(t *shellwatchSwTask) domain.Process {
+	return domain.Process{
+		Key:          procKey(t.Proc),
+		Parent:       procKey(t.Parent),
+		UID:          t.Uid,
+		EUID:         t.Euid,
+		Comm:         cString(t.Comm[:]),
+		Exe:          domain.FileID{Dev: t.Exe.Dev, Ino: t.Exe.Ino},
+		KernelThread: t.Flags&taskKernelThread != 0,
+		CgroupID:     t.CgroupId,
+		MntNS:        t.MntNs,
+		PidNS:        t.PidNs,
+	}
+}
+
+// argv splits the first used bytes of an argument area, where every argument
+// ends in a NUL, into the arguments. A last argument that was cut short has no
+// terminator and is returned as far as it goes.
+func argv(area []int8, used uint32) []string {
+	n := min(int(used), len(area))
+	if n == 0 {
+		return nil
+	}
+	raw := toBytes(area[:n])
+	raw = bytes.TrimSuffix(raw, []byte{0})
+	parts := bytes.Split(raw, []byte{0})
+	args := make([]string, len(parts))
+	for i, p := range parts {
+		args[i] = string(p)
+	}
+	return args
 }
 
 // cString returns the bytes of a C string up to its terminator, or all of them
@@ -116,9 +237,14 @@ func cString(chars []int8) string {
 	for n < len(chars) && chars[n] != 0 {
 		n++
 	}
-	out := make([]byte, n)
-	for i := range out {
-		out[i] = byte(chars[i]) //nolint:gosec // reinterpreting a C char, not a numeric conversion
+	return string(toBytes(chars[:n]))
+}
+
+// toBytes reinterprets C chars as bytes.
+func toBytes(chars []int8) []byte {
+	out := make([]byte, len(chars))
+	for i, c := range chars {
+		out[i] = byte(c) //nolint:gosec // reinterpreting a C char, not a numeric conversion
 	}
-	return string(out)
+	return out
 }

@@ -27,6 +27,7 @@ func goodHost() HostFacts {
 		Lockdown:                LockdownNone,
 		UnprivilegedBPFDisabled: &disabled,
 		LSMs:                    []string{"capability", "bpf"},
+		CgroupV2:                Present,
 		Hooks:                   hooks,
 		RingBuf:                 ProbeSupported,
 		Tracing:                 ProbeSupported,
@@ -58,8 +59,8 @@ func TestDiagnoseGoodHost(t *testing.T) {
 		}
 		seen[c.ID] = true
 	}
-	if len(r.Checks) != 16 {
-		t.Errorf("%d checks, want 16", len(r.Checks))
+	if len(r.Checks) != 19 {
+		t.Errorf("%d checks, want 19", len(r.Checks))
 	}
 }
 
@@ -104,6 +105,9 @@ func TestDiagnoseChecks(t *testing.T) {
 		{"integrity", func(f *HostFacts) { f.Lockdown = LockdownIntegrity }, "lockdown", StatusOK, "integrity"},
 		{"confidentiality", func(f *HostFacts) { f.Lockdown = LockdownConfidentiality }, "lockdown", StatusFail, "forbids"},
 		{"no bpf lsm", func(f *HostFacts) { f.LSMs = []string{"yama"} }, "lsm", StatusWarn, "blocking mode"},
+		{"no cgroup2", func(f *HostFacts) { f.CgroupV2 = Absent }, "cgroup2", StatusWarn, "which container"},
+		{"unknown cgroup2", func(f *HostFacts) { f.CgroupV2 = PresenceUnknown }, "cgroup2", StatusUnknown, "mountinfo"},
+		{"required cgroup typedef", hook("btf_trace_cgroup_mkdir", Absent), "hook.cgroup_mkdir", StatusFail, "needs it"},
 		{"required typedef", hook("btf_trace_sched_process_exec", Absent), "hook.sched_process_exec", StatusFail, "needs it"},
 		{"required func", hook("bpf_iter_task", Absent), "hook.bpf_iter_task", StatusFail, "needs it"},
 		{"planned func", hook("commit_creds", Absent), "hook.commit_creds", StatusWarn, "planned"},

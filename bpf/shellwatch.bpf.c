@@ -13,8 +13,20 @@
 
 #include "lifecycle.bpf.h"
 
+#include "cgroup.bpf.h"
+
+#include "snapshot.bpf.h"
+
 /* Make the record types reach the BTF of the object so bpf2go can generate their Go twins. */
+const struct sw_proc_key *sw_unused_proc_key __attribute__((unused));
+const struct sw_file_id *sw_unused_file_id __attribute__((unused));
+const struct sw_task *sw_unused_task __attribute__((unused));
+const struct sw_event_hdr *sw_unused_event_hdr __attribute__((unused));
 const struct sw_exec_event *sw_unused_exec_event __attribute__((unused));
+const struct sw_fork_event *sw_unused_fork_event __attribute__((unused));
+const struct sw_exit_event *sw_unused_exit_event __attribute__((unused));
+const struct sw_cgroup_event *sw_unused_cgroup_event __attribute__((unused));
+const struct sw_snapshot_record *sw_unused_snapshot_record __attribute__((unused));
 const enum sw_event_kind sw_unused_event_kind __attribute__((unused));
 
 /* The helpers used here are GPL-only, so the kernel has to see a GPL-compatible licence. */

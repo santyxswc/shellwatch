@@ -64,6 +64,8 @@ func TestCollect(t *testing.T) {
 		lockdownPath:     file("none [integrity] confidentiality\n"),
 		lsmPath:          file("capability,lockdown,bpf"),
 		unprivilegedPath: file("2\n"),
+		mountinfoPath: file("22 1 0:21 / /proc rw - proc proc rw\n" +
+			"36 25 0:31 / /sys/fs/cgroup rw,nosuid shared:4 - cgroup2 cgroup2 rw,nsdelegate\n"),
 	}))
 
 	disabled := 2
@@ -80,12 +82,38 @@ func TestCollect(t *testing.T) {
 		Lockdown:                app.LockdownIntegrity,
 		UnprivilegedBPFDisabled: &disabled,
 		LSMs:                    []string{"capability", "lockdown", "bpf"},
+		CgroupV2:                app.Present,
 		Hooks:                   hooks,
 		RingBuf:                 app.ProbeSupported,
 		Tracing:                 app.ProbeSupported,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("facts = %+v\nwant    %+v", got, want)
+	}
+}
+
+func TestCollectCgroupV2(t *testing.T) {
+	tests := []struct {
+		name      string
+		mountinfo string
+		want      app.Presence
+	}{
+		{"only the old hierarchies", "30 25 0:26 / /sys/fs/cgroup/memory rw - cgroup cgroup rw,memory\n", app.Absent},
+		{"no mounts", "", app.Absent},
+		{"a path that imitates the type", `40 1 8:1 / /mnt/a\040-\040cgroup2\040x rw - ext4 /dev/sda1 rw` + "\n", app.Absent},
+		{"mounted somewhere else", "50 1 0:40 / /run/cg rw - cgroup2 none rw\n", app.Present},
+		{"cut short before it could be found", strings.Repeat("22 1 0:21 / /proc rw - proc proc rw\n", maxFileSize/36+1), app.PresenceUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := collect(t, collector(fstest.MapFS{mountinfoPath: file(tt.mountinfo)})).CgroupV2
+			if got != tt.want {
+				t.Errorf("CgroupV2 = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	if got := collect(t, collector(fstest.MapFS{})).CgroupV2; got != app.PresenceUnknown {
+		t.Errorf("CgroupV2 = %v without a mountinfo file, want unknown", got)
 	}
 }
 

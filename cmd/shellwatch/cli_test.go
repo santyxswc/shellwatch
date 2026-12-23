@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,8 +24,9 @@ import (
 )
 
 const (
-	replayFile   = "../../test/replays/exec-basic.jsonl"
-	replayOutput = "../../test/replays/exec-basic.txt"
+	replayFile      = "../../test/replays/lifecycle-basic.jsonl"
+	replayOutput    = "../../test/replays/lifecycle-basic.txt"
+	replayOutputAll = "../../test/replays/lifecycle-basic.all.txt"
 )
 
 // fakeLive is a kernel source that yields its events and then fails with end.
@@ -58,7 +60,10 @@ func twoEvents() *fakeLive {
 		return domain.Event{
 			Kind: domain.KindExec,
 			Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-			Exec: &domain.Exec{Proc: domain.ProcKey{PID: pid}, Comm: name, Filename: "/bin/" + name},
+			Exec: &domain.Exec{
+				Process:  domain.Process{Key: domain.ProcKey{PID: pid}, Comm: name},
+				Filename: "/bin/" + name,
+			},
 		}
 	}
 	return &fakeLive{events: []domain.Event{event(10, "first"), event(11, "second")}, end: io.EOF}
@@ -103,6 +108,12 @@ func TestExitCodes(t *testing.T) {
 		{name: "unknown command", args: []string{"watch"}, code: exitUsage, stderr: `unknown command "watch"`},
 		{name: "unknown flag", args: []string{"run", "-x"}, code: exitUsage, stderr: "flag provided but not defined"},
 		{name: "run bad output", args: []string{"run", "-output", "xml"}, code: exitUsage, stderr: `unknown output format "xml"`},
+		{name: "run unknown kind", args: []string{"run", "-show", "exec,open"}, code: exitUsage, stderr: `unknown kind of event "open"`},
+		{name: "replay unknown kind", args: []string{"replay", "-show", "ptrace", replayFile}, code: exitUsage, stderr: `unknown kind of event "ptrace"`},
+		{name: "replay empty show", args: []string{"replay", "-show", "", replayFile}, code: exitUsage, stderr: `unknown kind of event ""`},
+		{name: "replay trailing comma", args: []string{"replay", "-show", "exec,", replayFile}, code: exitUsage, stderr: `unknown kind of event ""`},
+		{name: "replay all in a list", args: []string{"replay", "-show", "exec,all", replayFile}, code: exitUsage, stderr: `unknown kind of event "all"`},
+		{name: "unknown kind with jsonl", args: []string{"replay", "-output", "jsonl", "-show", "bogus", replayFile}, code: exitUsage, stderr: `unknown kind of event "bogus"`},
 		{name: "replay bad output", args: []string{"replay", "-output", "xml", replayFile}, code: exitUsage, stderr: `unknown output format "xml"`},
 		{name: "run with an argument", args: []string{"run", "now"}, code: exitUsage, stderr: "expected 0 argument(s), got 1"},
 		{name: "record without -o", args: []string{"record"}, code: exitUsage, stderr: "-o FILE is required"},
@@ -144,6 +155,19 @@ func TestReplay(t *testing.T) {
 		want string
 	}{
 		{name: "text", args: []string{"replay", replayFile}, want: replayOutput},
+		{name: "default kinds by name", args: []string{"replay", "-show", "exec,loss", replayFile}, want: replayOutput},
+		{name: "every kind", args: []string{"replay", "-show", "all", replayFile}, want: replayOutputAll},
+		{name: "every kind with spaces", args: []string{"replay", "-show", " all ", replayFile}, want: replayOutputAll},
+		{
+			name: "every kind by name",
+			args: []string{"replay", "-show", "exec,fork,exit,snapshot,cgroup,cgroup_gone,loss", replayFile},
+			want: replayOutputAll,
+		},
+		{
+			name: "jsonl carries every event whatever is shown",
+			args: []string{"replay", "-output", "jsonl", "-show", "exit", replayFile},
+			want: replayFile,
+		},
 		{name: "jsonl", args: []string{"replay", "-output", "jsonl", replayFile}, want: replayFile},
 	}
 	for _, tt := range tests {
@@ -157,6 +181,114 @@ func TestReplay(t *testing.T) {
 			}
 			if stderr != "" {
 				t.Errorf("stderr = %q, want nothing", stderr)
+			}
+		})
+	}
+}
+
+// linesOfKinds returns the lines of a text output that are of the given kinds.
+func linesOfKinds(output string, kinds ...string) string {
+	var b strings.Builder
+	for line := range strings.Lines(output) {
+		if fields := strings.Fields(line); len(fields) > 1 && slices.Contains(kinds, fields[1]) {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}
+
+func TestReplayShowsTheChosenKinds(t *testing.T) {
+	all := readFile(t, replayOutputAll)
+
+	tests := []struct {
+		name  string
+		show  string
+		kinds []string
+	}{
+		{name: "one kind", show: "cgroup_gone", kinds: []string{"cgroup_gone"}},
+		{name: "a list", show: "fork,exit", kinds: []string{"fork", "exit"}},
+		{name: "spaces after the commas", show: "fork, exit,  cgroup", kinds: []string{"fork", "exit", "cgroup"}},
+		{name: "a repeated kind", show: "snapshot,snapshot", kinds: []string{"snapshot"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := linesOfKinds(all, tt.kinds...)
+			if want == "" {
+				t.Fatalf("test bug: the recording has no event of the kinds %v", tt.kinds)
+			}
+			code, stdout, stderr := invoke(deps{loc: time.UTC}, "replay", "-show", tt.show, replayFile)
+			if code != exitOK {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			if stdout != want {
+				t.Errorf("stdout = %q\nwant     %q", stdout, want)
+			}
+		})
+	}
+}
+
+// everyKind returns a fake source with one event of every kind, followed by
+// io.EOF.
+func everyKind() *fakeLive {
+	process := domain.Process{Key: domain.ProcKey{PID: 10}, Comm: "demo"}
+	events := []domain.Event{
+		{Kind: domain.KindCgroup, Cgroup: &domain.Cgroup{ID: 1, Path: "/", Existing: true}},
+		{Kind: domain.KindSnapshot, Snapshot: &domain.Snapshot{Process: process, ExePath: "/bin/demo"}},
+		{Kind: domain.KindFork, Fork: &domain.Fork{Process: process}},
+		{Kind: domain.KindExec, Exec: &domain.Exec{Process: process, Filename: "/bin/demo"}},
+		{Kind: domain.KindExit, Exit: &domain.Exit{Proc: process.Key}},
+		{Kind: domain.KindCgroupGone, CgroupGone: &domain.CgroupGone{ID: 1}},
+		{Kind: domain.KindLoss, Loss: &domain.Loss{Lost: map[domain.Kind]uint64{domain.KindFork: 1}}},
+	}
+	for i := range events {
+		events[i].Time = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	}
+	return &fakeLive{events: events, end: io.EOF}
+}
+
+func TestRunShowsTheChosenKinds(t *testing.T) {
+	all := []string{"cgroup", "snapshot", "fork", "exec", "exit", "cgroup_gone", "loss"}
+
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{name: "by default", args: []string{"run"}, want: []string{"exec", "loss"}},
+		{name: "all", args: []string{"run", "-show", "all"}, want: all},
+		{name: "a list", args: []string{"run", "-show", "fork,exit"}, want: []string{"fork", "exit"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, stdout, stderr := invoke(testDeps(everyKind()), tt.args...)
+			if code != exitOK {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			var got []string
+			for line := range strings.Lines(stdout) {
+				got = append(got, strings.Fields(line)[1])
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("kinds printed = %v, want %v", got, tt.want)
+			}
+			// What is left out of the screen was still received.
+			if !strings.Contains(stderr, "7 event(s)") {
+				t.Errorf("stderr = %q", stderr)
+			}
+		})
+	}
+}
+
+func TestRunJSONLAndRecordCarryEveryEvent(t *testing.T) {
+	for _, args := range [][]string{
+		{"run", "-output", "jsonl"},
+		{"run", "-output", "jsonl", "-show", "exec"},
+		{"record", "-o", "-"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, stdout, stderr := invoke(testDeps(everyKind()), args...)
+			if code != exitOK || strings.Count(stdout, "\n") != 7 {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 			}
 		})
 	}

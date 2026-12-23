@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/santyxswc/shellwatch/internal/domain"
@@ -21,24 +22,96 @@ import (
 // testZone is a fixed time zone, five hours behind UTC.
 var testZone = time.FixedZone("test", -5*3600)
 
+// event returns an event of a kind without its payload.
+func event(kind domain.Kind) domain.Event {
+	return domain.Event{Kind: kind, Time: time.Date(2026, 1, 2, 13, 4, 5, 123456789, time.UTC)}
+}
+
+// processNamed returns the facts about a process with the given name.
+func processNamed(comm string) domain.Process {
+	return domain.Process{
+		Key:    domain.ProcKey{PID: 42},
+		Parent: domain.ProcKey{PID: 7},
+		UID:    1000,
+		EUID:   0,
+		Comm:   comm,
+	}
+}
+
 // execEvent returns an exec event with the given strings.
-func execEvent(comm, filename string, truncated bool) domain.Event {
-	return domain.Event{
-		Kind: domain.KindExec,
-		Time: time.Date(2026, 1, 2, 13, 4, 5, 123456789, time.UTC),
-		Exec: &domain.Exec{
-			Proc:              domain.ProcKey{PID: 42},
-			Parent:            domain.ProcKey{PID: 7},
-			UID:               1000,
-			EUID:              0,
-			Comm:              comm,
-			Filename:          filename,
-			FilenameTruncated: truncated,
-		},
+func execEvent(comm, filename string, args ...string) domain.Event {
+	ev := event(domain.KindExec)
+	ev.Exec = &domain.Exec{Process: processNamed(comm), Filename: filename, Args: args}
+	return ev
+}
+
+// forkEvent returns a fork event.
+func forkEvent(comm string) domain.Event {
+	ev := event(domain.KindFork)
+	ev.Fork = &domain.Fork{Process: processNamed(comm)}
+	return ev
+}
+
+// exitEvent returns an exit event with the given wait status.
+func exitEvent(code uint32) domain.Event {
+	ev := event(domain.KindExit)
+	ev.Exit = &domain.Exit{Proc: domain.ProcKey{PID: 42}, Code: code}
+	return ev
+}
+
+// snapshotEvent returns a snapshot event with the given strings.
+func snapshotEvent(comm, exePath string) domain.Event {
+	ev := event(domain.KindSnapshot)
+	ev.Snapshot = &domain.Snapshot{Process: processNamed(comm), ExePath: exePath}
+	return ev
+}
+
+// cgroupEvent returns the event of a control group.
+func cgroupEvent(path string, existing, truncated bool) domain.Event {
+	ev := event(domain.KindCgroup)
+	ev.Cgroup = &domain.Cgroup{ID: 5150, Path: path, Existing: existing, PathTruncated: truncated}
+	return ev
+}
+
+// cgroupGoneEvent returns the event of a removed control group.
+func cgroupGoneEvent() domain.Event {
+	ev := event(domain.KindCgroupGone)
+	ev.CgroupGone = &domain.CgroupGone{ID: 5150}
+	return ev
+}
+
+// lossEvent returns a loss event.
+func lossEvent(lost map[domain.Kind]uint64) domain.Event {
+	ev := event(domain.KindLoss)
+	ev.Loss = &domain.Loss{Lost: lost}
+	return ev
+}
+
+// oneOfEachKind returns a printable event of every kind.
+func oneOfEachKind() []domain.Event {
+	return []domain.Event{
+		execEvent("ls", "/bin/ls", "ls"),
+		forkEvent("sh"),
+		exitEvent(0),
+		snapshotEvent("init", "/sbin/init"),
+		cgroupEvent("/a", false, false),
+		cgroupGoneEvent(),
+		lossEvent(map[domain.Kind]uint64{domain.KindExec: 1}),
 	}
 }
 
 func TestEmitLine(t *testing.T) {
+	const (
+		at  = "08:04:05.123456 "
+		who = "pid=42 ppid=7 uid=1000 euid=0 "
+	)
+	cutName := execEvent("ls", "/bin/l", "ls")
+	cutName.Exec.FilenameTruncated = true
+	cutArgs := execEvent("ls", "/bin/ls", "ls", "-")
+	cutArgs.Exec.ArgsTruncated = true
+	kernelThread := snapshotEvent("kthreadd", "")
+	kernelThread.Snapshot.KernelThread = true
+
 	tests := []struct {
 		name string
 		ev   domain.Event
@@ -46,35 +119,100 @@ func TestEmitLine(t *testing.T) {
 	}{
 		{
 			name: "exec",
-			ev:   execEvent("ls", "/bin/ls", false),
-			want: `08:04:05.123456 exec pid=42 ppid=7 uid=1000 euid=0 comm="ls" file="/bin/ls"` + "\n",
+			ev:   execEvent("ls", "/bin/ls", "ls", "-l", ""),
+			want: at + "exec " + who + `comm="ls" file="/bin/ls" args=["ls" "-l" ""]`,
 		},
+		{name: "exec without arguments", ev: execEvent("ls", "/bin/ls"), want: at + "exec " + who + `comm="ls" file="/bin/ls" args=[]`},
+		{name: "cut filename", ev: cutName, want: at + "exec " + who + `comm="ls" file="/bin/l" (truncated) args=["ls"]`},
+		{name: "cut arguments", ev: cutArgs, want: at + "exec " + who + `comm="ls" file="/bin/ls" args=["ls" "-"] (truncated)`},
+		{name: "fork", ev: forkEvent("sh"), want: at + "fork " + who + `comm="sh"`},
+		{name: "exit by status", ev: exitEvent(3 << 8), want: at + "exit pid=42 status=3"},
+		{name: "clean exit", ev: exitEvent(0), want: at + "exit pid=42 status=0"},
+		{name: "exit by signal", ev: exitEvent(9), want: at + "exit pid=42 signal=9"},
+		{name: "exit by signal with a core dump", ev: exitEvent(0x80 | 11), want: at + "exit pid=42 signal=11"},
 		{
-			name: "truncated",
-			ev:   execEvent("ls", "/bin/l", true),
-			want: `08:04:05.123456 exec pid=42 ppid=7 uid=1000 euid=0 comm="ls" file="/bin/l" (truncated)` + "\n",
+			name: "snapshot",
+			ev:   snapshotEvent("init", "/sbin/init"),
+			want: at + "snapshot " + who + `comm="init" exe="/sbin/init"`,
 		},
+		{name: "snapshot without a path", ev: snapshotEvent("init", ""), want: at + "snapshot " + who + `comm="init" exe=""`},
+		{name: "snapshot of a kernel thread", ev: kernelThread, want: at + "snapshot " + who + `comm="kthreadd" kernel-thread`},
+		{name: "new cgroup", ev: cgroupEvent("/a/b", false, false), want: at + `cgroup id=5150 path="/a/b"`},
+		{name: "existing cgroup", ev: cgroupEvent("/", true, false), want: at + `cgroup id=5150 path="/" existing`},
+		{name: "cut cgroup path", ev: cgroupEvent("/a", false, true), want: at + `cgroup id=5150 path="/a" (truncated)`},
 		{
-			name: "kind without a format of its own",
-			ev:   domain.Event{Kind: 200, Time: time.Date(2026, 1, 2, 13, 4, 5, 0, time.UTC)},
-			want: "08:04:05.000000 kind(200)\n",
+			name: "cut path of an existing cgroup",
+			ev:   cgroupEvent("/a", true, true),
+			want: at + `cgroup id=5150 path="/a" (truncated) existing`,
+		},
+		{name: "removed cgroup", ev: cgroupGoneEvent(), want: at + "cgroup_gone id=5150"},
+		{
+			name: "loss",
+			ev: lossEvent(map[domain.Kind]uint64{
+				domain.KindFork: 2, domain.KindExit: 5, domain.KindExec: 1,
+				domain.KindCgroupGone: 4, domain.KindCgroup: 3,
+			}),
+			want: at + "loss the kernel dropped records: cgroup=3 cgroup_gone=4 exec=1 exit=5 fork=2",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			if err := NewWriter(&buf, testZone).Emit(tt.ev); err != nil {
-				t.Fatalf("Emit: %v", err)
-			}
-			if got := buf.String(); got != tt.want {
-				t.Errorf("line = %q, want %q", got, tt.want)
+			// Several turns, so that an order taken from a map would show.
+			for range 20 {
+				var buf bytes.Buffer
+				if err := NewWriter(&buf, testZone).Emit(tt.ev); err != nil {
+					t.Fatalf("Emit: %v", err)
+				}
+				if got, want := buf.String(), tt.want+"\n"; got != want {
+					t.Fatalf("line = %q, want %q", got, want)
+				}
 			}
 		})
 	}
 }
 
-func TestEmitEscapesHostileStrings(t *testing.T) {
+func TestOnly(t *testing.T) {
 	tests := []struct {
+		name  string
+		kinds []domain.Kind
+	}{
+		{name: "nothing"},
+		{name: "one kind", kinds: []domain.Kind{domain.KindExit}},
+		{name: "several kinds", kinds: []domain.Kind{domain.KindExec, domain.KindLoss}},
+		{name: "a repeated kind", kinds: []domain.Kind{domain.KindFork, domain.KindFork}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shown := make(map[domain.Kind]bool)
+			for _, k := range tt.kinds {
+				shown[k] = true
+			}
+			for _, ev := range oneOfEachKind() {
+				var buf bytes.Buffer
+				if err := NewWriter(&buf, time.UTC).Only(tt.kinds...).Emit(ev); err != nil {
+					t.Fatalf("Emit %s: %v", ev.Kind, err)
+				}
+				if printed := buf.Len() != 0; printed != shown[ev.Kind] {
+					t.Errorf("%s printed = %t, want %t (%q)", ev.Kind, printed, shown[ev.Kind], buf.String())
+				}
+			}
+		})
+	}
+}
+
+func TestOnlySkipsEventsItWouldNotPrint(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf, time.UTC).Only(domain.KindExec)
+	if err := w.Emit(event(domain.KindFork)); err != nil {
+		t.Errorf("error = %v, want nil for a kind that is left out", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("output = %q, want nothing", buf.String())
+	}
+}
+
+func TestEmitEscapesHostileStrings(t *testing.T) {
+	values := []struct {
 		name  string
 		value string
 		raw   string // what must not appear in the output
@@ -82,17 +220,33 @@ func TestEmitEscapesHostileStrings(t *testing.T) {
 		{name: "ANSI escape sequence", value: "a\x1b[2J\x1b[31mb", raw: "\x1b"},
 		{name: "newline", value: "a\n00:00:00 exec forged", raw: "\n00"},
 		{name: "carriage return", value: "a\rforged", raw: "\r"},
+		{name: "backspace and delete", value: "a\b\x7fb", raw: "\x7f"},
+		{name: "C1 control", value: "a\u009b2Jb", raw: "\u009b"},
+		{name: "line separator", value: "a\u2028b", raw: "\u2028"},
 		{name: "invalid UTF-8", value: "a\xff\xfe\x9bb", raw: "\x9b"},
 		{name: "right-to-left override", value: "a\u202egpj.exe", raw: "\u202e"},
 	}
-	for _, tt := range tests {
-		for field, ev := range map[string]domain.Event{
-			"comm":     execEvent(tt.value, "/bin/ls", false),
-			"filename": execEvent("ls", tt.value, false),
-		} {
+	fields := map[string]func(string) domain.Event{
+		"comm of an exec":    func(v string) domain.Event { return execEvent(v, "/bin/ls", "ls") },
+		"filename":           func(v string) domain.Event { return execEvent("ls", v, "ls") },
+		"first argument":     func(v string) domain.Event { return execEvent("ls", "/bin/ls", v, "b", "c") },
+		"middle argument":    func(v string) domain.Event { return execEvent("ls", "/bin/ls", "a", v, "c") },
+		"last argument":      func(v string) domain.Event { return execEvent("ls", "/bin/ls", "a", "b", v) },
+		"comm of a fork":     forkEvent,
+		"comm of a snapshot": func(v string) domain.Event { return snapshotEvent(v, "/bin/ls") },
+		"executable path":    func(v string) domain.Event { return snapshotEvent("ls", v) },
+		"cgroup path":        func(v string) domain.Event { return cgroupEvent(v, true, true) },
+		"comm of a kernel thread": func(v string) domain.Event {
+			ev := snapshotEvent(v, "")
+			ev.Snapshot.KernelThread = true
+			return ev
+		},
+	}
+	for _, tt := range values {
+		for field, build := range fields {
 			t.Run(tt.name+" in "+field, func(t *testing.T) {
 				var buf bytes.Buffer
-				if err := NewWriter(&buf, time.UTC).Emit(ev); err != nil {
+				if err := NewWriter(&buf, time.UTC).Emit(build(tt.value)); err != nil {
 					t.Fatalf("Emit: %v", err)
 				}
 				got := buf.String()
@@ -106,8 +260,8 @@ func TestEmitEscapesHostileStrings(t *testing.T) {
 				if !utf8.ValidString(body) {
 					t.Errorf("line %q is not valid UTF-8", body)
 				}
-				if strings.ContainsAny(body, "\x1b\r\n\u202e") {
-					t.Errorf("line %q contains a control or override character", body)
+				if i := strings.IndexFunc(body, func(r rune) bool { return !unicode.IsPrint(r) }); i >= 0 {
+					t.Errorf("line %q holds a character that is not printable at byte %d", body, i)
 				}
 			})
 		}
@@ -119,17 +273,46 @@ type failingWriter struct{ err error }
 
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
-func TestEmitErrors(t *testing.T) {
+func TestEmitWrapsWriteErrors(t *testing.T) {
 	broken := errors.New("closed pipe")
-	if err := NewWriter(failingWriter{broken}, time.UTC).Emit(execEvent("ls", "/bin/ls", false)); !errors.Is(err, broken) {
+	if err := NewWriter(failingWriter{broken}, time.UTC).Emit(execEvent("ls", "/bin/ls")); !errors.Is(err, broken) {
 		t.Errorf("error = %v, want %v", err, broken)
 	}
+}
 
-	var buf bytes.Buffer
-	if err := NewWriter(&buf, time.UTC).Emit(domain.Event{Kind: domain.KindExec}); err == nil {
-		t.Error("an exec event without its payload was accepted")
+func TestEmitRejects(t *testing.T) {
+	tests := []struct {
+		name string
+		kind domain.Kind
+	}{
+		{name: "exec", kind: domain.KindExec},
+		{name: "fork", kind: domain.KindFork},
+		{name: "exit", kind: domain.KindExit},
+		{name: "snapshot", kind: domain.KindSnapshot},
+		{name: "cgroup", kind: domain.KindCgroup},
+		{name: "cgroup_gone", kind: domain.KindCgroupGone},
+		{name: "loss", kind: domain.KindLoss},
+		{name: "unknown kind", kind: 200},
+		{name: "no kind"},
 	}
-	if buf.Len() != 0 {
-		t.Errorf("output = %q, want nothing", buf.String())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Without any payload, and with the payload of another kind.
+			other := event(tt.kind)
+			if tt.kind == domain.KindExit {
+				other.Fork = &domain.Fork{}
+			} else {
+				other.Exit = &domain.Exit{}
+			}
+			for _, ev := range []domain.Event{event(tt.kind), other} {
+				var buf bytes.Buffer
+				if err := NewWriter(&buf, time.UTC).Emit(ev); !errors.Is(err, errNoPayload) {
+					t.Errorf("error = %v, want errNoPayload", err)
+				}
+				if buf.Len() != 0 {
+					t.Errorf("output = %q, want nothing", buf.String())
+				}
+			}
+		})
 	}
 }

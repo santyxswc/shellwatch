@@ -75,6 +75,8 @@ func Hooks() []Hook {
 		{Name: "btf_trace_sched_process_fork", Kind: HookTypedef, Required: true},
 		{Name: "btf_trace_sched_process_exit", Kind: HookTypedef, Required: true},
 		{Name: "bpf_iter_task", Kind: HookFunc, Required: true},
+		{Name: "btf_trace_cgroup_mkdir", Kind: HookTypedef, Required: true},
+		{Name: "btf_trace_cgroup_rmdir", Kind: HookTypedef, Required: true},
 		{Name: "commit_creds", Kind: HookFunc},
 		{Name: "security_mmap_file", Kind: HookFunc},
 	}
@@ -99,6 +101,9 @@ type HostFacts struct {
 	UnprivilegedBPFDisabled *int
 	// LSMs are the active security modules, or nil when they could not be read.
 	LSMs []string
+	// CgroupV2 says whether the unified control group hierarchy is mounted
+	// where this process sees it.
+	CgroupV2 Presence
 	// Hooks says which hooks are in the kernel's BTF, by hook name.
 	Hooks   map[string]Presence
 	RingBuf ProbeResult
@@ -164,6 +169,7 @@ func Diagnose(f HostFacts) Report {
 		checkLockdown(f.Lockdown),
 		checkUnprivilegedBPF(f.UnprivilegedBPFDisabled),
 		checkLSMs(f.LSMs),
+		checkCgroupV2(f.CgroupV2),
 	}
 	for _, h := range Hooks() {
 		checks = append(checks, checkHook(h, f.Hooks[h.Name]))
@@ -317,6 +323,23 @@ func checkLSMs(lsms []string) Check {
 	}
 	c.Status = StatusWarn
 	c.Detail = fmt.Sprintf("bpf is not active (%s); detection does not need it but a future blocking mode will", list)
+	return c
+}
+
+// checkCgroupV2 warns when the unified control group hierarchy is not mounted.
+// The sensor runs without it, but the names of the groups are how a process is
+// tied to its container.
+func checkCgroupV2(p Presence) Check {
+	c := Check{ID: "cgroup2", Title: "Unified cgroup hierarchy"}
+	switch p {
+	case Present:
+		c.Status, c.Detail = StatusOK, "mounted"
+	case Absent:
+		c.Status = StatusWarn
+		c.Detail = "not mounted; the sensor runs, but it cannot tell which container a process is in"
+	default:
+		c.Status, c.Detail = StatusUnknown, "could not read /proc/self/mountinfo"
+	}
 	return c
 }
 

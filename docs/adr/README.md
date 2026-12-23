@@ -9,5 +9,6 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0003](0003-kernel-user-boundary.md) | Capture facts in the kernel and decide in user space |
 | [0004](0004-licensing.md) | License the eBPF programs as GPL-2.0-only OR BSD-2-Clause and the rest as Apache-2.0 |
 | [0005](0005-reproducible-kernel-object.md) | Commit the kernel object and build it with a pinned toolchain |
+| [0006](0006-kernel-types-from-the-test-matrix.md) | Generate the kernel type header from a kernel of the test matrix, named by digest |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
