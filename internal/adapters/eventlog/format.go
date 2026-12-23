@@ -181,7 +181,7 @@ func (rec record) toEvent() (domain.Event, error) {
 		return domain.Event{}, fmt.Errorf("unknown event kind %q", rec.Kind)
 	}
 	ev := domain.Event{Kind: kind, BootNs: rec.BootNs, Time: rec.Time.UTC()}
-	switch kind {
+	switch kind { //nolint:gocritic // one case per kind of event; the switch grows with the format
 	case domain.KindExec:
 		if rec.Exec == nil {
 			return domain.Event{}, errors.New("exec event without its \"exec\" object")

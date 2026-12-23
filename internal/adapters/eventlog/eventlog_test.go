@@ -151,11 +151,11 @@ func TestWriterErrors(t *testing.T) {
 }
 
 func TestReaderRejects(t *testing.T) {
-	replace := func(old, new string) string {
+	replace := func(old, repl string) string {
 		if !strings.Contains(validLine, old) {
 			t.Fatalf("test bug: %q is not in the valid line", old)
 		}
-		return strings.Replace(validLine, old, new, 1)
+		return strings.Replace(validLine, old, repl, 1)
 	}
 
 	tests := []struct {

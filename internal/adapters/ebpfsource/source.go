@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -100,7 +101,7 @@ func wrapLoadError(doing string, err error) error {
 	if errors.As(err, &verr) {
 		// The short form hides the log; the verifier's own words are what
 		// tells why a kernel rejected a program.
-		return fmt.Errorf("%s: %+v", doing, verr)
+		return fmt.Errorf("%s: %w\nverifier log:\n%s", doing, err, strings.Join(verr.Log, "\n"))
 	}
 	return fmt.Errorf("%s: %w", doing, err)
 }
