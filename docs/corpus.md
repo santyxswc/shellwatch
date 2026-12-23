@@ -106,18 +106,18 @@ The last three were written for this corpus to get past the second detection, an
 
 ## What was measured
 
-The 54 techniques: 48 expect an alert, 40 from the first detection and 8 from the second, and 6 expect nothing. An alert counts when it has the expected severity and comes from the expected detection. These are the results of the Lab workflow on 23 December 2026:
+The 56 techniques: 50 expect an alert, 41 from the first detection and 9 from the second, and 6 expect nothing. An alert counts when it has the expected severity and comes from the expected detection. These are the results of the Lab workflow on 23 December 2026:
 
 | Where | Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict | Not run |
 | --- | --- | --- | --- | --- | --- |
-| Virtual machine | 5.15.221 | 47 | 6 | 0 | 1 |
-| Virtual machine | 6.1.196 | 46 | 6 | 0 | 2 |
-| Virtual machine | 6.6.166 | 46 | 6 | 0 | 2 |
-| Virtual machine | 6.12.123 | 46 | 6 | 0 | 2 |
-| Virtual machine | 6.18.70 | 46 | 6 | 0 | 2 |
-| Virtual machine | 7.3.10 | 46 | 6 | 0 | 2 |
-| The CI runner | 7.0.0-1021-aws | 47 | 6 | 0 | 1 |
-| Containers on the CI runner | 7.0.0-1024-azure | 48 | 6 | 0 | 0 |
+| Virtual machine | 5.15.221 | 49 | 6 | 0 | 1 |
+| Virtual machine | 6.1.196 | 48 | 6 | 0 | 2 |
+| Virtual machine | 6.6.166 | 48 | 6 | 0 | 2 |
+| Virtual machine | 6.12.123 | 48 | 6 | 0 | 2 |
+| Virtual machine | 6.18.70 | 48 | 6 | 0 | 2 |
+| Virtual machine | 7.3.10 | 48 | 6 | 0 | 2 |
+| The CI runner | 7.0.0-1021-aws | 49 | 6 | 0 | 1 |
+| Containers on the CI runner | 7.0.0-1024-azure | 50 | 6 | 0 | 0 |
 
 The two that were not run everywhere are techniques that are not possible everywhere, and say so:
 
