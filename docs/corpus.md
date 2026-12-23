@@ -93,18 +93,25 @@ The table is written from the headers of the scripts, and a test fails if it is 
 
 ## What was measured
 
-The 50 techniques: 40 expect an alert and 10 expect nothing. These are the results on a workstation, in a virtual machine on each kernel, on 23 December 2026:
+The 50 techniques: 40 expect an alert and 10 expect nothing. These are the results of the Lab workflow on 23 December 2026:
 
-| Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict | Not run |
-| --- | --- | --- | --- | --- |
-| 5.15 | 36 | 10 | 0 | 4 |
-| 6.1 | 35 | 10 | 0 | 5 |
-| 6.6 | 35 | 10 | 0 | 5 |
-| 6.12 | 35 | 10 | 0 | 5 |
-| 6.18 | 35 | 10 | 0 | 5 |
-| 7.3 | 35 | 10 | 0 | 5 |
+| Where | Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict | Not run |
+| --- | --- | --- | --- | --- | --- |
+| Virtual machine | 5.15.221 | 39 | 10 | 0 | 1 |
+| Virtual machine | 6.1.196 | 38 | 10 | 0 | 2 |
+| Virtual machine | 6.6.166 | 38 | 10 | 0 | 2 |
+| Virtual machine | 6.12.123 | 38 | 10 | 0 | 2 |
+| Virtual machine | 6.18.70 | 38 | 10 | 0 | 2 |
+| Virtual machine | 7.3.10 | 38 | 10 | 0 | 2 |
+| The CI runner | 7.0.0-1024-azure | 39 | 10 | 0 | 1 |
+| Containers on the CI runner | 7.0.0-1024-azure | 40 | 10 | 0 | 0 |
 
-Not run there: the two techniques of PHP and the two of BusyBox, whose programs that machine does not have, and `listening-then-connected` on the kernels that do not allow it. The Lab workflow has every program, and publishes the table of each of its runs in the summary of the run.
+The two that were not run everywhere are techniques that are not possible everywhere, and say so:
+
+- `php-exec-fd3` takes for granted that the connection is descriptor 3 of PHP. In the PHP of the runner, descriptor 3 is taken before the script starts, and the technique gives no shell. In the container image it does.
+- `listening-then-connected` needs a kernel that connects a socket that has listened. The [evasion matrix](evasion.md#a-socket-that-listened) says which do.
+
+The workflow publishes the table of each of its runs in the summary of the run.
 
 ## Adding a technique
 
