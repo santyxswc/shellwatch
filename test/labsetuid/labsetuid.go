@@ -59,7 +59,9 @@ func Install(dir string, user int) (*Program, error) {
 	if err := labmodule.Throwaway(); err != nil {
 		return nil, err
 	}
-	if err := unix.Mount("shellwatch-lab", dir, "tmpfs", unix.MS_NODEV, "mode=0755,size=16m"); err != nil {
+	// The size is a limit, and only what is used takes memory. On some systems
+	// cat is one program with all the others of its package, of over 10 MiB.
+	if err := unix.Mount("shellwatch-lab", dir, "tmpfs", unix.MS_NODEV, "mode=0755,size=128m"); err != nil {
 		return nil, fmt.Errorf("mount a file system for the program of the lab: %w", err)
 	}
 	p := &Program{
