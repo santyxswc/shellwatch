@@ -220,20 +220,56 @@ func wireCred(base uint32, flags uint32) shellwatchSwCred {
 	}
 }
 
+// wireProgram returns what the kernel notes down about a program, with a
+// different number in every field, counting from base.
+func wireProgram(base uint32) shellwatchSwProgram {
+	return shellwatchSwProgram{
+		File:  shellwatchSwFileId{Ino: 1<<40 + uint64(base) + 1, Dev: base + 2},
+		Owner: base + 3, Group: base + 4, Mode: base + 5, RunsAs: base + 6,
+		DirOwner: base + 7, DirGroup: base + 8, DirMode: base + 9,
+	}
+}
+
+// wantProgram is what wireProgram should decode to.
+func wantProgram(base uint32) domain.Program {
+	return domain.Program{
+		File:  domain.FileID{Ino: 1<<40 + uint64(base) + 1, Dev: base + 2},
+		Owner: base + 3, Group: base + 4, Mode: base + 5, RunsAs: base + 6,
+		DirOwner: base + 7, DirGroup: base + 8, DirMode: base + 9,
+	}
+}
+
+// wirePath writes the names of a path as the kernel does, from the file towards
+// the root, and how many they are.
+func wirePath(rec *shellwatchSwPath, names ...string) {
+	rec.Names = uint32(len(names)) //nolint:gosec // a handful
+	for i, name := range names {
+		for j := range len(name) {
+			rec.Name[i][j] = int8(name[j]) //nolint:gosec // the bytes of a name, as the kernel holds them
+		}
+	}
+}
+
+// cutCode returns the record of a file of code whose path did not fit.
+func cutCode(flags uint32, names ...string) shellwatchSwCodeEvent {
+	rec := wireCode(flags, names...)
+	rec.Path.Truncated = 1
+	return rec
+}
+
 // wireCreds returns the record of a change of credentials. The flags are those
 // of the event, of the old credentials and of the new ones.
 func wireCreds(flags, before, after uint32) shellwatchSwCredsEvent {
-	return shellwatchSwCredsEvent{
-		Hdr:    wireHdr(shellwatchSwEventKindSW_EVENT_CREDS),
-		Task:   wireTask("su", 0),
-		Before: wireCred(100, before),
-		After:  wireCred(200, after),
-		Program: shellwatchSwProgram{
-			File:  shellwatchSwFileId{Ino: 1<<40 + 301, Dev: 302},
-			Owner: 303, Mode: 304, RunsAs: 305,
-		},
-		Flags: flags,
+	rec := shellwatchSwCredsEvent{
+		Hdr:     wireHdr(shellwatchSwEventKindSW_EVENT_CREDS),
+		Task:    wireTask("su", 0),
+		Before:  wireCred(100, before),
+		After:   wireCred(200, after),
+		Program: wireProgram(300),
+		Flags:   flags,
 	}
+	wirePath(&rec.Path, "su", "bin", "usr")
+	return rec
 }
 
 // wireCode returns the record of a file of code, with the names of its path
@@ -244,17 +280,10 @@ func wireCode(flags uint32, names ...string) shellwatchSwCodeEvent {
 		Task:  wireTask("su", 0),
 		File:  shellwatchSwFileId{Ino: 1<<40 + 401, Dev: 402},
 		Owner: 403, Group: 410, Mode: 404,
-		Giver: shellwatchSwProgram{
-			File:  shellwatchSwFileId{Ino: 1<<40 + 405, Dev: 406},
-			Owner: 407, Mode: 408, RunsAs: 409,
-		},
+		Giver: wireProgram(500),
 		Flags: flags,
 	}
-	for i, name := range names {
-		for j := range len(name) {
-			rec.Path[i][j] = int8(name[j]) //nolint:gosec // the bytes of a name, as the kernel holds them
-		}
-	}
+	wirePath(&rec.Path, names...)
 	return rec
 }
 
@@ -332,14 +361,12 @@ func wantCred(base uint32, mapsRoot bool) domain.Cred {
 func wantCreds(inExec, oldMapsRoot, newMapsRoot bool) domain.Event {
 	ev := wantEvent(domain.KindCreds)
 	ev.Creds = &domain.Creds{
-		Process: wantProcess("su", false),
-		Old:     wantCred(100, oldMapsRoot),
-		New:     wantCred(200, newMapsRoot),
-		InExec:  inExec,
-		Program: domain.Program{
-			File:  domain.FileID{Ino: 1<<40 + 301, Dev: 302},
-			Owner: 303, Mode: 304, RunsAs: 305,
-		},
+		Process:     wantProcess("su", false),
+		Old:         wantCred(100, oldMapsRoot),
+		New:         wantCred(200, newMapsRoot),
+		InExec:      inExec,
+		Program:     wantProgram(300),
+		ProgramPath: "/usr/bin/su",
 	}
 	return ev
 }
@@ -368,10 +395,7 @@ func wantCode(path string, truncated, inExec bool) domain.Event {
 		File:    domain.FileID{Ino: 1<<40 + 401, Dev: 402},
 		Owner:   403, Group: 410, Mode: 404,
 		Path: path, PathTruncated: truncated,
-		Giver: domain.Program{
-			File:  domain.FileID{Ino: 1<<40 + 405, Dev: 406},
-			Owner: 407, Mode: 408, RunsAs: 409,
-		},
+		Giver:  wantProgram(500),
 		InExec: inExec,
 	}
 	return ev
@@ -389,6 +413,8 @@ func ringRecords(tb testing.TB) map[string][]byte {
 		"rmdir": serialise(tb, wireCgroup(shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR, "/a/b", 0)),
 		"creds": serialise(tb, wireCreds(credsInExec, credMapsRoot, credMapsRoot)),
 		"code":  serialise(tb, wireCode(codeInExec, "evil.so", "tmp")),
+		// A file that the kernel starts by itself.
+		"helper": serialise(tb, cutCode(codeHelper, "evil", "tmp")),
 	}
 }
 
@@ -403,6 +429,8 @@ func TestDecode(t *testing.T) {
 	image := func(name string) []byte { return serialise(t, wireImageExec(name)) }
 	// fullImage fills the field of the name, leaving no room for a terminator.
 	fullImage := strings.Repeat("n", 64)
+	byKernel := wantExec("/bin/ls", args, false, false)
+	byKernel.Exec.Helper = true
 
 	tests := []struct {
 		name string
@@ -417,9 +445,10 @@ func TestDecode(t *testing.T) {
 			raw:  exec(execFilenameTruncated | execArgsTruncated),
 			want: wantExec("/bin/ls", args, true, true),
 		},
+		{name: "exec by the kernel itself", raw: exec(execHelper), want: byKernel},
 		{
 			name: "exec with unrelated flag bits",
-			raw:  exec(^uint32(execFilenameTruncated | execArgsTruncated)),
+			raw:  exec(^uint32(execFilenameTruncated | execArgsTruncated | execHelper)),
 			want: wantExec("/bin/ls", args, false, false),
 		},
 		{name: "exec with the name of its image", raw: image("bash"), want: wantImageExec("bash")},
@@ -486,10 +515,10 @@ func TestDecode(t *testing.T) {
 			raw:  serialise(t, wireCode(0, strings.Repeat("n", 64))), want: wantCode("/"+strings.Repeat("n", 64), false, false),
 		},
 		{
-			name: "code with a path that was cut", raw: serialise(t, wireCode(codePathTruncated, "evil.so", "lib")),
+			name: "code with a path that was cut", raw: serialise(t, cutCode(0, "evil.so", "lib")),
 			want: wantCode("lib/evil.so", true, false),
 		},
-		{name: "code with a cut path and no names", raw: serialise(t, wireCode(codePathTruncated)), want: wantCode("", true, false)},
+		{name: "code with a cut path and no names", raw: serialise(t, cutCode(0)), want: wantCode("", true, false)},
 		{name: "code of an execution", raw: serialise(t, wireCode(codeInExec, "su")), want: wantCode("/su", false, true)},
 		{
 			name: "code of a file that is being executed", raw: serialise(t, wireCode(codeExecuted, "su")),
@@ -500,8 +529,52 @@ func TestDecode(t *testing.T) {
 			}(),
 		},
 		{
+			name: "code that the kernel started by itself", raw: serialise(t, wireCode(codeHelper, "su")),
+			want: func() domain.Event {
+				ev := wantCode("/su", false, false)
+				ev.Code.Helper = true
+				return ev
+			}(),
+		},
+		{
+			name: "creds with a program path that was cut",
+			raw: func() []byte {
+				rec := wireCreds(0, 0, 0)
+				rec.Path.Truncated = 7 // anything but zero
+				return serialise(t, rec)
+			}(),
+			want: func() domain.Event {
+				ev := wantCreds(false, false, false)
+				ev.Creds.ProgramPath, ev.Creds.ProgramPathTruncated = "usr/bin/su", true
+				return ev
+			}(),
+		},
+		{
+			name: "creds with no program path",
+			raw: func() []byte {
+				rec := wireCreds(0, 0, 0)
+				rec.Path = shellwatchSwPath{}
+				return serialise(t, rec)
+			}(),
+			want: func() domain.Event {
+				ev := wantCreds(false, false, false)
+				ev.Creds.ProgramPath = ""
+				return ev
+			}(),
+		},
+		{
+			// The names are what is in their places, whatever the count says.
+			name: "code with a count of names that does not match",
+			raw: func() []byte {
+				rec := wireCode(0, "su", "bin")
+				rec.Path.Names = 0
+				return serialise(t, rec)
+			}(),
+			want: wantCode("/bin/su", false, false),
+		},
+		{
 			name: "code with unrelated flag bits",
-			raw:  serialise(t, wireCode(^uint32(codePathTruncated|codeInExec|codeExecuted), "su")), want: wantCode("/su", false, false),
+			raw:  serialise(t, wireCode(^uint32(codeInExec|codeExecuted|codeHelper), "su")), want: wantCode("/su", false, false),
 		},
 		{
 			name: "code record with bytes after it",
@@ -907,6 +980,7 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		exec   shellwatchSwExecEvent
 		cgroup shellwatchSwCgroupEvent
 		code   shellwatchSwCodeEvent
+		creds  shellwatchSwCredsEvent
 	)
 	var p *domain.Process
 	switch ev.Kind {
@@ -945,10 +1019,11 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		field("Path", ev.Cgroup.Path, len(cgroup.Path))
 	case domain.KindCreds:
 		field("Comm", ev.Creds.Comm, len(task.Comm))
+		field("ProgramPath", ev.Creds.ProgramPath, len(creds.Path.Name)*(len(creds.Path.Name[0])+1))
 	case domain.KindCode:
 		field("Comm", ev.Code.Comm, len(task.Comm))
 		// The names, with a slash before each.
-		field("Path", ev.Code.Path, len(code.Path)*(len(code.Path[0])+1))
+		field("Path", ev.Code.Path, len(code.Path.Name)*(len(code.Path.Name[0])+1))
 	}
 }
 

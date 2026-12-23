@@ -26,15 +26,8 @@ import (
 // that is not of root and that root gave capabilities to: whoever owns it
 // decides about its code already, and about the groups that may write to it.
 func foreign(c *domain.Code) (finding, bool) {
-	var why string
-	switch {
-	case c.Mode&domain.ModeWorldWritable != 0:
-		why = "every user can write to that file"
-	case c.Owner != 0 && c.Owner != c.Giver.Owner:
-		why = fmt.Sprintf("that file belongs to user %d, and not to root", c.Owner)
-	case c.Owner == 0 && c.Group != 0 && c.Mode&domain.ModeGroupWritable != 0:
-		why = fmt.Sprintf("every user of group %d can write to that file", c.Group)
-	default:
+	why := outsider("that file", c.Owner, c.Group, c.Mode, c.Giver.Owner)
+	if why == "" {
 		return finding{}, false
 	}
 	return finding{
@@ -45,4 +38,23 @@ func foreign(c *domain.Code) (finding, bool) {
 			why + ": somebody else decides what runs with those privileges",
 		},
 	}, true
+}
+
+// outsider says who, other than root and one more user that is trusted,
+// decides what is in a file or in a directory. It is empty when nobody does.
+// what is how to call it.
+//
+// The groups of a file of the trusted user are the business of that user. Only
+// the ones of a file of root are looked at.
+func outsider(what string, owner, group, mode, trusted uint32) string {
+	switch {
+	case mode&domain.ModeWorldWritable != 0:
+		return "every user can write to " + what
+	case owner != 0 && owner != trusted:
+		return fmt.Sprintf("%s belongs to user %d, and not to root", what, owner)
+	case owner == 0 && group != 0 && mode&domain.ModeGroupWritable != 0:
+		return fmt.Sprintf("every user of group %d can write to %s", group, what)
+	default:
+		return ""
+	}
 }

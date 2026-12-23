@@ -11,6 +11,7 @@
 #define SHELLWATCH_CREDS_BPF_H
 
 #include "common.h"
+#include "path.bpf.h"
 
 /* The set-user-ID bit of a file, from include/uapi/linux/stat.h. */
 #define SW_S_ISUID 0004000
@@ -185,17 +186,35 @@ static __always_inline void sw_remember(struct sw_task_note *note, const struct 
 }
 
 /*
+ * sw_clear_creds_event fills a record with zeros. The compiler can write that out only up to 1 KiB,
+ * and makes one step of the two if nothing stands between them.
+ */
+static __always_inline void sw_clear_creds_event(struct sw_creds_event *e)
+{
+	__builtin_memset(e, 0, offsetof(struct sw_creds_event, path));
+	barrier();
+	__builtin_memset(&e->path, 0, sizeof(e->path));
+}
+
+/*
  * sw_fill_program says that the credentials of a record are the ones an execution prepared, and for
  * which program. note is null when there was no memory for it. Then, or when the kernel skipped
  * the hook that settles the program, the record says that it is not known, and user space decides.
  */
-static __always_inline void sw_fill_program(struct sw_creds_event *e, struct sw_task_note *note)
+static __always_inline void sw_fill_program(struct sw_creds_event *e, struct sw_task_note *note,
+					    struct task_struct *task)
 {
+	struct file *image = BPF_CORE_READ(task, mm, exe_file);
+
 	e->flags |= SW_CREDS_IN_EXECVE;
-	if (note && note->program_known)
-		e->program = note->program;
-	else
+	if (!note || !note->program_known) {
 		e->flags |= SW_CREDS_PROGRAM_UNKNOWN;
+		return;
+	}
+	e->program = note->program;
+	/* The note has no room for the path. It is that of the image, if that is the same file. */
+	if (e->task.exe.ino == e->program.file.ino && e->task.exe.dev == e->program.file.dev)
+		sw_fill_path(&e->path, image);
 }
 
 /*
@@ -244,7 +263,7 @@ static __always_inline void sw_check(struct sw_task_note *note, struct task_stru
 		sw_count_lost(SW_EVENT_CREDS);
 		return;
 	}
-	__builtin_memset(e, 0, sizeof(*e));
+	sw_clear_creds_event(e);
 	e->hdr.ts_ns = bpf_ktime_get_boot_ns();
 	e->hdr.kind = SW_EVENT_CREDS;
 	sw_fill_task(&e->task, task);
@@ -254,7 +273,7 @@ static __always_inline void sw_check(struct sw_task_note *note, struct task_stru
 	if (in_place) {
 		e->flags |= SW_CREDS_IN_PLACE;
 	} else if (note->exec_cred == (__u64)cred) {
-		sw_fill_program(e, note);
+		sw_fill_program(e, note, task);
 	}
 	bpf_ringbuf_submit(e, 0);
 }
@@ -324,13 +343,18 @@ static __always_inline void sw_note_program(struct sw_task_note *note, const str
 					    const struct file *file)
 {
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
+	struct inode *dir = BPF_CORE_READ(file, f_path.dentry, d_parent, d_inode);
 
 	note->exec_cred = (__u64)cred;
 	note->program.file.ino = BPF_CORE_READ(inode, i_ino);
 	note->program.file.dev = BPF_CORE_READ(inode, i_sb, s_dev);
 	note->program.owner = BPF_CORE_READ(inode, i_uid.val);
+	note->program.group = BPF_CORE_READ(inode, i_gid.val);
 	note->program.mode = BPF_CORE_READ(inode, i_mode);
 	note->program.runs_as = BPF_CORE_READ(cred, euid.val);
+	note->program.dir_owner = BPF_CORE_READ(dir, i_uid.val);
+	note->program.dir_group = BPF_CORE_READ(dir, i_gid.val);
+	note->program.dir_mode = BPF_CORE_READ(dir, i_mode);
 }
 
 /*
@@ -415,7 +439,7 @@ static __always_inline int sw_on_creds(struct cred *new)
 		sw_count_lost(SW_EVENT_CREDS);
 		goto out;
 	}
-	__builtin_memset(e, 0, sizeof(*e));
+	sw_clear_creds_event(e);
 
 	e->hdr.ts_ns = bpf_ktime_get_boot_ns();
 	e->hdr.kind = SW_EVENT_CREDS;
@@ -427,7 +451,7 @@ static __always_inline int sw_on_creds(struct cred *new)
 	 * installs are other credentials than the ones the execution prepared.
 	 */
 	if (note ? note->exec_cred == (__u64) new : BPF_CORE_READ_BITFIELD_PROBED(task, in_execve))
-		sw_fill_program(e, note);
+		sw_fill_program(e, note, task);
 
 	bpf_ringbuf_submit(e, 0);
 out:

@@ -29,7 +29,7 @@ exceptions:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
-| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), or `P3`, the [foreign code](#exceptions-for-foreign-code) |
+| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), or `P4`, the [untrusted program](#exceptions-for-an-untrusted-program). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
 | `reason` | yes | Why this is legitimate, in one line |
 | `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
@@ -91,6 +91,16 @@ The fifth detection raises its alert about a process that a set-user-ID program,
 What can need one is a program that was given capabilities with `setcap` and loads extensions that a user installed, such as an interpreter with `cap_net_bind_service`. Look twice before writing it. The alert is right: whoever can write the extension has the capability. If the program belongs to the same user as its extensions nothing is raised, because that user decides about its code already.
 
 The program to name is the one whose process runs the code. When the code is a program or a script that is executed, that is the program that asks for the execution.
+
+## Exceptions for an untrusted program
+
+The sixth detection raises its alert about a program that gave root to the process that executed it, when the program or its directory is not under the control of root. The programs that a system installs raise nothing.
+
+What can need one is a program that somebody built in their home and made set-user-ID by hand. The exception names that program, and it works only for the `high` finding, where the program is of root and its directory is not. When the program itself belongs to somebody else the finding is `critical` and there is no exception for it: an exception names a file that only root controls. Give the program to root, and move it to a directory of root while at it. Then nothing is raised.
+
+## The unexpected helper takes none
+
+The seventh detection compares what the kernel starts by itself with what it was set up to start when the sensor did. That setting is the exception. Set the machine up first and start the sensor after it. A file of exceptions that names `P5` is refused.
 
 ## What is done with it
 

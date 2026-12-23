@@ -37,6 +37,7 @@ enum sw_event_kind {
 /* Bits of sw_exec_event.flags. */
 #define SW_EXEC_FILENAME_TRUNCATED (1U << 0)
 #define SW_EXEC_ARGS_TRUNCATED	   (1U << 1)
+#define SW_EXEC_HELPER		   (1U << 2) /* the kernel runs it by itself */
 
 /* Bits of sw_cgroup_event.flags. */
 #define SW_CGROUP_PATH_TRUNCATED (1U << 0)
@@ -51,9 +52,9 @@ enum sw_event_kind {
 #define SW_CREDS_IN_PLACE	 (1U << 3) /* and in the same object as before */
 
 /* Bits of sw_code_event.flags. */
-#define SW_CODE_PATH_TRUNCATED (1U << 0) /* there were more names, or longer ones */
-#define SW_CODE_IN_EXECVE      (1U << 1) /* mapped by the kernel, for the program being executed */
-#define SW_CODE_EXECUTED       (1U << 2) /* not mapped yet: the task asks for its execution */
+#define SW_CODE_IN_EXECVE (1U << 0) /* mapped by the kernel, for the program being executed */
+#define SW_CODE_EXECUTED  (1U << 1) /* not mapped yet: the task asks for its execution */
+#define SW_CODE_HELPER	  (1U << 2) /* the kernel runs it by itself: there is no giver */
 
 /* The names of a path that are kept, and the length of each. */
 #define SW_PATH_NAMES	 8
@@ -195,9 +196,21 @@ struct sw_cred {
 struct sw_program {
 	struct sw_file_id file;
 	__u32 owner;   /* uid that owns it, as the file system has it */
+	__u32 group;   /* and gid */
 	__u32 mode;    /* its mode bits */
 	__u32 runs_as; /* effective uid the kernel gave the execution on account of this file */
+	/* The same three of the directory it is in. */
+	__u32 dir_owner;
+	__u32 dir_group;
+	__u32 dir_mode;
 	__u32 _pad;
+};
+
+/* The names that lead to a file, its own first. The ones that are not used are empty. */
+struct sw_path {
+	__u32 names;	 /* how many are used */
+	__u32 truncated; /* there were more names, or longer ones */
+	char name[SW_PATH_NAMES][SW_PATH_NAME_LEN];
 };
 
 /*
@@ -215,6 +228,7 @@ struct sw_creds_event {
 	struct sw_program program; /* all zero outside an execution */
 	__u32 flags;
 	__u32 _pad;
+	struct sw_path path; /* that of the program */
 };
 
 /*
@@ -230,8 +244,7 @@ struct sw_code_event {
 	__u32 mode;
 	__u32 flags;
 	struct sw_program giver; /* the program that gave the privileges */
-	/* The names that lead to the file, its own first. The ones that are not used are empty. */
-	char path[SW_PATH_NAMES][SW_PATH_NAME_LEN];
+	struct sw_path path;
 };
 
 /*

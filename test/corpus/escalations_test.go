@@ -134,7 +134,7 @@ func TestAnEscalationHeaderThatIsWrongIsRefused(t *testing.T) {
 		{"an unknown verdict", "# expect: maybe\n", "", "", `expect says "maybe", want alert or none`},
 		{"a rule of shells", rootedVerdict, "rule: P1", "rule: R1", `"R1" is not a rule that finds escalations`},
 		{"an alert with no rule", rootedVerdict, "# rule: P1\n", "", `"" is not a rule that finds escalations`},
-		{"a severity below critical", rootedVerdict, "critical", "high", `severity says "high": an escalation is critical`},
+		{"a severity below critical", rootedVerdict, "critical", "high", `severity says "high", and P1 has none like that`},
 		{"an alert with no severity", rootedVerdict, "# severity: critical\n", "", `severity says ""`},
 		{"an alert with a gap", rootedVerdict + "# gap: interpreter\n", "", "", "an alert is expected and there is a gap"},
 		{"nothing expected with a rule", unseenVerdict + "# rule: P1\n", "", "",
@@ -260,7 +260,7 @@ func TestTheEscalationsTryEveryRuleOfPrivileges(t *testing.T) {
 	for i := range list {
 		rules[list[i].Rule]++
 	}
-	if rules[RuleUnearned] == 0 || rules[RuleTampered] == 0 || rules[RuleForeign] == 0 {
+	if rules[RuleUnearned] == 0 || rules[RuleTampered] == 0 || rules[RuleForeign] == 0 || rules[RuleUntrusted] == 0 || rules[RuleHelper] == 0 {
 		t.Errorf("escalations by rule = %v, want some for each", rules)
 	}
 }

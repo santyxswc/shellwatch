@@ -136,6 +136,19 @@ func during(ev domain.Event, executed, inExec bool) domain.Event {
 	return ev
 }
 
+// helpersEvent returns what the kernel is set up to start.
+func helpersEvent(paths ...string) domain.Event {
+	ev := event(domain.KindHelpers)
+	ev.Helpers = &domain.Helpers{Paths: paths}
+	return ev
+}
+
+// ofProgram names the program of a change of credentials.
+func ofProgram(ev domain.Event, path string, truncated bool) domain.Event {
+	ev.Creds.ProgramPath, ev.Creds.ProgramPathTruncated = path, truncated
+	return ev
+}
+
 // oneOfEachKind returns a printable event of every kind.
 func oneOfEachKind() []domain.Event {
 	return []domain.Event{
@@ -149,6 +162,7 @@ func oneOfEachKind() []domain.Event {
 		holdingsEvent(&domain.Holdings{}),
 		credsEvent(false, func(c *domain.Cred) { c.EUID = 0 }),
 		codeEvent("/tmp/evil.so", false, 0o100755),
+		helpersEvent("/sbin/modprobe"),
 	}
 }
 
@@ -180,6 +194,9 @@ func TestEmitLine(t *testing.T) {
 	cutSnapshot := snapshotEvent("bash", "/bin/bash")
 	cutSnapshot.Snapshot.Args, cutSnapshot.Snapshot.ArgsTruncated = []string{"bash"}, true
 
+	byKernel := execEvent("modprobe", "/sbin/modprobe", "-q")
+	byKernel.Exec.Helper = true
+
 	tests := []struct {
 		name string
 		ev   domain.Event
@@ -189,6 +206,11 @@ func TestEmitLine(t *testing.T) {
 			name: "exec",
 			ev:   execEvent("ls", "/bin/ls", "ls", "-l", ""),
 			want: at + "exec " + who + `comm="ls" file="/bin/ls" args=["ls" "-l" ""] stdio=[- - -]`,
+		},
+		{
+			name: "exec by the kernel itself",
+			ev:   byKernel,
+			want: at + "exec " + who + `comm="modprobe" file="/sbin/modprobe" args=["-q"] by=kernel stdio=[- - -]`,
 		},
 		{name: "exec without arguments", ev: execEvent("ls", "/bin/ls"), want: at + "exec " + who + `comm="ls" file="/bin/ls" args=[] stdio=[- - -]`},
 		{
@@ -376,6 +398,31 @@ func TestEmitLine(t *testing.T) {
 			name: "code of an execution that the kernel maps",
 			ev:   during(codeEvent("lib/ld.so", true, 0o100755), false, true),
 			want: at + "code " + who + `comm="su" code="lib/ld.so" (truncated) owner=1000 group=1001 mode=0755 during=exec`,
+		},
+		{
+			name: "what the kernel starts",
+			ev:   helpersEvent("/sbin/modprobe", "/opt/a b\x1b"),
+			want: at + `helpers paths=["/sbin/modprobe" "/opt/a b\x1b"]`,
+		},
+		{name: "a kernel that starts nothing", ev: helpersEvent(), want: at + "helpers paths=[]"},
+		{
+			name: "an execution that names its program",
+			ev:   ofProgram(credsEvent(true, func(c *domain.Cred) { c.EUID = 0 }), "/usr/bin/su\n", false),
+			want: at + "creds " + who + `comm="su" ids=[euid=1000->0] during=exec program="/usr/bin/su\n"`,
+		},
+		{
+			name: "a program path that was cut, of credentials found",
+			ev:   asFound(ofProgram(credsEvent(true, func(c *domain.Cred) { c.EUID = 0 }), "bin/su", true), true, false),
+			want: at + "creds " + who + `comm="su" ids=[euid=1000->0] during=exec program="bin/su" (truncated) found=replaced`,
+		},
+		{
+			name: "code that the kernel starts",
+			ev: func() domain.Event {
+				ev := during(codeEvent("/tmp/evil", false, 0o100755), true, false)
+				ev.Code.Helper = true
+				return ev
+			}(),
+			want: at + "code " + who + `comm="su" code="/tmp/evil" owner=1000 group=1001 mode=0755 during=exec by=kernel`,
 		},
 		{name: "answer to a question about nothing", ev: holdingsEvent(&domain.Holdings{}), want: at + "holdings asked=nothing"},
 	}

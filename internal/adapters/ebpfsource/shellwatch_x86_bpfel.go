@@ -32,7 +32,7 @@ type shellwatchSwCodeEvent struct {
 	Mode  uint32
 	Flags uint32
 	Giver shellwatchSwProgram
-	Path  [8][64]int8
+	Path  shellwatchSwPath
 }
 
 type shellwatchSwCred struct {
@@ -65,6 +65,7 @@ type shellwatchSwCredsEvent struct {
 	Program shellwatchSwProgram
 	Flags   uint32
 	Pad     uint32
+	Path    shellwatchSwPath
 }
 
 type shellwatchSwEventHdr struct {
@@ -139,6 +140,13 @@ type shellwatchSwHolding struct {
 	Peer shellwatchSwFileId
 }
 
+type shellwatchSwPath struct {
+	_         structs.HostLayout
+	Names     uint32
+	Truncated uint32
+	Name      [8][64]int8
+}
+
 type shellwatchSwProcKey struct {
 	_       structs.HostLayout
 	StartNs uint64
@@ -147,12 +155,16 @@ type shellwatchSwProcKey struct {
 }
 
 type shellwatchSwProgram struct {
-	_      structs.HostLayout
-	File   shellwatchSwFileId
-	Owner  uint32
-	Mode   uint32
-	RunsAs uint32
-	Pad    uint32
+	_        structs.HostLayout
+	File     shellwatchSwFileId
+	Owner    uint32
+	Group    uint32
+	Mode     uint32
+	RunsAs   uint32
+	DirOwner uint32
+	DirGroup uint32
+	DirMode  uint32
+	Pad      uint32
 }
 
 type shellwatchSwSeenKey struct {
@@ -244,6 +256,7 @@ const (
 	shellwatchProgSwHolders             = "sw_holders"
 	shellwatchProgSwSnapshot            = "sw_snapshot"
 	shellwatchVarSwUnusedCgroupEvent    = "sw_unused_cgroup_event"
+	shellwatchVarSwUnusedCodeEvent      = "sw_unused_code_event"
 	shellwatchVarSwUnusedCred           = "sw_unused_cred"
 	shellwatchVarSwUnusedCredsEvent     = "sw_unused_creds_event"
 	shellwatchVarSwUnusedEventHdr       = "sw_unused_event_hdr"
@@ -253,6 +266,7 @@ const (
 	shellwatchVarSwUnusedFileId         = "sw_unused_file_id"
 	shellwatchVarSwUnusedForkEvent      = "sw_unused_fork_event"
 	shellwatchVarSwUnusedHolding        = "sw_unused_holding"
+	shellwatchVarSwUnusedPath           = "sw_unused_path"
 	shellwatchVarSwUnusedProcKey        = "sw_unused_proc_key"
 	shellwatchVarSwUnusedProgram        = "sw_unused_program"
 	shellwatchVarSwUnusedSnapshotRecord = "sw_unused_snapshot_record"
@@ -340,6 +354,7 @@ type shellwatchMapSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchVariableSpecs struct {
 	SwUnusedCgroupEvent    *ebpf.VariableSpec `ebpf:"sw_unused_cgroup_event"`
+	SwUnusedCodeEvent      *ebpf.VariableSpec `ebpf:"sw_unused_code_event"`
 	SwUnusedCred           *ebpf.VariableSpec `ebpf:"sw_unused_cred"`
 	SwUnusedCredsEvent     *ebpf.VariableSpec `ebpf:"sw_unused_creds_event"`
 	SwUnusedEventHdr       *ebpf.VariableSpec `ebpf:"sw_unused_event_hdr"`
@@ -349,6 +364,7 @@ type shellwatchVariableSpecs struct {
 	SwUnusedFileId         *ebpf.VariableSpec `ebpf:"sw_unused_file_id"`
 	SwUnusedForkEvent      *ebpf.VariableSpec `ebpf:"sw_unused_fork_event"`
 	SwUnusedHolding        *ebpf.VariableSpec `ebpf:"sw_unused_holding"`
+	SwUnusedPath           *ebpf.VariableSpec `ebpf:"sw_unused_path"`
 	SwUnusedProcKey        *ebpf.VariableSpec `ebpf:"sw_unused_proc_key"`
 	SwUnusedProgram        *ebpf.VariableSpec `ebpf:"sw_unused_program"`
 	SwUnusedSnapshotRecord *ebpf.VariableSpec `ebpf:"sw_unused_snapshot_record"`
@@ -399,6 +415,7 @@ func (m *shellwatchMaps) Close() error {
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchVariables struct {
 	SwUnusedCgroupEvent    *ebpf.Variable `ebpf:"sw_unused_cgroup_event"`
+	SwUnusedCodeEvent      *ebpf.Variable `ebpf:"sw_unused_code_event"`
 	SwUnusedCred           *ebpf.Variable `ebpf:"sw_unused_cred"`
 	SwUnusedCredsEvent     *ebpf.Variable `ebpf:"sw_unused_creds_event"`
 	SwUnusedEventHdr       *ebpf.Variable `ebpf:"sw_unused_event_hdr"`
@@ -408,6 +425,7 @@ type shellwatchVariables struct {
 	SwUnusedFileId         *ebpf.Variable `ebpf:"sw_unused_file_id"`
 	SwUnusedForkEvent      *ebpf.Variable `ebpf:"sw_unused_fork_event"`
 	SwUnusedHolding        *ebpf.Variable `ebpf:"sw_unused_holding"`
+	SwUnusedPath           *ebpf.Variable `ebpf:"sw_unused_path"`
 	SwUnusedProcKey        *ebpf.Variable `ebpf:"sw_unused_proc_key"`
 	SwUnusedProgram        *ebpf.Variable `ebpf:"sw_unused_program"`
 	SwUnusedSnapshotRecord *ebpf.Variable `ebpf:"sw_unused_snapshot_record"`

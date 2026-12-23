@@ -46,6 +46,7 @@ type record struct {
 	Holdings   *holdingsRec      `json:"holdings,omitempty"`
 	Creds      *credsRec         `json:"creds,omitempty"`
 	Code       *codeRec          `json:"code,omitempty"`
+	Helpers    *helpersRec       `json:"helpers,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -132,6 +133,7 @@ type execRec struct {
 	ExeName           text   `json:"exe_name,omitempty"`
 	Args              []text `json:"args,omitempty"`
 	ArgsTruncated     bool   `json:"args_truncated,omitempty"`
+	Helper            bool   `json:"helper,omitempty"`
 }
 
 // credRec is the recorded form of domain.Cred.
@@ -164,6 +166,8 @@ type credsRec struct {
 	// ProgramUnknown says that an execution has no program because the
 	// sensor could not note it down.
 	ProgramUnknown bool `json:"program_unknown,omitempty"`
+	ProgramPath    text `json:"program_path,omitempty"`
+	PathTruncated  bool `json:"program_path_truncated,omitempty"`
 	Found          bool `json:"found,omitempty"`
 	InPlace        bool `json:"in_place,omitempty"`
 }
@@ -181,6 +185,7 @@ type codeRec struct {
 	Path          text        `json:"path"`
 	PathTruncated bool        `json:"path_truncated,omitempty"`
 	Giver         *programRec `json:"giver,omitempty"`
+	Helper        bool        `json:"helper,omitempty"`
 	Executed      bool        `json:"executed,omitempty"`
 	InExec        bool        `json:"in_exec,omitempty"`
 }
@@ -188,7 +193,21 @@ type codeRec struct {
 // programRec is the recorded form of domain.Program.
 type programRec struct {
 	exeRec
+	Group  uint32 `json:"group"`
 	RunsAs uint32 `json:"runs_as"`
+	Dir    dirRec `json:"dir"`
+}
+
+// dirRec is who the directory of a file belongs to.
+type dirRec struct {
+	Owner uint32 `json:"owner"`
+	Group uint32 `json:"group"`
+	Mode  uint32 `json:"mode"`
+}
+
+// helpersRec is the recorded form of domain.Helpers.
+type helpersRec struct {
+	Paths []text `json:"paths"`
 }
 
 // fromProgram converts the program of an execution to its recorded form. One
@@ -197,7 +216,12 @@ func fromProgram(p domain.Program) *programRec {
 	if p == (domain.Program{}) {
 		return nil
 	}
-	return &programRec{exeRec{Dev: p.File.Dev, Ino: p.File.Ino, Owner: p.Owner, Mode: p.Mode}, p.RunsAs}
+	return &programRec{
+		exeRec: exeRec{Dev: p.File.Dev, Ino: p.File.Ino, Owner: p.Owner, Mode: p.Mode},
+		Group:  p.Group,
+		RunsAs: p.RunsAs,
+		Dir:    dirRec{p.DirOwner, p.DirGroup, p.DirMode},
+	}
 }
 
 // toProgram converts a recorded program back.
@@ -205,7 +229,12 @@ func (p *programRec) toProgram() domain.Program {
 	if p == nil {
 		return domain.Program{}
 	}
-	return domain.Program{File: domain.FileID{Dev: p.Dev, Ino: p.Ino}, Owner: p.Owner, Mode: p.Mode, RunsAs: p.RunsAs}
+	return domain.Program{
+		File:  domain.FileID{Dev: p.Dev, Ino: p.Ino},
+		Owner: p.Owner, Group: p.Group, Mode: p.Mode,
+		RunsAs:   p.RunsAs,
+		DirOwner: p.Dir.Owner, DirGroup: p.Dir.Group, DirMode: p.Dir.Mode,
+	}
 }
 
 // fromCred converts one set of credentials to its recorded form.
@@ -382,6 +411,7 @@ func toRecord(ev domain.Event) (record, error) {
 				ExeName:           text(ev.Exec.ExeName),
 				Args:              toTexts(ev.Exec.Args),
 				ArgsTruncated:     ev.Exec.ArgsTruncated,
+				Helper:            ev.Exec.Helper,
 			}
 		}
 	case domain.KindFork:
@@ -445,6 +475,8 @@ func toRecord(ev domain.Event) (record, error) {
 				InExec:     ev.Creds.InExec,
 				Program:    fromProgram(ev.Creds.Program),
 
+				ProgramPath:    text(ev.Creds.ProgramPath),
+				PathTruncated:  ev.Creds.ProgramPathTruncated,
 				ProgramUnknown: ev.Creds.ProgramUnknown,
 				Found:          ev.Creds.Found,
 				InPlace:        ev.Creds.InPlace,
@@ -459,8 +491,16 @@ func toRecord(ev domain.Event) (record, error) {
 				Path:          text(c.Path),
 				PathTruncated: c.PathTruncated,
 				Giver:         fromProgram(c.Giver),
+				Helper:        c.Helper,
 				Executed:      c.Executed,
 				InExec:        c.InExec,
+			}
+		}
+	case domain.KindHelpers:
+		if missing = ev.Helpers == nil; !missing {
+			rec.Helpers = &helpersRec{Paths: make([]text, len(ev.Helpers.Paths))}
+			for i, path := range ev.Helpers.Paths {
+				rec.Helpers.Paths[i] = text(path)
 			}
 		}
 	default:
@@ -553,6 +593,7 @@ func (rec record) toEvent() (domain.Event, error) {
 				ExeName:           string(rec.Exec.ExeName),
 				Args:              fromTexts(rec.Exec.Args),
 				ArgsTruncated:     rec.Exec.ArgsTruncated,
+				Helper:            rec.Exec.Helper,
 			}
 		}
 	case domain.KindFork:
@@ -626,9 +667,12 @@ func (rec record) toEvent() (domain.Event, error) {
 				InExec:  rec.Creds.InExec,
 				Program: rec.Creds.Program.toProgram(),
 
+				ProgramPath:    string(rec.Creds.ProgramPath),
 				ProgramUnknown: rec.Creds.ProgramUnknown,
 				Found:          rec.Creds.Found,
 				InPlace:        rec.Creds.InPlace,
+
+				ProgramPathTruncated: rec.Creds.PathTruncated,
 			}
 		}
 	case domain.KindCode:
@@ -647,8 +691,16 @@ func (rec record) toEvent() (domain.Event, error) {
 				Path:          string(c.Path),
 				PathTruncated: c.PathTruncated,
 				Giver:         c.Giver.toProgram(),
+				Helper:        c.Helper,
 				Executed:      c.Executed,
 				InExec:        c.InExec,
+			}
+		}
+	case domain.KindHelpers:
+		if missing = rec.Helpers == nil; !missing {
+			ev.Helpers = &domain.Helpers{Paths: make([]string, len(rec.Helpers.Paths))}
+			for i, path := range rec.Helpers.Paths {
+				ev.Helpers.Paths[i] = string(path)
 			}
 		}
 	}

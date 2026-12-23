@@ -38,15 +38,16 @@ const (
 	taskKernelThread      = 1 << 0
 	execFilenameTruncated = 1 << 0
 	execArgsTruncated     = 1 << 1
+	execHelper            = 1 << 2
 	cgroupPathTruncated   = 1 << 0
 	credMapsRoot          = 1 << 0
 	credsInExec           = 1 << 0
 	credsProgramUnknown   = 1 << 1
 	credsFound            = 1 << 2
 	credsInPlace          = 1 << 3
-	codePathTruncated     = 1 << 0
-	codeInExec            = 1 << 1
-	codeExecuted          = 1 << 2
+	codeInExec            = 1 << 0
+	codeExecuted          = 1 << 1
+	codeHelper            = 1 << 2
 )
 
 // wireKinds maps the kinds of the wire format to the domain ones.
@@ -148,6 +149,7 @@ func decodeExec(raw []byte, clock bootClock) (domain.Event, error) {
 		ExeName:           cString(rec.ExeName[:]),
 		Args:              argv(rec.Args[:], rec.ArgsLen),
 		ArgsTruncated:     rec.Flags&execArgsTruncated != 0,
+		Helper:            rec.Flags&execHelper != 0,
 	}
 	return ev, nil
 }
@@ -212,6 +214,7 @@ func decodeCreds(raw []byte, clock bootClock) (domain.Event, error) {
 		Found:          rec.Flags&credsFound != 0,
 		InPlace:        rec.Flags&credsInPlace != 0,
 	}
+	ev.Creds.ProgramPath, ev.Creds.ProgramPathTruncated = pathOf(&rec.Path)
 	return ev, nil
 }
 
@@ -221,19 +224,7 @@ func decodeCode(raw []byte, clock bootClock) (domain.Event, error) {
 	if err := read(raw, &rec); err != nil {
 		return domain.Event{}, err
 	}
-	names := make([]string, 0, len(rec.Path))
-	for i := range rec.Path {
-		if name := cString(rec.Path[i][:]); name != "" {
-			names = append(names, name)
-		}
-	}
-	// The kernel walks from the file to the root.
-	slices.Reverse(names)
-	path, truncated := strings.Join(names, "/"), rec.Flags&codePathTruncated != 0
-	if !truncated && path != "" {
-		path = "/" + path
-	}
-
+	path, truncated := pathOf(&rec.Path)
 	ev := clock.event(domain.KindCode, rec.Hdr.TsNs)
 	ev.Code = &domain.Code{
 		Process:       process(&rec.Task),
@@ -243,6 +234,7 @@ func decodeCode(raw []byte, clock bootClock) (domain.Event, error) {
 		Mode:          rec.Mode,
 		Path:          path,
 		PathTruncated: truncated,
+		Helper:        rec.Flags&codeHelper != 0,
 		Giver:         programOf(&rec.Giver),
 		Executed:      rec.Flags&codeExecuted != 0,
 		InExec:        rec.Flags&codeInExec != 0,
@@ -250,13 +242,36 @@ func decodeCode(raw []byte, clock bootClock) (domain.Event, error) {
 	return ev, nil
 }
 
+// pathOf joins the names that lead to a file, which the kernel wrote starting
+// with its own, and reports whether something is missing. Then there is no
+// telling where they start, so the path has no slash at the beginning.
+func pathOf(rec *shellwatchSwPath) (path string, truncated bool) {
+	names := make([]string, 0, len(rec.Name))
+	for i := range rec.Name {
+		if name := cString(rec.Name[i][:]); name != "" {
+			names = append(names, name)
+		}
+	}
+	slices.Reverse(names)
+	path, truncated = strings.Join(names, "/"), rec.Truncated != 0
+	if !truncated && path != "" {
+		path = "/" + path
+	}
+	return path, truncated
+}
+
 // programOf converts what was noted down about a program.
 func programOf(p *shellwatchSwProgram) domain.Program {
 	return domain.Program{
 		File:   domain.FileID{Dev: p.File.Dev, Ino: p.File.Ino},
 		Owner:  p.Owner,
+		Group:  p.Group,
 		Mode:   p.Mode,
 		RunsAs: p.RunsAs,
+
+		DirOwner: p.DirOwner,
+		DirGroup: p.DirGroup,
+		DirMode:  p.DirMode,
 	}
 }
 

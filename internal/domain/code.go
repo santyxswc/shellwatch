@@ -20,8 +20,8 @@ const (
 // the libraries get into it.
 //
 // It is reported only for a process that has privileges because the execution
-// of a program gave them to it, and only when somebody other than root controls
-// the file. It is reported once for each process and file, before any of the
+// of a program gave them to it, or because the kernel started it, and only when
+// somebody other than root controls the file. It is reported once for each process and file, before any of the
 // code runs.
 type Code struct {
 	// Process is the process as it was just before the file was mapped, or its
@@ -42,8 +42,12 @@ type Code struct {
 	// Giver is the program whose execution gave the process its privileges.
 	// It is not always the one that the process runs, which can be another
 	// one that the first executed. For a process that was already running when
-	// the sensor started it is the program that it ran then.
+	// the sensor started it is the program that it ran then. It is empty when
+	// Helper is set.
 	Giver Program
+	// Helper is set when nobody gave the process anything: the kernel created
+	// it to run this program by itself, and it has been root from the start.
+	Helper bool
 	// Executed is set when the process asks for the execution of the file, a
 	// program or a script. Process is then what it was before that, and the
 	// execution may still fail.

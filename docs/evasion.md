@@ -1,6 +1,6 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), and last the [foreign code](#the-foreign-code) in a program that gives privileges. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, and last the [unexpected helper](#the-unexpected-helper) that the kernel starts. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
 
 ## The direct shell
 
@@ -129,7 +129,7 @@ The third detection compares the credentials that the kernel is about to install
 | --- | --- | --- |
 | Writes over its credentials and stays: no process created, no program run, no other change | **No alert until it ends.** A process that lives for days has them for that long | [`overwrite-ids-and-start-nothing`](../test/corpus/escalations/overwrite-ids-and-start-nothing.sh) is reported at its end |
 | Knows about the sensor, and writes over what it remembers or detaches its programs | **No alert.** Whoever can write to any part of kernel memory can write there | not measured |
-| Has root run a program of its choice: through the path of `modprobe`, or by changing a set-user-ID program in the page cache | **No alert.** Every transition there is one the kernel allows | not measured |
+| Changes the contents of a set-user-ID program of root in the page cache, and runs it | **No alert.** The transition is one the kernel allows, and the file is still of root | not measured |
 | Starts from a process that is root already | **No alert.** Root may take any id. Only capabilities it was not permitted would count | not measured |
 
 ## The foreign code
@@ -158,7 +158,52 @@ The fifth detection looks at every file that a process runs code from, while it 
 | Has the program become root in full before it executes the program of the attacker | **No alert.** It is what `sudo` does, and there is no telling one from the other here | `TestCodeThatIsNotOfRootInAPrivilegedProcessIsACriticalFinding` |
 | Serves the library from a FUSE file system that says it is of root | **No alert.** It needs `user_allow_other` in `/etc/fuse.conf`, which is not there by default | not measured |
 
+## The untrusted program
+
+The sixth detection asks who controls a program that gives root to whoever runs it: whose the file is, and whose the directory ([ADR 0016](adr/0016-a-program-that-gives-root-must-be-under-the-control-of-root.md)). The tests are those of `internal/adapters/ebpfsource/programs_kernel_test.go`.
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Leaves a set-user-ID copy of a program of root in a directory of a user | Alert, `high`, each time it is used by a process that had no privileges | [`run-planted-program`](../test/corpus/escalations/run-planted-program.sh) |
+| Leaves it in a directory where everybody writes, such as `/tmp` | Alert, `high` | `TestAProgramThatGivesRootMustBeUnderTheControlOfRoot` |
+| Has the kernel give capabilities to a file of its own | Alert, `critical`, if any of them leads to root | [`run-capable-program`](../test/corpus/escalations/run-capable-program.sh) |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Leaves the copy in `/usr/bin`, or in any other directory of root | **No alert.** It looks like every other program there | `TestAProgramThatGivesRootMustBeUnderTheControlOfRoot` |
+| As root, makes a directory of root inside `/tmp` and leaves the copy there | **No alert.** Only the nearest directory is looked at | not measured |
+| Gives its file a capability that opens one door only, such as `cap_net_raw` | **No alert**, on purpose: programs of ordinary users have those | `TestAProgramThatGivesRootMustBeUnderTheControlOfRoot` |
+| Leaves a copy with the set-user-ID bit of another user, and not of root | **No alert** | not measured |
+
+## The unexpected helper
+
+The seventh detection compares each program that the kernel starts by itself with the ones it was set up to start when the sensor did, and asks who controls the file ([ADR 0017](adr/0017-the-kernel-may-only-start-what-it-was-set-up-to.md)).
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Writes over the path of `modprobe` in kernel memory and has the kernel ask for a module | Alert, `critical`, before the script runs | [`overwrite-the-path-of-modprobe`](../test/corpus/escalations/overwrite-the-path-of-modprobe.sh) |
+| Writes over the core pattern and makes a program crash | Alert, `critical`, before the script runs | [`overwrite-the-core-pattern`](../test/corpus/escalations/overwrite-the-core-pattern.sh) |
+| Puts the old path back as soon as it was used | Alert. The path is not what is watched; the program that runs is | both of them do it |
+| Uses a script of root instead of a file of its own | Alert, `critical` | `TestAProgramThatTheKernelStartsMustBeOneItWasSetUpTo` |
+| Uses another program of root | Alert, `high` | `TestAProgramThatTheKernelStartsMustBeOneItWasSetUpTo` |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Changes the path before the sensor starts, to a file of root | **No alert.** The wrong path is the expected one | `TestAProgramThatTheKernelStartsMustBeOneItWasSetUpTo` |
+| Leaves the program as it was and changes the words after it: `modprobe` can be told to load a module from any directory | **No alert.** Only the path is compared | not measured |
+| Has a helper of the system do it, with a configuration that it changed | **No alert.** What a helper executes is its own choice | `TestWhatAHelperExecutesIsNotTheChoiceOfTheKernel` |
+
 ## Not an evasion, but worth knowing
+
+- **A crash handler that is installed while the sensor runs is an unexpected one.** The settings are read once. Start the sensor again after changing `core_pattern` or `modprobe`, or the next crash raises an alert.
 
 - **The alert can name a copy of the shell that started the program.** Some shells, dash among them, carry out `program <&3 >&3` by putting the connection on their own descriptors and then creating the process. For an instant the new process is a copy of the shell that holds the connection, and that is what the alert is about: it says `sh`, and `critical`, a moment before the process becomes the program. Nothing is missed, but the severity is one level higher than the program alone would get, and an [exception](exceptions.md) for the program does not cover that copy.
 - **A script is judged by its interpreter.** The path that was executed is the script, and the kernel names the process after it. The file that runs is the interpreter, and that is the name that counts: a shell script started on a connection is a shell on a connection, and `critical`.

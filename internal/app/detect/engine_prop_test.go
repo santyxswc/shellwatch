@@ -104,7 +104,10 @@ func (d *decoder) creds() *domain.Creds {
 	runsAs := []uint32{0, 1000}
 	return &domain.Creds{
 		Process: d.process(), Old: d.cred(), New: d.cred(), InExec: d.next(2) == 1,
-		Program:        domain.Program{File: d.file(), Mode: modes[d.next(len(modes))], RunsAs: runsAs[d.next(len(runsAs))]},
+		Program: domain.Program{
+			File: d.file(), Mode: modes[d.next(len(modes))], RunsAs: runsAs[d.next(len(runsAs))],
+			Owner: runsAs[d.next(len(runsAs))], DirOwner: runsAs[d.next(len(runsAs))],
+		},
 		ProgramUnknown: d.next(8) == 1,
 		Found:          d.next(3) == 1, InPlace: d.next(2) == 1,
 	}
@@ -117,13 +120,14 @@ func (d *decoder) code() *domain.Code {
 	return &domain.Code{
 		Process: d.process(), File: d.file(), Owner: owners[d.next(len(owners))], Group: owners[d.next(len(owners))], Mode: modes[d.next(len(modes))],
 		Giver: domain.Program{Owner: owners[d.next(len(owners))]}, InExec: d.next(2) == 1, Executed: d.next(2) == 1,
+		Helper: d.next(4) == 1,
 	}
 }
 
 // event returns a fork, exec, exit, snapshot, change of credentials or file of
 // code, at times without its payload.
 func (d *decoder) event() domain.Event {
-	kinds := []domain.Kind{domain.KindFork, domain.KindExec, domain.KindExit, domain.KindSnapshot, domain.KindCreds, domain.KindCode}
+	kinds := []domain.Kind{domain.KindFork, domain.KindExec, domain.KindExit, domain.KindSnapshot, domain.KindCreds, domain.KindCode, domain.KindHelpers}
 	ev := domain.Event{Kind: kinds[d.next(len(kinds))]}
 	if d.next(32) == 1 {
 		return ev
@@ -131,7 +135,7 @@ func (d *decoder) event() domain.Event {
 	paths := []string{"", "/bin/sh", "/usr/bin/nc", "rel/python3.12"}
 	switch ev.Kind {
 	case domain.KindExec:
-		ev.Exec = &domain.Exec{Process: d.process(), Filename: paths[d.next(len(paths))]}
+		ev.Exec = &domain.Exec{Process: d.process(), Filename: paths[d.next(len(paths))], Helper: d.next(4) == 1}
 	case domain.KindFork:
 		ev.Fork = &domain.Fork{Process: d.process()}
 	case domain.KindExit:
@@ -142,6 +146,8 @@ func (d *decoder) event() domain.Event {
 		ev.Creds = d.creds()
 	case domain.KindCode:
 		ev.Code = d.code()
+	case domain.KindHelpers:
+		ev.Helpers = &domain.Helpers{Paths: []string{paths[d.next(len(paths))]}}
 	}
 	return ev
 }

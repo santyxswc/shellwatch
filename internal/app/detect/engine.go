@@ -107,6 +107,9 @@ type Engine struct {
 	// had it is over, even if its exit was never seen.
 	pids  map[uint32]domain.ProcKey
 	stats Stats
+	// helpers are the paths that the kernel may start a program from by
+	// itself. It is nil until it is known.
+	helpers map[string]bool
 
 	// suspects are the processes worth asking about, watch their keys from
 	// the oldest to the newest, and watchedPIDs the suspect that has a pid.
@@ -180,6 +183,9 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 	case ev.Kind == domain.KindExec && ev.Exec != nil:
 		e.reused(ev.Exec.Key)
 		alerts = e.check(ev, &ev.Exec.Process, whatRuns(ev.Exec.ExeName, ev.Exec.Filename), ev.Exec.Args, true)
+		if f, ok := unexpectedHelper(ev.Exec, e.helpers); ok {
+			alerts = append(alerts, e.judged(ev, &ev.Exec.Process, f)...)
+		}
 	case ev.Kind == domain.KindSnapshot && ev.Snapshot != nil:
 		e.reused(ev.Snapshot.Key)
 		alerts = e.check(ev, &ev.Snapshot.Process, ev.Snapshot.ExePath, ev.Snapshot.Args, true)
@@ -193,9 +199,15 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 		alerts = e.gained(ev)
 	case ev.Kind == domain.KindCode && ev.Code != nil:
 		e.reused(ev.Code.Key)
-		if f, ok := foreign(ev.Code); ok {
+		check := foreign
+		if ev.Code.Helper {
+			check = foreignHelper
+		}
+		if f, ok := check(ev.Code); ok {
 			alerts = e.judged(ev, &ev.Code.Process, f)
 		}
+	case ev.Kind == domain.KindHelpers && ev.Helpers != nil:
+		e.helpers = helperSet(ev.Helpers)
 	}
 	e.look(ev.BootNs)
 	return alerts
@@ -275,19 +287,21 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 	return e.raise(ev, p, f, line)
 }
 
-// gained runs the rule that reads a change of credentials, one for those that
-// were installed and one for those that were not, and returns the
-// alert if what it found is news.
+// gained runs the rules that read a change of credentials, and returns the
+// alert if what they found is news. One is for those that were installed and
+// one for those that were not. A third looks at the program that they came from.
 func (e *Engine) gained(ev domain.Event) []Alert {
 	check := unearned
 	if ev.Creds.Found {
 		check = tampered
 	}
-	f, ok := check(ev.Creds)
-	if !ok {
-		return nil
+	var alerts []Alert
+	for _, check := range []func(*domain.Creds) (finding, bool){check, untrusted} {
+		if f, ok := check(ev.Creds); ok {
+			alerts = append(alerts, e.judged(ev, &ev.Creds.Process, f)...)
+		}
 	}
-	return e.judged(ev, &ev.Creds.Process, f)
+	return alerts
 }
 
 // judged takes what a rule found about a process and returns the alert, unless

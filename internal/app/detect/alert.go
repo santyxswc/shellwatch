@@ -72,6 +72,16 @@ const TamperedCredentials Rule = "P2"
 // with capabilities, gave privileges to and that runs code of somebody else.
 const ForeignCode Rule = "P3"
 
+// UntrustedProgram is the detection of a program that makes whoever executes it
+// root, and that somebody other than root controls or could have put where it
+// is.
+const UntrustedProgram Rule = "P4"
+
+// UnexpectedHelper is the detection of a program that the kernel starts by
+// itself and was not set up to start, or that somebody other than root
+// controls.
+const UnexpectedHelper Rule = "P5"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -115,6 +125,18 @@ func (r Rule) Info() RuleInfo {
 			Name:       "foreign-code",
 			Summary:    "A process with privileges that a program gave it runs code from a file that is not under the control of root.",
 			Techniques: []string{"T1548.001", "T1574"},
+		}
+	case UntrustedProgram:
+		return RuleInfo{
+			Name:       "untrusted-program",
+			Summary:    "A program made its process root, and the program or the directory it is in is not under the control of root.",
+			Techniques: []string{"T1548.001", "T1068"},
+		}
+	case UnexpectedHelper:
+		return RuleInfo{
+			Name:       "unexpected-helper",
+			Summary:    "The kernel started a program by itself that it was not set up to start, or that is not under the control of root.",
+			Techniques: []string{"T1068", "T1611"},
 		}
 	default:
 		return RuleInfo{}

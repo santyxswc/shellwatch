@@ -378,6 +378,27 @@ func TestLoadExceptionsRefusesAnEntry(t *testing.T) {
 	}
 }
 
+func TestLoadExceptionsTakesNoExceptionForUnexpectedHelpers(t *testing.T) {
+	for _, rule := range []detect.Rule{
+		detect.DirectShell, detect.RelayedShell, detect.UnearnedPrivilege, detect.TamperedCredentials,
+		detect.ForeignCode, detect.UntrustedProgram,
+	} {
+		got, _, err := load(t, document(entry(map[string]string{"rule": string(rule)})))
+		if err != nil || got.Set.Len() != 1 {
+			t.Errorf("an exception for %s = %+v, %v, want it accepted", rule, got, err)
+		}
+	}
+
+	got, path, err := load(t, document(entry(map[string]string{"rule": string(detect.UnexpectedHelper)})))
+	if err == nil || got != nil {
+		t.Fatalf("LoadExceptions = %+v, %v, want an error", got, err)
+	}
+	const want = `exception 1 ("one"): rule P5 takes no exceptions: what the kernel is set up to start is read when`
+	if !strings.HasPrefix(err.Error(), path+": ") || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want the path and %q", err, want)
+	}
+}
+
 func FuzzParseExceptions(f *testing.F) {
 	f.Add([]byte(completeFile))
 	f.Add([]byte(numbered(3)))

@@ -21,10 +21,29 @@ type Capability uint8
 
 // The capabilities the rules ask about by name.
 const (
+	// CapChown gives any file to any user.
+	CapChown Capability = 0
+	// CapDACOverride opens any file, and CapDACReadSearch reads any.
+	CapDACOverride   Capability = 1
+	CapDACReadSearch Capability = 2
+	// CapFOwner changes the mode of any file.
+	CapFOwner Capability = 3
 	// CapSetGID lets a process take any group id.
 	CapSetGID Capability = 6
 	// CapSetUID lets a process take any user id.
 	CapSetUID Capability = 7
+	// CapSysModule loads code into the kernel.
+	CapSysModule Capability = 16
+	// CapSysRawIO reaches the memory and the disks of the machine directly.
+	CapSysRawIO Capability = 17
+	// CapSysPtrace controls any other process.
+	CapSysPtrace Capability = 19
+	// CapSysAdmin mounts file systems, among many other things.
+	CapSysAdmin Capability = 21
+	// CapMknod makes a file that is a disk.
+	CapMknod Capability = 27
+	// CapSetFCap gives capabilities to any file.
+	CapSetFCap Capability = 31
 )
 
 // capNames are the names of the capabilities, by number, as capabilities(7)
@@ -110,13 +129,16 @@ type Cred struct {
 // an emulator.
 type Program struct {
 	File FileID
-	// Owner is the uid that owns the file, as its file system has it, and
-	// Mode its type and permission bits.
-	Owner, Mode uint32
+	// Owner and Group are the uid and the gid the file belongs to, as its file
+	// system has them, and Mode its type and permission bits.
+	Owner, Group, Mode uint32
 	// RunsAs is the effective user id the kernel gave to the execution on
 	// account of the file. It is not Owner when the file has no set-user-ID
 	// bit, when the mount ignores it, and when the mount maps ids.
 	RunsAs uint32
+	// DirOwner, DirGroup and DirMode are those of the directory the file is
+	// in.
+	DirOwner, DirGroup, DirMode uint32
 }
 
 // Creds is a process that was given credentials that hold more than the ones
@@ -138,6 +160,10 @@ type Creds struct {
 	// others while it is executing one is not in this case.
 	InExec  bool
 	Program Program
+	// ProgramPath is where the program is, in the form of Code.Path. It is
+	// empty when the image of the process is not that program.
+	ProgramPath          string
+	ProgramPathTruncated bool
 	// ProgramUnknown is set when the sensor could not note down which program
 	// it was, because the kernel had no memory for the note or skipped the
 	// hook. Program is empty then.
