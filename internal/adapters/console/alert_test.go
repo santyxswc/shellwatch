@@ -205,6 +205,34 @@ func TestAlertLineNamesTheImageWhenThePathDoesNot(t *testing.T) {
 	}
 }
 
+func TestAlertLineShowsTheChangeOfCredentials(t *testing.T) {
+	rooted := credsEvent(false, func(c *domain.Cred) { c.UID, c.EUID = 0, 0 }).Creds
+	suid := credsEvent(true, func(c *domain.Cred) { c.EUID, c.Permitted = 0, 1<<41-1 }).Creds
+	inside := credsEvent(false, func(c *domain.Cred) { c.UID, c.UserNSLevel = 0, 1 }).Creds
+
+	tests := []struct {
+		name  string
+		creds *domain.Creds
+		want  string
+	}{
+		{name: "none"},
+		{name: "ids", creds: rooted, want: " ids=[uid=1000->0 euid=1000->0]"},
+		{name: "an execution", creds: suid, want: " ids=[euid=1000->0] gained=[41 capabilities] during=exec"},
+		{name: "inside a namespace", creds: inside, want: " ids=[uid=1000->0] userns_level=0->1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sampleAlert()
+			a.Creds = tt.creds
+			// The change comes between the peer and the lineage.
+			want := " peer=10.0.0.9:4444" + tt.want + " lineage="
+			if got := printed(t, a); !strings.Contains(got, want) {
+				t.Errorf("line = %q\nwant it to hold %q", got, want)
+			}
+		})
+	}
+}
+
 func TestAlertShowsAContainerOnlyForAWholeShortID(t *testing.T) {
 	tests := []struct {
 		name string

@@ -52,6 +52,9 @@ const launchEnv = "SHELLWATCH_TEST_LAUNCH"
 // depend on which shell /bin/sh is: some shells put a redirection in place
 // before they create the process, and then it is a copy of the shell that is
 // first seen with the connection.
+//
+// It also lets a copy change its own credentials, which no test can do in the
+// process that runs the others. See changeCreds.
 func TestMain(m *testing.M) {
 	if target := os.Getenv(launchEnv); target != "" {
 		conn := os.NewFile(3, "connection")
@@ -59,6 +62,9 @@ func TestMain(m *testing.M) {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = conn, conn, conn
 		_ = cmd.Run()
 		os.Exit(0)
+	}
+	if act := os.Getenv(credsEnv); act != "" {
+		changeCreds(act)
 	}
 	os.Exit(m.Run())
 }

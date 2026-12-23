@@ -536,3 +536,66 @@ func TestTheNameOfTheImageFollowsTheProgramAProcessRuns(t *testing.T) {
 		})
 	}
 }
+
+// credsEv returns a process that was given other user ids.
+func credsEv(k domain.ProcKey, uid, euid uint32) domain.Event {
+	return domain.Event{Kind: domain.KindCreds, Creds: &domain.Creds{
+		Process: domain.Process{Key: k, UID: 1000, EUID: 1000},
+		New:     domain.Cred{UID: uid, EUID: euid},
+	}}
+}
+
+// asUser sets the user ids of the process of an exec event.
+func asUser(ev domain.Event, id uint32) domain.Event {
+	ev.Exec.UID, ev.Exec.EUID = id, id
+	return ev
+}
+
+func TestAChangeOfCredentialsChangesWhoAKnownProcessIs(t *testing.T) {
+	shell := asUser(execEv(shKey, initKey, "/bin/sh"), 1000)
+	table := run(Options{}, shell, credsEv(shKey, 0, 5))
+	e := must(t, table, shKey)
+	if e.UID != 0 || e.EUID != 5 {
+		t.Errorf("UID %d, EUID %d, want 0 and 5", e.UID, e.EUID)
+	}
+	if e.Parent != initKey || e.Filename != "/bin/sh" || e.Origin != OriginExec {
+		t.Errorf("entry = %+v, want the rest as it was", e)
+	}
+}
+
+func TestAChangeOfCredentialsOfAProcessThatIsNotAliveChangesNothing(t *testing.T) {
+	shell := asUser(execEv(shKey, initKey, "/bin/sh"), 1000)
+
+	table := run(Options{}, shell, credsEv(kidKey, 3, 0))
+	if _, held := table.Get(kidKey); held || table.Len() != 1 {
+		t.Errorf("an unknown process is held, or %d entries", table.Len())
+	}
+
+	// The shell is held after its exit because it has a child.
+	table = run(Options{}, shell, forkEv(kidKey, shKey), exitEv(shKey, 0), credsEv(shKey, 0, 0))
+	if e := must(t, table, shKey); !e.Exited || e.UID != 1000 || e.EUID != 1000 {
+		t.Errorf("entry = %+v, want the ids it exited with", e)
+	}
+}
+
+func TestWhichEventsOfCredentialsAndHoldingsAreMalformed(t *testing.T) {
+	tests := []struct {
+		name string
+		ev   domain.Event
+		want uint64
+	}{
+		{name: "credentials of an unknown process", ev: credsEv(kidKey, 0, 0)},
+		{name: "answer about who holds what", ev: domain.Event{Kind: domain.KindHoldings, Holdings: &domain.Holdings{}}},
+		{name: "credentials without payload", ev: domain.Event{Kind: domain.KindCreds}, want: 1},
+		{name: "credentials with a zero key", ev: credsEv(domain.ProcKey{}, 0, 0), want: 1},
+		{name: "answer without payload", ev: domain.Event{Kind: domain.KindHoldings}, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := run(Options{}, tt.ev)
+			if got := table.Stats().Malformed; got != tt.want || table.Len() != 0 {
+				t.Errorf("Malformed = %d, %d entries, want %d and none", got, table.Len(), tt.want)
+			}
+		})
+	}
+}

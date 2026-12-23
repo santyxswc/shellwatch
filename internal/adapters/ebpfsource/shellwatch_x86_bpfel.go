@@ -22,6 +22,38 @@ type shellwatchSwCgroupEvent struct {
 	Path  [256]int8
 }
 
+type shellwatchSwCred struct {
+	_              structs.HostLayout
+	Uid            uint32
+	Euid           uint32
+	Suid           uint32
+	Fsuid          uint32
+	Gid            uint32
+	Egid           uint32
+	Sgid           uint32
+	Fsgid          uint32
+	CapEffective   uint64
+	CapPermitted   uint64
+	CapInheritable uint64
+	CapBounding    uint64
+	CapAmbient     uint64
+	Userns         uint32
+	UsernsLevel    uint32
+	Flags          uint32
+	Pad            uint32
+}
+
+type shellwatchSwCredsEvent struct {
+	_       structs.HostLayout
+	Hdr     shellwatchSwEventHdr
+	Task    shellwatchSwTask
+	Before  shellwatchSwCred
+	After   shellwatchSwCred
+	Program shellwatchSwProgram
+	Flags   uint32
+	Pad     uint32
+}
+
 type shellwatchSwEventHdr struct {
 	_    structs.HostLayout
 	TsNs uint64
@@ -38,7 +70,8 @@ const (
 	shellwatchSwEventKindSW_EVENT_EXIT         shellwatchSwEventKind = 3
 	shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR shellwatchSwEventKind = 4
 	shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR shellwatchSwEventKind = 5
-	shellwatchSwEventKindSW_EVENT_KIND_MAX     shellwatchSwEventKind = 6
+	shellwatchSwEventKindSW_EVENT_CREDS        shellwatchSwEventKind = 6
+	shellwatchSwEventKindSW_EVENT_KIND_MAX     shellwatchSwEventKind = 7
 )
 
 type shellwatchSwExecEvent struct {
@@ -50,6 +83,12 @@ type shellwatchSwExecEvent struct {
 	Filename [256]int8
 	ExeName  [64]int8
 	Args     [512]int8
+}
+
+type shellwatchSwExecNote struct {
+	_       structs.HostLayout
+	Cred    uint64
+	Program shellwatchSwProgram
 }
 
 type shellwatchSwExitEvent struct {
@@ -99,6 +138,15 @@ type shellwatchSwProcKey struct {
 	Pad     uint32
 }
 
+type shellwatchSwProgram struct {
+	_      structs.HostLayout
+	File   shellwatchSwFileId
+	Owner  uint32
+	Mode   uint32
+	RunsAs uint32
+	Pad    uint32
+}
+
 type shellwatchSwSnapshotRecord struct {
 	_    structs.HostLayout
 	TsNs uint64
@@ -141,17 +189,22 @@ type shellwatchSwTask struct {
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
 	shellwatchMapSwEvents               = "sw_events"
+	shellwatchMapSwExecNotes            = "sw_exec_notes"
 	shellwatchMapSwLost                 = "sw_lost"
 	shellwatchMapSwWantedFiles          = "sw_wanted_files"
 	shellwatchMapSwWantedProcs          = "sw_wanted_procs"
 	shellwatchProgSwCgroupMkdir         = "sw_cgroup_mkdir"
 	shellwatchProgSwCgroupRmdir         = "sw_cgroup_rmdir"
+	shellwatchProgSwCreds               = "sw_creds"
 	shellwatchProgSwExec                = "sw_exec"
+	shellwatchProgSwExecCreds           = "sw_exec_creds"
 	shellwatchProgSwExit                = "sw_exit"
 	shellwatchProgSwFork                = "sw_fork"
 	shellwatchProgSwHolders             = "sw_holders"
 	shellwatchProgSwSnapshot            = "sw_snapshot"
 	shellwatchVarSwUnusedCgroupEvent    = "sw_unused_cgroup_event"
+	shellwatchVarSwUnusedCred           = "sw_unused_cred"
+	shellwatchVarSwUnusedCredsEvent     = "sw_unused_creds_event"
 	shellwatchVarSwUnusedEventHdr       = "sw_unused_event_hdr"
 	shellwatchVarSwUnusedEventKind      = "sw_unused_event_kind"
 	shellwatchVarSwUnusedExecEvent      = "sw_unused_exec_event"
@@ -160,6 +213,7 @@ const (
 	shellwatchVarSwUnusedForkEvent      = "sw_unused_fork_event"
 	shellwatchVarSwUnusedHolding        = "sw_unused_holding"
 	shellwatchVarSwUnusedProcKey        = "sw_unused_proc_key"
+	shellwatchVarSwUnusedProgram        = "sw_unused_program"
 	shellwatchVarSwUnusedSnapshotRecord = "sw_unused_snapshot_record"
 	shellwatchVarSwUnusedTask           = "sw_unused_task"
 )
@@ -208,7 +262,9 @@ type shellwatchSpecs struct {
 type shellwatchProgramSpecs struct {
 	SwCgroupMkdir *ebpf.ProgramSpec `ebpf:"sw_cgroup_mkdir"`
 	SwCgroupRmdir *ebpf.ProgramSpec `ebpf:"sw_cgroup_rmdir"`
+	SwCreds       *ebpf.ProgramSpec `ebpf:"sw_creds"`
 	SwExec        *ebpf.ProgramSpec `ebpf:"sw_exec"`
+	SwExecCreds   *ebpf.ProgramSpec `ebpf:"sw_exec_creds"`
 	SwExit        *ebpf.ProgramSpec `ebpf:"sw_exit"`
 	SwFork        *ebpf.ProgramSpec `ebpf:"sw_fork"`
 	SwHolders     *ebpf.ProgramSpec `ebpf:"sw_holders"`
@@ -220,6 +276,7 @@ type shellwatchProgramSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchMapSpecs struct {
 	SwEvents      *ebpf.MapSpec `ebpf:"sw_events"`
+	SwExecNotes   *ebpf.MapSpec `ebpf:"sw_exec_notes"`
 	SwLost        *ebpf.MapSpec `ebpf:"sw_lost"`
 	SwWantedFiles *ebpf.MapSpec `ebpf:"sw_wanted_files"`
 	SwWantedProcs *ebpf.MapSpec `ebpf:"sw_wanted_procs"`
@@ -230,6 +287,8 @@ type shellwatchMapSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchVariableSpecs struct {
 	SwUnusedCgroupEvent    *ebpf.VariableSpec `ebpf:"sw_unused_cgroup_event"`
+	SwUnusedCred           *ebpf.VariableSpec `ebpf:"sw_unused_cred"`
+	SwUnusedCredsEvent     *ebpf.VariableSpec `ebpf:"sw_unused_creds_event"`
 	SwUnusedEventHdr       *ebpf.VariableSpec `ebpf:"sw_unused_event_hdr"`
 	SwUnusedEventKind      *ebpf.VariableSpec `ebpf:"sw_unused_event_kind"`
 	SwUnusedExecEvent      *ebpf.VariableSpec `ebpf:"sw_unused_exec_event"`
@@ -238,6 +297,7 @@ type shellwatchVariableSpecs struct {
 	SwUnusedForkEvent      *ebpf.VariableSpec `ebpf:"sw_unused_fork_event"`
 	SwUnusedHolding        *ebpf.VariableSpec `ebpf:"sw_unused_holding"`
 	SwUnusedProcKey        *ebpf.VariableSpec `ebpf:"sw_unused_proc_key"`
+	SwUnusedProgram        *ebpf.VariableSpec `ebpf:"sw_unused_program"`
 	SwUnusedSnapshotRecord *ebpf.VariableSpec `ebpf:"sw_unused_snapshot_record"`
 	SwUnusedTask           *ebpf.VariableSpec `ebpf:"sw_unused_task"`
 }
@@ -263,6 +323,7 @@ func (o *shellwatchObjects) Close() error {
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchMaps struct {
 	SwEvents      *ebpf.Map `ebpf:"sw_events"`
+	SwExecNotes   *ebpf.Map `ebpf:"sw_exec_notes"`
 	SwLost        *ebpf.Map `ebpf:"sw_lost"`
 	SwWantedFiles *ebpf.Map `ebpf:"sw_wanted_files"`
 	SwWantedProcs *ebpf.Map `ebpf:"sw_wanted_procs"`
@@ -271,6 +332,7 @@ type shellwatchMaps struct {
 func (m *shellwatchMaps) Close() error {
 	return _ShellwatchClose(
 		m.SwEvents,
+		m.SwExecNotes,
 		m.SwLost,
 		m.SwWantedFiles,
 		m.SwWantedProcs,
@@ -282,6 +344,8 @@ func (m *shellwatchMaps) Close() error {
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchVariables struct {
 	SwUnusedCgroupEvent    *ebpf.Variable `ebpf:"sw_unused_cgroup_event"`
+	SwUnusedCred           *ebpf.Variable `ebpf:"sw_unused_cred"`
+	SwUnusedCredsEvent     *ebpf.Variable `ebpf:"sw_unused_creds_event"`
 	SwUnusedEventHdr       *ebpf.Variable `ebpf:"sw_unused_event_hdr"`
 	SwUnusedEventKind      *ebpf.Variable `ebpf:"sw_unused_event_kind"`
 	SwUnusedExecEvent      *ebpf.Variable `ebpf:"sw_unused_exec_event"`
@@ -290,6 +354,7 @@ type shellwatchVariables struct {
 	SwUnusedForkEvent      *ebpf.Variable `ebpf:"sw_unused_fork_event"`
 	SwUnusedHolding        *ebpf.Variable `ebpf:"sw_unused_holding"`
 	SwUnusedProcKey        *ebpf.Variable `ebpf:"sw_unused_proc_key"`
+	SwUnusedProgram        *ebpf.Variable `ebpf:"sw_unused_program"`
 	SwUnusedSnapshotRecord *ebpf.Variable `ebpf:"sw_unused_snapshot_record"`
 	SwUnusedTask           *ebpf.Variable `ebpf:"sw_unused_task"`
 }
@@ -300,7 +365,9 @@ type shellwatchVariables struct {
 type shellwatchPrograms struct {
 	SwCgroupMkdir *ebpf.Program `ebpf:"sw_cgroup_mkdir"`
 	SwCgroupRmdir *ebpf.Program `ebpf:"sw_cgroup_rmdir"`
+	SwCreds       *ebpf.Program `ebpf:"sw_creds"`
 	SwExec        *ebpf.Program `ebpf:"sw_exec"`
+	SwExecCreds   *ebpf.Program `ebpf:"sw_exec_creds"`
 	SwExit        *ebpf.Program `ebpf:"sw_exit"`
 	SwFork        *ebpf.Program `ebpf:"sw_fork"`
 	SwHolders     *ebpf.Program `ebpf:"sw_holders"`
@@ -311,7 +378,9 @@ func (p *shellwatchPrograms) Close() error {
 	return _ShellwatchClose(
 		p.SwCgroupMkdir,
 		p.SwCgroupRmdir,
+		p.SwCreds,
 		p.SwExec,
+		p.SwExecCreds,
 		p.SwExit,
 		p.SwFork,
 		p.SwHolders,

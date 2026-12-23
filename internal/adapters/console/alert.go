@@ -41,6 +41,9 @@ func (c *Writer) Alert(a detect.Alert) error {
 		b.WriteString(" peer=" + end(a.Peer))
 	}
 	b.WriteString(relays(a.Relays))
+	if a.Creds != nil {
+		b.WriteString(change(a.Creds))
+	}
 	if len(a.Lineage) > 0 {
 		names := make([]string, len(a.Lineage))
 		for i := range a.Lineage {

@@ -85,9 +85,34 @@ func (d *decoder) exceptions(tb testing.TB) *Exceptions {
 	)
 }
 
-// event returns a fork, exec, exit or snapshot, at times without its payload.
+// cred returns a set of credentials, root or not, with or without
+// capabilities, in the initial user namespace or below it.
+func (d *decoder) cred() domain.Cred {
+	ids := []uint32{0, 1000, 1001}
+	sets := []domain.CapSet{0, setUID, 0x7f, every}
+	return domain.Cred{
+		UID: ids[d.next(len(ids))], EUID: ids[d.next(len(ids))],
+		SUID: ids[d.next(len(ids))], FSUID: ids[d.next(len(ids))],
+		Effective: sets[d.next(len(sets))], Permitted: sets[d.next(len(sets))],
+		UserNSLevel: uint32(d.next(3)), MapsRoot: d.next(2) == 0, //nolint:gosec // small numbers
+	}
+}
+
+// creds returns a change of the credentials of a process.
+func (d *decoder) creds() *domain.Creds {
+	modes := []uint32{trustedMode, setUIDMode}
+	runsAs := []uint32{0, 1000}
+	return &domain.Creds{
+		Process: d.process(), Old: d.cred(), New: d.cred(), InExec: d.next(2) == 1,
+		Program:        domain.Program{File: d.file(), Mode: modes[d.next(len(modes))], RunsAs: runsAs[d.next(len(runsAs))]},
+		ProgramUnknown: d.next(8) == 1,
+	}
+}
+
+// event returns a fork, exec, exit, snapshot or change of credentials, at times
+// without its payload.
 func (d *decoder) event() domain.Event {
-	kinds := []domain.Kind{domain.KindFork, domain.KindExec, domain.KindExit, domain.KindSnapshot}
+	kinds := []domain.Kind{domain.KindFork, domain.KindExec, domain.KindExit, domain.KindSnapshot, domain.KindCreds}
 	ev := domain.Event{Kind: kinds[d.next(len(kinds))]}
 	if d.next(32) == 1 {
 		return ev
@@ -102,6 +127,8 @@ func (d *decoder) event() domain.Event {
 		ev.Exit = &domain.Exit{Proc: d.key()}
 	case domain.KindSnapshot:
 		ev.Snapshot = &domain.Snapshot{Process: d.process(), ExePath: paths[d.next(len(paths))]}
+	case domain.KindCreds:
+		ev.Creds = d.creds()
 	}
 	return ev
 }

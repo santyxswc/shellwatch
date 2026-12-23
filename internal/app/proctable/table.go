@@ -218,6 +218,10 @@ func (t *Table) Apply(ev domain.Event) {
 	case ev.Kind == domain.KindLoss && ev.Loss != nil:
 		t.stats.Losses++
 		t.stats.LastLossNs = ev.BootNs
+	case ev.Kind == domain.KindCreds && ev.Creds != nil && !ev.Creds.Key.IsZero():
+		t.creds(ev.Creds)
+	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
+		// An answer about who holds what says nothing about who exists.
 	default:
 		t.stats.Malformed++
 	}
@@ -291,6 +295,15 @@ func (t *Table) fork(f *domain.Fork) {
 		n.exeName = creator.exeName
 	}
 	t.insert(n)
+}
+
+// creds notes who a process became. The event is taken before the change,
+// which cannot fail from there on, so the new ids are those of the process
+// from now on.
+func (t *Table) creds(c *domain.Creds) {
+	if n := t.nodes[c.Key]; n != nil && !n.exited {
+		n.proc.UID, n.proc.EUID = c.New.UID, c.New.EUID
+	}
 }
 
 func (t *Table) snapshot(s *domain.Snapshot) {

@@ -26,6 +26,7 @@ enum sw_event_kind {
 	SW_EVENT_EXIT = 3,
 	SW_EVENT_CGROUP_MKDIR = 4,
 	SW_EVENT_CGROUP_RMDIR = 5,
+	SW_EVENT_CREDS = 6,
 	SW_EVENT_KIND_MAX,
 };
 
@@ -38,6 +39,13 @@ enum sw_event_kind {
 
 /* Bits of sw_cgroup_event.flags. */
 #define SW_CGROUP_PATH_TRUNCATED (1U << 0)
+
+/* Bits of sw_cred.flags. */
+#define SW_CRED_MAPS_ROOT (1U << 0) /* the root of the machine has an id in the namespace */
+
+/* Bits of sw_creds_event.flags. */
+#define SW_CREDS_IN_EXECVE	 (1U << 0) /* they are the ones an execution prepared */
+#define SW_CREDS_PROGRAM_UNKNOWN (1U << 1) /* of a program that could not be noted down */
 
 /*
  * Identity of a process. The kernel reuses pids, so a pid alone cannot key anything that outlives
@@ -140,6 +148,58 @@ struct sw_cgroup_event {
 	__u32 flags;
 	__u32 _pad;
 	char path[SW_CGROUP_PATH_LEN]; /* from the root of the hierarchy; empty when removed */
+};
+
+/*
+ * The credentials of a task: who it is and what it may do. The ids are those of the initial user
+ * namespace, where 0 is the root of the machine. The capabilities are of the user namespace the
+ * credentials belong to.
+ */
+struct sw_cred {
+	__u32 uid; /* real, effective, saved and filesystem user ids */
+	__u32 euid;
+	__u32 suid;
+	__u32 fsuid;
+	__u32 gid; /* and the same four for the group */
+	__u32 egid;
+	__u32 sgid;
+	__u32 fsgid;
+	__u64 cap_effective; /* the sets of capabilities, one bit each */
+	__u64 cap_permitted;
+	__u64 cap_inheritable;
+	__u64 cap_bounding;
+	__u64 cap_ambient;
+	__u32 userns;	    /* inode number of the user namespace */
+	__u32 userns_level; /* how deep that namespace is; zero for the initial one */
+	__u32 flags;
+	__u32 _pad;
+};
+
+/*
+ * The program an execution takes privileges from. It is not always the image: for a format
+ * registered with binfmt_misc the image is an interpreter, and the privileges can be those of the
+ * file it was given.
+ */
+struct sw_program {
+	struct sw_file_id file;
+	__u32 owner;   /* uid that owns it, as the file system has it */
+	__u32 mode;    /* its mode bits */
+	__u32 runs_as; /* effective uid the kernel gave the execution on account of this file */
+	__u32 _pad;
+};
+
+/*
+ * A task was given credentials that hold more than the ones it had. Sent from the one function
+ * the kernel changes credentials through, before the change, with both sets.
+ */
+struct sw_creds_event {
+	struct sw_event_hdr hdr;
+	struct sw_task task;
+	struct sw_cred before;
+	struct sw_cred after;
+	struct sw_program program; /* all zero outside an execution */
+	__u32 flags;
+	__u32 _pad;
 };
 
 /*

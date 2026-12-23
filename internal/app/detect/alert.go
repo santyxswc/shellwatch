@@ -59,6 +59,11 @@ const DirectShell Rule = "R1"
 // and what it writes lead to a process that holds a network connection.
 const RelayedShell Rule = "R2"
 
+// UnearnedPrivilege is the detection of a process that became root, or took
+// capabilities, with nothing in its old credentials that allowed it: no path
+// the kernel itself gives to them.
+const UnearnedPrivilege Rule = "P1"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -84,6 +89,12 @@ func (r Rule) Info() RuleInfo {
 			Name:       "relayed-shell",
 			Summary:    "A shell reads its commands from a pipe or a terminal, and both its input and its output lead to a process that holds a network connection.",
 			Techniques: []string{"T1059.004"},
+		}
+	case UnearnedPrivilege:
+		return RuleInfo{
+			Name:       "unearned-privilege",
+			Summary:    "A process became root, or took capabilities, that its old credentials did not allow it to take.",
+			Techniques: []string{"T1068"},
 		}
 	default:
 		return RuleInfo{}
@@ -181,6 +192,9 @@ type Alert struct {
 	Args     []string
 	ExeName  string
 	ExePath  string
+	// Creds is the change of credentials the alert is about, for a rule that
+	// reads one. It is nil for the others.
+	Creds *domain.Creds
 	// Lineage is the subject and then the processes it descends from, as far
 	// as they are known. Complete says whether it reaches the first process of
 	// the machine.

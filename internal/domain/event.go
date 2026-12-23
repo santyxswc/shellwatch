@@ -66,6 +66,9 @@ const (
 	KindLoss
 	// KindHoldings is the answer to a Question: who held what at one instant.
 	KindHoldings
+	// KindCreds is a process that was given credentials that hold more than
+	// the ones it had.
+	KindCreds
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -78,6 +81,7 @@ var kindNames = map[Kind]string{
 	KindCgroupGone: "cgroup_gone",
 	KindLoss:       "loss",
 	KindHoldings:   "holdings",
+	KindCreds:      "creds",
 }
 
 // String returns the name used in logs and recordings.
@@ -116,6 +120,7 @@ type Event struct {
 	CgroupGone *CgroupGone
 	Loss       *Loss
 	Holdings   *Holdings
+	Creds      *Creds
 }
 
 // Process is what the kernel knows about a process at the instant of an

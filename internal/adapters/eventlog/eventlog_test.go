@@ -24,7 +24,7 @@ import (
 const closedStdio = `"stdio":[null,null,null]`
 
 // validLine is a complete recorded event.
-const validLine = `{"v":5,"kind":"exec","boot_ns":1,"time":"2026-01-02T03:04:05Z",` +
+const validLine = `{"v":6,"kind":"exec","boot_ns":1,"time":"2026-01-02T03:04:05Z",` +
 	`"exec":{"proc":{"pid":2,"start_ns":3},"parent":{"pid":4,"start_ns":5},"uid":6,"euid":7,"comm":"ls",` +
 	`"exe":{"dev":8,"ino":9,"owner":0,"mode":33261},"cgroup_id":10,"mnt_ns":11,"pid_ns":12,` + closedStdio + `,` +
 	`"filename":"/bin/ls","args":["ls","-l"]}}`
@@ -152,6 +152,35 @@ func lossEvent(lost map[domain.Kind]uint64) domain.Event {
 	return ev
 }
 
+// credsEvent returns a change of credentials with every field set.
+func credsEvent() domain.Event {
+	ev := event(domain.KindCreds)
+	ev.Creds = &domain.Creds{
+		Process: process("su"),
+		Old: domain.Cred{
+			UID: 1, EUID: 2, SUID: 3, FSUID: 4, GID: 5, EGID: 6, SGID: 7, FSGID: 8,
+			Effective: 9, Permitted: 10, Inheritable: 11, Bounding: 12, Ambient: 13,
+			UserNS: 14, UserNSLevel: 15, MapsRoot: true,
+		},
+		New: domain.Cred{
+			UID: 21, EUID: 22, SUID: 23, FSUID: 24, GID: 25, EGID: 26, SGID: 27, FSGID: 28,
+			Effective: ^domain.CapSet(0), Permitted: 30, Inheritable: 31, Bounding: 32, Ambient: 33,
+			UserNS: 34, UserNSLevel: 35, MapsRoot: true,
+		},
+		InExec:  true,
+		Program: domain.Program{File: domain.FileID{Dev: 41, Ino: 42}, Owner: 43, Mode: 44, RunsAs: 45},
+	}
+	return ev
+}
+
+// unnotedCredsEvent returns the change of an execution whose program the kernel
+// could not note down.
+func unnotedCredsEvent() domain.Event {
+	ev := credsEvent()
+	ev.Creds.Program, ev.Creds.ProgramUnknown = domain.Program{}, true
+	return ev
+}
+
 // readAll reads every event of a recording.
 func readAll(data []byte) ([]domain.Event, error) {
 	r := NewReader(bytes.NewReader(data))
@@ -197,8 +226,14 @@ func TestRoundTrip(t *testing.T) {
 	linked.Exec.ExeName = "bash"
 	strange := execEvent("worker", "/tmp/worker")
 	strange.Exec.ExeName = notUTF8
+	plainCreds := event(domain.KindCreds)
+	plainCreds.Creds = &domain.Creds{Process: process("su")}
 	hostileName := execEvent("worker", "/tmp/worker")
 	hostileName.Exec.ExeName = hostile
+	noProgram := credsEvent()
+	noProgram.Creds.InExec, noProgram.Creds.Program = false, domain.Program{}
+	runsAsOnly := credsEvent()
+	runsAsOnly.Creds.Program = domain.Program{RunsAs: 1000}
 
 	tests := []struct {
 		name     string
@@ -261,6 +296,24 @@ func TestRoundTrip(t *testing.T) {
 		{name: "hostile cgroup", ev: cgroupEvent(hostile)},
 		{name: "cgroup that is not UTF-8", ev: cgroupEvent(notUTF8), contains: []string{`"path":{"b64":`}},
 		{name: "cgroup gone", ev: cgroupGoneEvent()},
+		{
+			name: "creds with every field", ev: credsEvent(),
+			contains: []string{`"userns_level":15,"maps_root":true`, `"in_exec":true`, `"cap_effective":18446744073709551615`},
+		},
+		{
+			name: "creds with nothing optional", ev: plainCreds,
+			contains: []string{`"old":{"uid":0,"euid":0,`, `"cap_ambient":0,"userns":0},"new":{`},
+		},
+		{name: "creds with no program", ev: noProgram, contains: []string{`"maps_root":true}}}`}},
+		{
+			name: "creds of an unknown program", ev: unnotedCredsEvent(),
+			contains: []string{`"in_exec":true,"program_unknown":true}}`},
+		},
+		{
+			name: "creds with a program that says one thing", ev: runsAsOnly,
+			contains: []string{`"program":{"dev":0,"ino":0,"owner":0,"mode":0,"runs_as":1000}`},
+		},
+		{name: "creds with descriptors", ev: withStdio(credsEvent(), ttyFD, pipeFD, tcp4FD)},
 		{
 			name: "loss",
 			ev: lossEvent(map[domain.Kind]uint64{
@@ -335,6 +388,7 @@ func TestWriterErrors(t *testing.T) {
 		{name: "fork without payload", ev: event(domain.KindFork), is: errNoPayload},
 		{name: "exit without payload", ev: event(domain.KindExit), is: errNoPayload},
 		{name: "snapshot without payload", ev: event(domain.KindSnapshot), is: errNoPayload},
+		{name: "creds without payload", ev: event(domain.KindCreds), is: errNoPayload},
 		{name: "cgroup without payload", ev: event(domain.KindCgroup), is: errNoPayload},
 		{name: "cgroup_gone without payload", ev: event(domain.KindCgroupGone), is: errNoPayload},
 		{name: "loss without payload", ev: event(domain.KindLoss), is: errNoPayload},
@@ -414,7 +468,7 @@ func TestReaderRejects(t *testing.T) {
 		return strings.Replace(validLine, old, repl, 1)
 	}
 	line := func(kind, payloads string) string {
-		return `{"v":5,"kind":"` + kind + `","boot_ns":1,"time":"2026-01-02T03:04:05Z"` + payloads + `}`
+		return `{"v":6,"kind":"` + kind + `","boot_ns":1,"time":"2026-01-02T03:04:05Z"` + payloads + `}`
 	}
 	stdio := func(elements string) string {
 		return replace(closedStdio, `"stdio":[`+elements+`]`)
@@ -435,7 +489,7 @@ func TestReaderRejects(t *testing.T) {
 		line string
 		want string
 	}{
-		{name: "unknown field", line: replace(`"v":5`, `"v":5,"extra":true`), want: "unknown field"},
+		{name: "unknown field", line: replace(`"v":6`, `"v":6,"extra":true`), want: "unknown field"},
 		{name: "unknown field in exec", line: replace(`"uid":6`, `"uid":6,"gid":0`), want: "unknown field"},
 		{name: "unknown field in text", line: replace(`"comm":"ls"`, `"comm":{"b64":"","x":1}`), want: "unknown field"},
 		{name: "bad base64", line: replace(`"comm":"ls"`, `"comm":{"b64":"!!"}`), want: "decode b64"},
@@ -450,7 +504,7 @@ func TestReaderRejects(t *testing.T) {
 		},
 		{
 			name: "version 2 line",
-			line: strings.Replace(replace(`"v":5`, `"v":2`), closedStdio+`,`, ``, 1),
+			line: strings.Replace(replace(`"v":6`, `"v":2`), closedStdio+`,`, ``, 1),
 			want: "version 2 is not supported",
 		},
 		{
@@ -460,9 +514,10 @@ func TestReaderRejects(t *testing.T) {
 				`"exe":{"dev":8,"ino":9},"cgroup_id":10,"mnt_ns":11,"pid_ns":12,` + closedStdio + `}}`,
 			want: "version 3 is not supported",
 		},
-		{name: "later version", line: replace(`"v":5`, `"v":6`), want: "version 6 is not supported"},
-		{name: "version before answers were recorded", line: replace(`"v":5`, `"v":4`), want: "version 4 is not supported"},
-		{name: "missing version", line: replace(`"v":5,`, ``), want: "version 0 is not supported"},
+		{name: "later version", line: replace(`"v":6`, `"v":7`), want: "version 7 is not supported"},
+		{name: "version before credentials were recorded", line: replace(`"v":6`, `"v":5`), want: "version 5 is not supported"},
+		{name: "version before answers were recorded", line: replace(`"v":6`, `"v":4`), want: "version 4 is not supported"},
+		{name: "missing version", line: replace(`"v":6,`, ``), want: "version 0 is not supported"},
 		{name: "owner where version 3 had it", line: replace(`"-l"]`, `"-l"],"exe_owner":0`), want: `unknown field "exe_owner"`},
 		{name: "mode where version 3 had it", line: replace(`"-l"]`, `"-l"],"exe_mode":33261`), want: `unknown field "exe_mode"`},
 		{name: "unknown field in the executable", line: replace(`"ino":9`, `"ino":9,"gid":0`), want: "unknown field"},
@@ -563,7 +618,23 @@ func TestReaderRejects(t *testing.T) {
 				`"fs":1397703499,"flags":2,"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"nowhere"}}}]}`),
 			want: "socket address",
 		},
-		{name: "space between tokens", line: replace(`"v":5`, `"v": 5`), want: "not in canonical form"},
+		{name: "creds without their object", line: line("creds", ""), want: `creds event without its "creds" object`},
+		{
+			name: "unknown field in old credentials",
+			line: line("creds", `,"creds":{"old":{"uid":0,"keyring":1}}`),
+			want: `unknown field "keyring"`,
+		},
+		{
+			name: "unknown field in new credentials",
+			line: line("creds", `,"creds":{"new":{"securebits":1}}`),
+			want: `unknown field "securebits"`,
+		},
+		{
+			name: "unknown field in the program",
+			line: line("creds", `,"creds":{"program":{"dev":1,"path":"/bin/su"}}`),
+			want: `unknown field "path"`,
+		},
+		{name: "space between tokens", line: replace(`"v":6`, `"v": 6`), want: "not in canonical form"},
 		{name: "time with an offset", line: replace(`05Z`, `05+00:00`), want: "not in canonical form"},
 		{name: "time with trailing zeros", line: replace(`05Z`, `05.100Z`), want: "not in canonical form"},
 		{name: "time that cannot be written in UTC", line: replace(`2026-01-02T03:04:05Z`, `0000-01-01T00:00:00+01:00`), want: "not in canonical form"},
@@ -642,7 +713,7 @@ func pinned() []struct {
 		{
 			name: "exec",
 			ev:   exec,
-			line: `{"v":5,"kind":"exec",` + head + `"exec":{` + who + `"comm":"a\tb\n\u0000\u007f",` + where + `,` +
+			line: `{"v":6,"kind":"exec",` + head + `"exec":{` + who + `"comm":"a\tb\n\u0000\u007f",` + where + `,` +
 				`"stdio":[` +
 				`{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,` +
 				`"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"10.0.0.5:51000","remote":"192.0.2.1:4444"}},` +
@@ -655,19 +726,19 @@ func pinned() []struct {
 		{
 			name: "fork",
 			ev:   fork,
-			line: `{"v":5,"kind":"fork",` + head + `"fork":{` + who + `"comm":"kworker",` +
+			line: `{"v":6,"kind":"fork",` + head + `"fork":{` + who + `"comm":"kworker",` +
 				exeWithOwner + `,"kernel_thread":true,"cgroup_id":77,"mnt_ns":4026531841,"pid_ns":4026531836,` +
 				closedStdio + `}}`,
 		},
 		{
 			name: "exit",
 			ev:   exitEvent(),
-			line: `{"v":5,"kind":"exit",` + head + `"exit":{"proc":{"pid":42,"start_ns":1000},"code":777}}`,
+			line: `{"v":6,"kind":"exit",` + head + `"exit":{"proc":{"pid":42,"start_ns":1000},"code":777}}`,
 		},
 		{
 			name: "snapshot",
 			ev:   snapshot,
-			line: `{"v":5,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"init",` + where + `,` +
+			line: `{"v":6,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"init",` + where + `,` +
 				`"stdio":[` +
 				`{"dev":24,"ino":6,"mode":8592,"rdev":142606636,"fs":7377,"flags":2},` +
 				`{"dev":13,"ino":70,"mode":4480,"fs":1346981957,"flags":0},` +
@@ -677,40 +748,64 @@ func pinned() []struct {
 		{
 			name: "snapshot with arguments",
 			ev:   withArgs,
-			line: `{"v":5,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"sh",` + where + `,` +
+			line: `{"v":6,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"sh",` + where + `,` +
 				closedStdio + `,"exe_path":"/bin/sh","args":["sh","",{"b64":"//4="}]}}`,
 		},
 		{
 			name: "snapshot with arguments that were cut",
 			ev:   cutArgs,
-			line: `{"v":5,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"sh",` + where + `,` +
+			line: `{"v":6,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"sh",` + where + `,` +
 				closedStdio + `,"exe_path":"/bin/sh","args":["sh","-"],"args_truncated":true}}`,
 		},
 		{
 			name: "cgroup",
 			ev:   cgroup,
-			line: `{"v":5,"kind":"cgroup",` + head +
+			line: `{"v":6,"kind":"cgroup",` + head +
 				`"cgroup":{"id":5150,"path":"/a\n","path_truncated":true,"existing":true}}`,
 		},
 		{
 			name: "cgroup_gone",
 			ev:   cgroupGoneEvent(),
-			line: `{"v":5,"kind":"cgroup_gone",` + head + `"cgroup_gone":{"id":5150}}`,
+			line: `{"v":6,"kind":"cgroup_gone",` + head + `"cgroup_gone":{"id":5150}}`,
 		},
 		{
 			name: "holdings",
 			ev:   asked,
-			line: `{"v":5,"kind":"holdings",` + head + `"holdings":{"files":[{"dev":13,"ino":70}],"procs":[{"pid":42,"start_ns":1000}],"held":[{"proc":{"pid":42,"start_ns":1000},"fd":0,"file":{"dev":13,"ino":70,"mode":4480,"fs":1346981957,"flags":0}},{"proc":{"pid":43,"start_ns":2000},"fd":5,"file":{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":1,"type":1,"state":1}},"peer":{"dev":9,"ino":77}},{"proc":{"pid":43,"start_ns":2000},"fd":7,"file":{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"10.0.0.5:51000","remote":"192.0.2.1:4444"}}}],"truncated":true}}`,
+			line: `{"v":6,"kind":"holdings",` + head + `"holdings":{"files":[{"dev":13,"ino":70}],"procs":[{"pid":42,"start_ns":1000}],"held":[{"proc":{"pid":42,"start_ns":1000},"fd":0,"file":{"dev":13,"ino":70,"mode":4480,"fs":1346981957,"flags":0}},{"proc":{"pid":43,"start_ns":2000},"fd":5,"file":{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":1,"type":1,"state":1}},"peer":{"dev":9,"ino":77}},{"proc":{"pid":43,"start_ns":2000},"fd":7,"file":{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"10.0.0.5:51000","remote":"192.0.2.1:4444"}}}],"truncated":true}}`,
 		},
 		{
 			name: "holdings of a question about nothing",
 			ev:   calledBack,
-			line: `{"v":5,"kind":"holdings",` + head + `"holdings":{}}`,
+			line: `{"v":6,"kind":"holdings",` + head + `"holdings":{}}`,
+		},
+		{
+			name: "creds",
+			ev:   credsEvent(),
+			line: `{"v":6,"kind":"creds",` + head + `"creds":{` + who + `"comm":"su",` + where + `,` + closedStdio + `,` +
+				`"old":{"uid":1,"euid":2,"suid":3,"fsuid":4,"gid":5,"egid":6,"sgid":7,"fsgid":8,` +
+				`"cap_effective":9,"cap_permitted":10,"cap_inheritable":11,"cap_bounding":12,"cap_ambient":13,` +
+				`"userns":14,"userns_level":15,"maps_root":true},` +
+				`"new":{"uid":21,"euid":22,"suid":23,"fsuid":24,"gid":25,"egid":26,"sgid":27,"fsgid":28,` +
+				`"cap_effective":18446744073709551615,"cap_permitted":30,"cap_inheritable":31,"cap_bounding":32,` +
+				`"cap_ambient":33,"userns":34,"userns_level":35,"maps_root":true},` +
+				`"in_exec":true,"program":{"dev":41,"ino":42,"owner":43,"mode":44,"runs_as":45}}}`,
+		},
+		{
+			name: "creds of an unknown program",
+			ev:   unnotedCredsEvent(),
+			line: `{"v":6,"kind":"creds",` + head + `"creds":{` + who + `"comm":"su",` + where + `,` + closedStdio + `,` +
+				`"old":{"uid":1,"euid":2,"suid":3,"fsuid":4,"gid":5,"egid":6,"sgid":7,"fsgid":8,` +
+				`"cap_effective":9,"cap_permitted":10,"cap_inheritable":11,"cap_bounding":12,"cap_ambient":13,` +
+				`"userns":14,"userns_level":15,"maps_root":true},` +
+				`"new":{"uid":21,"euid":22,"suid":23,"fsuid":24,"gid":25,"egid":26,"sgid":27,"fsgid":28,` +
+				`"cap_effective":18446744073709551615,"cap_permitted":30,"cap_inheritable":31,"cap_bounding":32,` +
+				`"cap_ambient":33,"userns":34,"userns_level":35,"maps_root":true},` +
+				`"in_exec":true,"program_unknown":true}}`,
 		},
 		{
 			name: "loss",
 			ev:   loss,
-			line: `{"v":5,"kind":"loss",` + head + `"loss":{"cgroup":3,"cgroup_gone":4,"exec":1,"exit":5,"fork":2}}`,
+			line: `{"v":6,"kind":"loss",` + head + `"loss":{"cgroup":3,"cgroup_gone":4,"exec":1,"exit":5,"fork":2}}`,
 		},
 	}
 }
