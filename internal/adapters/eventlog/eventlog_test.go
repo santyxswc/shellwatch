@@ -110,6 +110,13 @@ func execEvent(comm, filename string, args ...string) domain.Event {
 	return ev
 }
 
+// helperExecEvent returns the execution of a program that the kernel started by itself.
+func helperExecEvent() domain.Event {
+	ev := execEvent("x", "/sbin/x", "x")
+	ev.Exec.Helper = true
+	return ev
+}
+
 // forkEvent returns a fork event.
 func forkEvent(comm string) domain.Event {
 	ev := event(domain.KindFork)
@@ -167,8 +174,12 @@ func credsEvent() domain.Event {
 			Effective: ^domain.CapSet(0), Permitted: 30, Inheritable: 31, Bounding: 32, Ambient: 33,
 			UserNS: 34, UserNSLevel: 35, MapsRoot: true,
 		},
-		InExec:  true,
-		Program: domain.Program{File: domain.FileID{Dev: 41, Ino: 42}, Owner: 43, Mode: 44, RunsAs: 45},
+		InExec: true,
+		Program: domain.Program{
+			File: domain.FileID{Dev: 41, Ino: 42}, Owner: 43, Group: 46, Mode: 44, RunsAs: 45,
+			DirOwner: 47, DirGroup: 48, DirMode: 49,
+		},
+		ProgramPath: "usr/bin/su", ProgramPathTruncated: true,
 	}
 	return ev
 }
@@ -178,6 +189,7 @@ func credsEvent() domain.Event {
 func unnotedCredsEvent() domain.Event {
 	ev := credsEvent()
 	ev.Creds.Program, ev.Creds.ProgramUnknown = domain.Program{}, true
+	ev.Creds.ProgramPath, ev.Creds.ProgramPathTruncated = "", false
 	return ev
 }
 
@@ -186,6 +198,7 @@ func unnotedCredsEvent() domain.Event {
 func foundCredsEvent(inPlace bool) domain.Event {
 	ev := credsEvent()
 	ev.Creds.InExec, ev.Creds.Program = false, domain.Program{}
+	ev.Creds.ProgramPath, ev.Creds.ProgramPathTruncated = "", false
 	ev.Creds.Found, ev.Creds.InPlace = true, inPlace
 	return ev
 }
@@ -206,8 +219,11 @@ func codeEvent() domain.Event {
 		File:    domain.FileID{Dev: 51, Ino: 52},
 		Owner:   53, Group: 60, Mode: 54,
 		Path: "tmp/evil.so", PathTruncated: true,
-		Giver:    domain.Program{File: domain.FileID{Dev: 55, Ino: 56}, Owner: 57, Mode: 58, RunsAs: 59},
-		Executed: true, InExec: true,
+		Giver: domain.Program{
+			File: domain.FileID{Dev: 55, Ino: 56}, Owner: 57, Group: 61, Mode: 58, RunsAs: 59,
+			DirOwner: 62, DirGroup: 63, DirMode: 64,
+		},
+		Helper: true, Executed: true, InExec: true,
 	}
 	return ev
 }
@@ -223,6 +239,13 @@ func plainCodeEvent(path string) domain.Event {
 func executedCodeEvent() domain.Event {
 	ev := codeEvent()
 	ev.Code.InExec = false
+	return ev
+}
+
+// helpersEvent returns what the kernel is set up to start.
+func helpersEvent(paths ...string) domain.Event {
+	ev := event(domain.KindHelpers)
+	ev.Helpers = &domain.Helpers{Paths: append([]string{}, paths...)}
 	return ev
 }
 
@@ -277,8 +300,12 @@ func TestRoundTrip(t *testing.T) {
 	hostileName.Exec.ExeName = hostile
 	noProgram := credsEvent()
 	noProgram.Creds.InExec, noProgram.Creds.Program = false, domain.Program{}
+	noProgram.Creds.ProgramPath, noProgram.Creds.ProgramPathTruncated = "", false
+	oddProgram := credsEvent()
+	oddProgram.Creds.ProgramPath, oddProgram.Creds.ProgramPathTruncated = notUTF8, false
 	runsAsOnly := credsEvent()
 	runsAsOnly.Creds.Program = domain.Program{RunsAs: 1000}
+	runsAsOnly.Creds.ProgramPath, runsAsOnly.Creds.ProgramPathTruncated = "", false
 
 	tests := []struct {
 		name     string
@@ -287,6 +314,7 @@ func TestRoundTrip(t *testing.T) {
 	}{
 		{name: "exec", ev: execEvent("ls", "/bin/ls", "ls", "-l"), contains: []string{`"args":["ls","-l"]`}},
 		{name: "truncated exec", ev: truncated, contains: []string{`"filename_truncated":true`, `"args_truncated":true`}},
+		{name: "exec by the kernel itself", ev: helperExecEvent(), contains: []string{`"args":["x"],"helper":true}}`}},
 		{name: "empty strings", ev: execEvent("", ""), contains: []string{`"comm":""`, `"filename":""`}},
 		{name: "empty arguments", ev: execEvent("ls", "/bin/ls", "", ""), contains: []string{`"args":["",""]`}},
 		{name: "hostile exec", ev: execEvent(hostile, hostile, hostile, "plain", hostile)},
@@ -356,11 +384,11 @@ func TestRoundTrip(t *testing.T) {
 		},
 		{
 			name: "creds with a program that says one thing", ev: runsAsOnly,
-			contains: []string{`"program":{"dev":0,"ino":0,"owner":0,"mode":0,"runs_as":1000}`},
+			contains: []string{`"program":{"dev":0,"ino":0,"owner":0,"mode":0,"group":0,"runs_as":1000,"dir":{"owner":0,"group":0,"mode":0}}`},
 		},
 		{
 			name: "creds found that an execution prepared", ev: missedExecEvent(),
-			contains: []string{`"in_exec":true,"program":{"dev":41,"ino":42,"owner":43,"mode":44,"runs_as":45},"found":true}}`},
+			contains: []string{`"in_exec":true,"program":{"dev":41,"ino":42,"owner":43,"mode":44,"group":46,"runs_as":45,"dir":{"owner":47,"group":48,"mode":49}},"program_path":"usr/bin/su","program_path_truncated":true,"found":true}}`},
 		},
 		{name: "creds found replaced", ev: foundCredsEvent(false), contains: []string{`"maps_root":true},"found":true}}`}},
 		{
@@ -371,7 +399,7 @@ func TestRoundTrip(t *testing.T) {
 			name: "code with every field", ev: codeEvent(),
 			contains: []string{`"path_truncated":true`, `"giver":{"dev":55,`, `"executed":true,"in_exec":true`},
 		},
-		{name: "code that is being executed", ev: executedCodeEvent(), contains: []string{`"runs_as":59},"executed":true}}`}},
+		{name: "code that is being executed", ev: executedCodeEvent(), contains: []string{`"dir":{"owner":62,"group":63,"mode":64}},"helper":true,"executed":true}}`}},
 		{
 			name: "code with nothing optional", ev: plainCodeEvent(""),
 			contains: []string{`"file":{"dev":0,"ino":0,"owner":0,"mode":0,"group":0},"path":""}}`},
@@ -379,6 +407,14 @@ func TestRoundTrip(t *testing.T) {
 		{name: "code with a hostile path", ev: plainCodeEvent(hostile)},
 		{name: "code with a path that is not UTF-8", ev: plainCodeEvent(notUTF8), contains: []string{`"path":{"b64":`}},
 		{name: "code with descriptors", ev: withStdio(codeEvent(), ttyFD, pipeFD, tcp4FD)},
+		{name: "creds of a program with a path that is not UTF-8", ev: oddProgram, contains: []string{`"program_path":{"b64":`}},
+		{
+			name: "helpers", ev: helpersEvent("/sbin/modprobe", "/opt/my tools/x"),
+			contains: []string{`"helpers":{"paths":["/sbin/modprobe","/opt/my tools/x"]}}`},
+		},
+		{name: "helpers with no paths", ev: helpersEvent(), contains: []string{`"helpers":{"paths":[]}}`}},
+		{name: "helpers with a hostile path and an empty one", ev: helpersEvent(hostile, "")},
+		{name: "helpers with a path that is not UTF-8", ev: helpersEvent(notUTF8), contains: []string{`"paths":[{"b64":`}},
 		{name: "creds with descriptors", ev: withStdio(credsEvent(), ttyFD, pipeFD, tcp4FD)},
 		{
 			name: "loss",
@@ -456,6 +492,7 @@ func TestWriterErrors(t *testing.T) {
 		{name: "snapshot without payload", ev: event(domain.KindSnapshot), is: errNoPayload},
 		{name: "creds without payload", ev: event(domain.KindCreds), is: errNoPayload},
 		{name: "code without payload", ev: event(domain.KindCode), is: errNoPayload},
+		{name: "helpers without payload", ev: event(domain.KindHelpers), is: errNoPayload},
 		{name: "cgroup without payload", ev: event(domain.KindCgroup), is: errNoPayload},
 		{name: "cgroup_gone without payload", ev: event(domain.KindCgroupGone), is: errNoPayload},
 		{name: "loss without payload", ev: event(domain.KindLoss), is: errNoPayload},
@@ -707,6 +744,9 @@ func TestReaderRejects(t *testing.T) {
 			line: line("code", `,"code":{"file":{"dev":1,"name":"x"}}`),
 			want: `unknown field "name"`,
 		},
+		{name: "helpers without their object", line: line("helpers", ""), want: `helpers event without its "helpers" object`},
+		{name: "helpers with an empty object", line: line("helpers", `,"helpers":{}`), want: "not in canonical form"},
+		{name: "unknown field in helpers", line: line("helpers", `,"helpers":{"modules":[]}`), want: `unknown field "modules"`},
 		{name: "space between tokens", line: replace(`"v":6`, `"v": 6`), want: "not in canonical form"},
 		{name: "time with an offset", line: replace(`05Z`, `05+00:00`), want: "not in canonical form"},
 		{name: "time with trailing zeros", line: replace(`05Z`, `05.100Z`), want: "not in canonical form"},
@@ -751,6 +791,8 @@ func pinned() []struct {
 		"sh", "", "\xff\xfe")
 	exec.Exec.FilenameTruncated = true
 	exec.Exec.ArgsTruncated = true
+	byKernel := execEvent("modprobe", "/sbin/modprobe", "-q")
+	byKernel.Exec.Helper = true
 	fork := forkEvent("kworker")
 	fork.Fork.KernelThread = true
 	snapshot := snapshotEvent("init", "/sbin/\u00e9")
@@ -795,6 +837,12 @@ func pinned() []struct {
 				`"sock":{"family":10,"type":1,"protocol":6,"state":1,"local":"[2001:db8::1]:22","remote":"[::1]:50000"}}],` +
 				`"filename":"/tmp/\u001b[2J\r\u0008\u000c\"\\<&>\u00e9\u009b\u2028\u202e\ud83d\ude00",` +
 				`"filename_truncated":true,"args":["sh","",{"b64":"//4="}],"args_truncated":true}}`,
+		},
+		{
+			name: "exec by the kernel itself",
+			ev:   byKernel,
+			line: `{"v":6,"kind":"exec",` + head + `"exec":{` + who + `"comm":"modprobe",` + where +
+				`,"stdio":[null,null,null],"filename":"/sbin/modprobe","args":["-q"],"helper":true}}`,
 		},
 		{
 			name: "fork",
@@ -861,7 +909,7 @@ func pinned() []struct {
 				`"new":{"uid":21,"euid":22,"suid":23,"fsuid":24,"gid":25,"egid":26,"sgid":27,"fsgid":28,` +
 				`"cap_effective":18446744073709551615,"cap_permitted":30,"cap_inheritable":31,"cap_bounding":32,` +
 				`"cap_ambient":33,"userns":34,"userns_level":35,"maps_root":true},` +
-				`"in_exec":true,"program":{"dev":41,"ino":42,"owner":43,"mode":44,"runs_as":45}}}`,
+				`"in_exec":true,"program":{"dev":41,"ino":42,"owner":43,"mode":44,"group":46,"runs_as":45,"dir":{"owner":47,"group":48,"mode":49}},"program_path":"usr/bin/su","program_path_truncated":true}}`,
 		},
 		{
 			name: "creds of an unknown program",
@@ -892,7 +940,12 @@ func pinned() []struct {
 			ev:   codeEvent(),
 			line: `{"v":6,"kind":"code",` + head + `"code":{` + who + `"comm":"su",` + where + `,` + closedStdio + `,` +
 				`"file":{"dev":51,"ino":52,"owner":53,"mode":54,"group":60},"path":"tmp/evil.so","path_truncated":true,` +
-				`"giver":{"dev":55,"ino":56,"owner":57,"mode":58,"runs_as":59},"executed":true,"in_exec":true}}`,
+				`"giver":{"dev":55,"ino":56,"owner":57,"mode":58,"group":61,"runs_as":59,"dir":{"owner":62,"group":63,"mode":64}},"helper":true,"executed":true,"in_exec":true}}`,
+		},
+		{
+			name: "helpers",
+			ev:   helpersEvent("/sbin/modprobe", "\xff\xfe"),
+			line: `{"v":6,"kind":"helpers",` + head + `"helpers":{"paths":["/sbin/modprobe",{"b64":"//4="}]}}`,
 		},
 		{
 			name: "loss",
@@ -968,6 +1021,13 @@ func FuzzReader(f *testing.F) {
 	f.Add([]byte(strings.Replace(validLine, `"ls"`, `null`, 1)))
 	f.Add([]byte(strings.Replace(validLine, `05Z`, `05.123456789+05:30`, 1)))
 	f.Add([]byte("{}"))
+	for _, ev := range []domain.Event{credsEvent(), codeEvent(), helpersEvent("/sbin/modprobe", "")} {
+		var buf bytes.Buffer
+		if err := NewWriter(&buf).Emit(ev); err != nil {
+			f.Fatalf("Emit: %v", err)
+		}
+		f.Add(buf.Bytes())
+	}
 	for _, fds := range [][]domain.Descriptor{{regularFD, dirFD, linkFD}, {blockFD, mappedFD, bareFD}} {
 		var buf bytes.Buffer
 		if err := NewWriter(&buf).Emit(withStdio(forkEvent("sh"), fds...)); err != nil {

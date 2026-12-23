@@ -57,7 +57,7 @@ Usage:
 
 Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, holdings,
-creds, loss, or all. Without -show it shows losses only. jsonl output and
+creds, code, helpers, loss, or all. Without -show it shows losses only. jsonl output and
 recordings carry every event and no alerts: replaying them gives the alerts again.
 
 -exceptions names a YAML file that says which programs, by the identity of

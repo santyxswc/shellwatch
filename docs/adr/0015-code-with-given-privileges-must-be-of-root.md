@@ -55,6 +55,7 @@ An execution counts only if it hands the privileges on. The effective user id go
 * Bad, because a script that an interpreter opens by itself is data to the kernel. `sh script` runs a program of root that reads a file.
 * Bad, because a program with capabilities acts as its user, so a file with no name that the user hands to it cannot be told from one of its own.
 * Bad, because the permissions of an access control list are not read. A file of root that such a list lets a user write looks like any other one of root.
+* Bad, because the owner is the one on disk. On a mount that maps ids it can be another one than the kernel goes by, and the library of a program there may be reported without a reason.
 * Bad, because a file system decides who owns its files. One that a user serves through FUSE can say root. The kernel lets other users into such a mount only if root allowed it in `/etc/fuse.conf`.
 * Bad, because privileges inside a user namespace are not looked at, as in ADR 0012. A set-user-ID program inside a rootless container is not covered.
 * Neutral, because a process that was already running when the sensor starts is taken to have given privileges if it runs a set-user-ID program of root and its real user is another one. Which program gave them to its children is not known.

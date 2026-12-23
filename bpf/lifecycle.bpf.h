@@ -155,6 +155,9 @@ static __always_inline int sw_on_exec(struct task_struct *task, struct linux_bin
 	e->hdr.kind = SW_EVENT_EXEC;
 	sw_fill_task(&e->task, task);
 
+	if (sw_is_helper(task, 1))
+		e->flags |= SW_EXEC_HELPER;
+
 	/* For a script this is the script, while the image in the task is its interpreter. */
 	filename = BPF_CORE_READ(bprm, filename);
 	n = bpf_probe_read_kernel_str(e->filename, sizeof(e->filename), filename);

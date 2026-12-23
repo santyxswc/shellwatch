@@ -11,6 +11,7 @@
 #include "common.h"
 #include "creds.bpf.h"
 #include "lifecycle.bpf.h"
+#include "path.bpf.h"
 
 /* PROT_EXEC from include/uapi/asm-generic/mman-common.h. */
 #define SW_PROT_EXEC 0x4
@@ -22,58 +23,6 @@
 #define SW_S_IWGRP 0020
 #define SW_S_IWOTH 0002
 
-/* How many names and mounts are followed at most from a file to the root. */
-#define SW_PATH_STEPS (SW_PATH_NAMES + 8)
-
-/* sw_read_name reads the name of a file in its directory. */
-static __always_inline void sw_read_name(struct sw_code_event *e, __u32 n,
-					 const struct dentry *dentry)
-{
-	if (n >= SW_PATH_NAMES)
-		return;
-	bpf_probe_read_kernel_str(e->path[n], SW_PATH_NAME_LEN, BPF_CORE_READ(dentry, d_name.name));
-	if (BPF_CORE_READ(dentry, d_name.len) >= SW_PATH_NAME_LEN)
-		e->flags |= SW_CODE_PATH_TRUNCATED;
-}
-
-/*
- * sw_fill_path writes the names that lead to a file, its own first, up to the root of its mount
- * namespace. bpf_d_path would do it, but the kernel does not allow it in this hook.
- */
-static __noinline int sw_fill_path(struct sw_code_event *e, const struct file *file)
-{
-	const void *vfs = BPF_CORE_READ(file, f_path.mnt);
-	const struct mount *mnt = vfs - bpf_core_field_offset(struct mount, mnt);
-	const struct dentry *dentry = BPF_CORE_READ(file, f_path.dentry);
-	const struct dentry *parent;
-	const struct mount *up;
-	__u32 n = 0;
-	int i;
-
-	for (i = 0; i < SW_PATH_STEPS; i++) {
-		parent = BPF_CORE_READ(dentry, d_parent);
-		if (dentry == parent || dentry == BPF_CORE_READ(mnt, mnt.mnt_root)) {
-			up = BPF_CORE_READ(mnt, mnt_parent);
-			if (up != mnt) {
-				dentry = BPF_CORE_READ(mnt, mnt_mountpoint);
-				mnt = up;
-				continue;
-			}
-			/* A file in no directory, such as one of memfd_create, is a root too. */
-			if (!n)
-				sw_read_name(e, 0, dentry);
-			return 0;
-		}
-		if (n >= SW_PATH_NAMES)
-			break;
-		sw_read_name(e, n, dentry);
-		n++;
-		dentry = parent;
-	}
-	e->flags |= SW_CODE_PATH_TRUNCATED;
-	return 0;
-}
-
 /*
  * sw_on_code runs when a task is about to run what is in a file. executed is set when it asks for
  * the execution of the file, and not when the file is mapped.
@@ -81,6 +30,9 @@ static __noinline int sw_fill_path(struct sw_code_event *e, const struct file *f
  * Whoever runs a set-user-ID program decides nothing about its code: that is what makes it safe to
  * let anybody run it. If code comes from a file that is not of root, somebody else decided it. The
  * file of the program that gave the privileges is left out: root gave them to that very file.
+ *
+ * What the kernel starts by itself is in the same case: nobody but root decides which program it
+ * is.
  */
 static __noinline int sw_on_code(const struct file *file, bool executed)
 {
@@ -91,17 +43,23 @@ static __noinline int sw_on_code(const struct file *file, bool executed)
 	struct inode *inode;
 	__u32 owner, group, mode, dev;
 	__u64 ino;
+	bool helper;
 
-	note = bpf_task_storage_get(&sw_task_notes, task, NULL, 0);
+	/* No note, no privileges given. But what the kernel starts is looked at all the same. */
+	note = bpf_task_storage_get(&sw_task_notes, task, NULL,
+				    executed ? BPF_LOCAL_STORAGE_GET_F_CREATE : 0);
 	if (!note)
 		return 0;
-	/* The installation of what the execution prepared was missed: see to it now. */
-	if (note->exec_cred == (__u64)BPF_CORE_READ(task, real_cred))
-		sw_look(task, false);
-	if (!note->given || !sw_privileged(&note->known))
-		return 0;
-	if (executed && !sw_hands_on(&note->known))
-		return 0;
+	helper = executed && sw_is_helper(task, 0);
+	if (!helper) {
+		/* The installation of what the execution prepared was missed: see to it now. */
+		if (note->exec_cred == (__u64)BPF_CORE_READ(task, real_cred))
+			sw_look(task, false);
+		if (!note->given || !sw_privileged(&note->known))
+			return 0;
+		if (executed && !sw_hands_on(&note->known))
+			return 0;
+	}
 
 	inode = BPF_CORE_READ(file, f_inode);
 	owner = BPF_CORE_READ(inode, i_uid.val);
@@ -113,13 +71,13 @@ static __noinline int sw_on_code(const struct file *file, bool executed)
 	 * A program that writes code while it runs puts it in a file with no name, and that file
 	 * has the owner of any other that the program creates.
 	 */
-	if (owner == note->known.fsuid && !BPF_CORE_READ(inode, i_nlink))
+	if (!helper && owner == note->known.fsuid && !BPF_CORE_READ(inode, i_nlink))
 		return 0;
 	if (!owner && !(mode & SW_S_IWOTH) && !(group && mode & SW_S_IWGRP))
 		return 0;
 	ino = BPF_CORE_READ(inode, i_ino);
 	dev = BPF_CORE_READ(inode, i_sb, s_dev);
-	if (ino == note->giver.file.ino && dev == note->giver.file.dev)
+	if (!helper && ino == note->giver.file.ino && dev == note->giver.file.dev)
 		return 0;
 
 	/* Once for each process and file, whichever of the programs below comes first. */
@@ -136,7 +94,7 @@ static __noinline int sw_on_code(const struct file *file, bool executed)
 		return 0;
 	}
 	__builtin_memset(e, 0, offsetof(struct sw_code_event, path));
-	__builtin_memset(e->path, 0, sizeof(e->path));
+	__builtin_memset(&e->path, 0, sizeof(e->path));
 
 	e->hdr.ts_ns = bpf_ktime_get_boot_ns();
 	e->hdr.kind = SW_EVENT_CODE;
@@ -146,12 +104,15 @@ static __noinline int sw_on_code(const struct file *file, bool executed)
 	e->owner = owner;
 	e->group = group;
 	e->mode = mode;
-	e->giver = note->giver;
+	if (helper)
+		e->flags |= SW_CODE_HELPER;
+	else
+		e->giver = note->giver;
 	if (executed)
 		e->flags |= SW_CODE_EXECUTED;
 	else if (BPF_CORE_READ_BITFIELD_PROBED(task, in_execve))
 		e->flags |= SW_CODE_IN_EXECVE;
-	sw_fill_path(e, file);
+	sw_fill_path(&e->path, file);
 
 	bpf_ringbuf_submit(e, 0);
 	return 0;

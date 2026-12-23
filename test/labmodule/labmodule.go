@@ -3,7 +3,7 @@
 /*
  * @file labmodule.go
  * @brief Builds and loads the kernel module of the lab, which gives a process privileges the kernel would not have
- *        given. It works only inside the throwaway virtual machines of the tests and refuses to run anywhere else.
+ *        given, or changes what the kernel runs as root. It works only inside the throwaway virtual machines of the tests and refuses to run anywhere else.
  * @author Santiago Caicedo
  */
 
@@ -15,8 +15,9 @@
 //
 // The module is compiled for the running kernel without its headers. The
 // layout of the structures it touches comes from the type information that
-// the kernel publishes about itself (BTF), and the string that says which
-// kernel a module is for comes from another module of the same kernel.
+// the kernel publishes about itself (BTF), the addresses of its variables from
+// its list of symbols, and the string that says which kernel a module is for
+// from another module of the same kernel.
 package labmodule
 
 import (
@@ -30,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cilium/ebpf/btf"
@@ -62,6 +64,14 @@ const (
 	// ActActAs does it only with the pointer to the credentials that the
 	// process acts with. The one that says who it is stays as it was.
 	ActActAs = "act-as"
+
+	// The ones below change what the kernel starts by itself, and nothing in
+	// the process. A space and the new value follow them.
+
+	// ActModprobe has the kernel start another program to load a module.
+	ActModprobe = "modprobe"
+	// ActCore has it start another one for the memory of a crashed program.
+	ActCore = "core"
 )
 
 //go:embed src/module.c
@@ -214,6 +224,13 @@ func layoutOfTheKernel() ([]string, error) {
 		}
 		args = append(args, fmt.Sprintf("-D%s=%d", f.macro, off))
 	}
+	symbols, err := os.ReadFile("/proc/kallsyms")
+	if err != nil {
+		return nil, fmt.Errorf("read the symbols of the kernel: %w", err)
+	}
+	for macro, symbol := range map[string]string{"MODPROBE_PATH": "modprobe_path", "CORE_PATTERN": "core_pattern"} {
+		args = append(args, fmt.Sprintf("-D%s=%#xUL", macro, addressOf(symbols, symbol)))
+	}
 	last, err := os.ReadFile("/proc/sys/kernel/cap_last_cap")
 	if err != nil {
 		return nil, err
@@ -233,6 +250,24 @@ func offset(s *btf.Struct, field string) (uint32, error) {
 		}
 	}
 	return 0, fmt.Errorf("struct %s of this kernel has no field %s", s.Name, field)
+}
+
+// addressOf returns where a variable of the kernel is, from the list of its
+// symbols, or 0 if the list does not say.
+func addressOf(symbols []byte, name string) uint64 {
+	for line := range strings.Lines(string(symbols)) {
+		// The address, the type and the name. Those of modules have a fourth.
+		f := strings.Fields(line)
+		if len(f) != 3 || f[2] != name {
+			continue
+		}
+		address, err := strconv.ParseUint(f[0], 16, 64)
+		if err != nil {
+			return 0
+		}
+		return address
+	}
+	return 0
 }
 
 // vermagic returns the string that a module of the running kernel must carry,

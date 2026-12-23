@@ -19,5 +19,7 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0013](0013-credentials-are-compared-with-the-last-ones-installed.md) | Credentials are compared with the last ones that were installed on the task |
 | [0014](0014-every-hook-is-attached-twice-and-checked.md) | Every hook of the life of a process is attached twice, and checked |
 | [0015](0015-code-with-given-privileges-must-be-of-root.md) | The code that runs with privileges given by a program must be of root |
+| [0016](0016-a-program-that-gives-root-must-be-under-the-control-of-root.md) | A program that gives root away must be under the control of root |
+| [0017](0017-the-kernel-may-only-start-what-it-was-set-up-to.md) | The kernel may only start by itself the programs it was set up to start |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

@@ -10,6 +10,7 @@
 package corpus
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -58,6 +59,28 @@ func asOrdinaryUser(t *testing.T, script string, args ...string) (pid int, print
 	return cmd.Process.Pid, strings.TrimSpace(string(out))
 }
 
+// keepHelpers puts back what the kernel is set up to start by itself when the
+// test ends, for an escalation that changed it and did not get to undo it.
+func keepHelpers(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"modprobe", "core_pattern"} {
+		file := filepath.Join("/proc/sys/kernel", name)
+		before, err := os.ReadFile(file) //nolint:gosec // a fixed path
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			now, err := os.ReadFile(file) //nolint:gosec // a fixed path
+			if err == nil && !bytes.Equal(now, before) {
+				err = os.WriteFile(file, before, 0)
+			}
+			if err != nil {
+				t.Errorf("put %s back: %v", file, err)
+			}
+		})
+	}
+}
+
 func TestEscalations(t *testing.T) {
 	requireKernel(t)
 	list, err := Escalations()
@@ -88,7 +111,7 @@ func TestEscalations(t *testing.T) {
 	if err := os.Mkdir(programs, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	program, err := labsetuid.Install(programs)
+	program, err := labsetuid.Install(programs, ordinaryUser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +120,12 @@ func TestEscalations(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	through := map[string]string{ThroughModule: labmodule.Trigger, ThroughProgram: program.Path}
+	through := map[string]string{
+		ThroughModule:  labmodule.Trigger,
+		ThroughProgram: program.Path,
+		ThroughPlanted: program.Planted,
+		ThroughCapable: program.Capable,
+	}
 
 	// What the escalations prove is worth nothing if anyone can do it.
 	if _, printed := asOrdinaryUser(t, filepath.Join(l.dir, "no-escalation.sh"), labmodule.Trigger, file); strings.Contains(printed, secret) {
@@ -114,6 +142,7 @@ func TestEscalations(t *testing.T) {
 					t.Skipf("%s is not installed", tool)
 				}
 			}
+			keepHelpers(t)
 			l.settle(t)
 			mark := l.mark()
 			pid, printed := asOrdinaryUser(t, filepath.Join(l.dir, e.Name+".sh"), through[e.Through], file)
@@ -124,7 +153,8 @@ func TestEscalations(t *testing.T) {
 
 			measured, why := "none", ""
 			for _, a := range l.since(mark) {
-				if !descends(&a, pid) {
+				// What the kernel starts by itself descends from no process.
+				if !descends(&a, pid) && a.Rule != detect.UnexpectedHelper {
 					continue
 				}
 				measured, why = "alert, "+a.Severity.String(), strings.Join(a.Reasons, "; ")

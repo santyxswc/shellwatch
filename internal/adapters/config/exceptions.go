@@ -183,6 +183,8 @@ func (e *exceptionEntry) check() error {
 		return errors.New("the id must be 1 to 63 lower-case letters, digits, hyphens or underscores, and start with a letter or a digit")
 	case detect.Rule(e.Rule).Info().Name == "":
 		return fmt.Errorf("there is no rule %q", e.Rule)
+	case detect.Rule(e.Rule) == detect.UnexpectedHelper:
+		return fmt.Errorf("rule %s takes no exceptions: what the kernel is set up to start is read when the sensor starts, so set it up first", e.Rule)
 	}
 	if err := checkReason(e.Reason); err != nil {
 		return err

@@ -2,7 +2,7 @@
 
 /*
  * @file labsetuid_test.go
- * @brief Tests that the set-user-ID program of the lab is never installed outside a throwaway virtual machine.
+ * @brief Tests that the programs of the lab that give root away are never installed outside a throwaway virtual machine.
  * @author Santiago Caicedo
  */
 
@@ -21,7 +21,7 @@ func TestTheProgramIsRefusedOutsideAThrowawayMachine(t *testing.T) {
 		t.Skip("this is a throwaway machine")
 	}
 	dir := t.TempDir()
-	p, err := Install(dir)
+	p, err := Install(dir, os.Getuid())
 	if p != nil || !errors.Is(err, labmodule.ErrNotAThrowawayVM) {
 		t.Fatalf("Install = %v, %v; want %v", p, err, labmodule.ErrNotAThrowawayVM)
 	}

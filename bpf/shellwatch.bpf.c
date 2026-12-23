@@ -33,6 +33,8 @@ const struct sw_cgroup_event *sw_unused_cgroup_event __attribute__((unused));
 const struct sw_cred *sw_unused_cred __attribute__((unused));
 const struct sw_program *sw_unused_program __attribute__((unused));
 const struct sw_creds_event *sw_unused_creds_event __attribute__((unused));
+const struct sw_code_event *sw_unused_code_event __attribute__((unused));
+const struct sw_path *sw_unused_path __attribute__((unused));
 const struct sw_snapshot_record *sw_unused_snapshot_record __attribute__((unused));
 const struct sw_holding *sw_unused_holding __attribute__((unused));
 const enum sw_event_kind sw_unused_event_kind __attribute__((unused));

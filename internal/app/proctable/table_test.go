@@ -642,3 +642,16 @@ func TestWhichEventsOfCodeAreMalformed(t *testing.T) {
 		})
 	}
 }
+
+func TestAHelpersEventChangesNothingAndIsMalformedWithoutItsPayload(t *testing.T) {
+	shell := execEv(shKey, initKey, "/bin/sh")
+	before := run(Options{}, shell)
+
+	table := run(Options{}, shell, domain.Event{Kind: domain.KindHelpers, Helpers: &domain.Helpers{Paths: []string{"/bin/sh"}}})
+	if !reflect.DeepEqual(must(t, table, shKey), must(t, before, shKey)) || table.Stats() != before.Stats() || table.Len() != 1 {
+		t.Errorf("%d entries, Stats() = %+v, want what was there before", table.Len(), table.Stats())
+	}
+	if got := run(Options{}, domain.Event{Kind: domain.KindHelpers}).Stats().Malformed; got != 1 {
+		t.Errorf("Malformed = %d without payload, want 1", got)
+	}
+}

@@ -157,6 +157,12 @@ func (s *Source) start(opts Options) error {
 		return fmt.Errorf("open the event ring: %w", err)
 	}
 
+	helpers, err := s.helpersEvent()
+	if err != nil {
+		return err
+	}
+	s.startup = append(s.startup, helpers)
+
 	root := opts.CgroupRoot
 	if root == "" {
 		root = mountedCgroupRoot()

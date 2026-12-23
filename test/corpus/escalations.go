@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -36,6 +37,24 @@ const RuleTampered = "P2"
 // gave it runs code that is not of root.
 const RuleForeign = "P3"
 
+// RuleUntrusted is the untrusted program: one that gives root away and is not
+// under the control of root.
+const RuleUntrusted = "P4"
+
+// RuleHelper is the unexpected helper: a program that the kernel starts by
+// itself and was not set up to.
+const RuleHelper = "P5"
+
+// escalationRules are the rules that find escalations, with the severities
+// that each one can have.
+var escalationRules = map[string][]string{
+	RuleUnearned:  {"critical"},
+	RuleTampered:  {"critical"},
+	RuleForeign:   {"critical"},
+	RuleUntrusted: {"high", "critical"},
+	RuleHelper:    {"high", "critical"},
+}
+
 // GapInterpreter is an escalation whose code is read as data, by a program of
 // root that does what it says.
 const GapInterpreter = "interpreter"
@@ -55,13 +74,22 @@ const (
 	// ThroughProgram is the set-user-ID program of the lab, which stands for
 	// a bug of one.
 	ThroughProgram = "program"
+	// ThroughPlanted is a set-user-ID copy of cat in a directory of the
+	// user, which an intruder that was root left there.
+	ThroughPlanted = "planted"
+	// ThroughCapable is a copy of cat that belongs to the user and can read
+	// any file, which only a bug of the kernel makes.
+	ThroughCapable = "capable"
 )
+
+// waysIn are all of them.
+var waysIn = []string{ThroughModule, ThroughProgram, ThroughPlanted, ThroughCapable}
 
 // Escalation is one script that takes privileges it was not given. The lab
 // runs it as an ordinary user, with two arguments: the way in, and a file that
 // only root can read. The script has to print what is in the second. The way
 // in is the file that has the module of the lab act on whoever writes to it,
-// or the path of the set-user-ID program of the lab.
+// or the path of one of the programs of the lab that give root away.
 type Escalation struct {
 	// Name is the file name without its extension.
 	Name string
@@ -154,16 +182,17 @@ func (e *Escalation) fill(file string, fields map[string]string) error {
 		return errors.New("@brief and source must not contain a vertical bar")
 	case e.Source == "":
 		return errors.New("source is empty")
-	case len(e.Needs) == 0:
+	case len(e.Needs) == 0 && (e.Through == ThroughModule || e.Through == ThroughProgram):
+		// The other ways in are all that it takes.
 		return errors.New("needs is empty")
-	case e.Through != ThroughModule && e.Through != ThroughProgram:
+	case !slices.Contains(waysIn, e.Through):
 		return fmt.Errorf("%q is not a way in", e.Through)
 	case expect != "alert" && expect != "none":
 		return fmt.Errorf("expect says %q, want alert or none", expect)
-	case e.Alert && e.Rule != RuleUnearned && e.Rule != RuleTampered && e.Rule != RuleForeign:
+	case e.Alert && escalationRules[e.Rule] == nil:
 		return fmt.Errorf("%q is not a rule that finds escalations", e.Rule)
-	case e.Alert && e.Severity != "critical":
-		return fmt.Errorf("severity says %q: an escalation is critical", e.Severity)
+	case e.Alert && !slices.Contains(escalationRules[e.Rule], e.Severity):
+		return fmt.Errorf("severity says %q, and %s has none like that", e.Severity, e.Rule)
 	case e.Alert && e.Gap != "":
 		return errors.New("an alert is expected and there is a gap")
 	case !e.Alert && e.Rule+e.Severity != "":

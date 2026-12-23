@@ -97,10 +97,13 @@ func (c *Writer) Emit(ev domain.Event) error {
 func describe(ev domain.Event) (string, error) {
 	switch {
 	case ev.Kind == domain.KindExec && ev.Exec != nil:
-		e := ev.Exec
-		return fmt.Sprintf("%s file=%s%s%s args=%s%s stdio=%s",
+		e, by := ev.Exec, ""
+		if e.Helper {
+			by = " by=kernel"
+		}
+		return fmt.Sprintf("%s file=%s%s%s args=%s%s%s stdio=%s",
 			process(e.Process), quote(e.Filename), cut(e.FilenameTruncated), image(e.Filename, e.ExeName),
-			quoteAll(e.Args), cut(e.ArgsTruncated), stdio(&e.Process)), nil
+			quoteAll(e.Args), cut(e.ArgsTruncated), by, stdio(&e.Process)), nil
 	case ev.Kind == domain.KindFork && ev.Fork != nil:
 		return process(ev.Fork.Process) + " stdio=" + stdio(&ev.Fork.Process), nil
 	case ev.Kind == domain.KindExit && ev.Exit != nil:
@@ -136,6 +139,8 @@ func describe(ev domain.Event) (string, error) {
 		return process(ev.Creds.Process) + change(ev.Creds), nil
 	case ev.Kind == domain.KindCode && ev.Code != nil:
 		return process(ev.Code.Process) + code(ev.Code), nil
+	case ev.Kind == domain.KindHelpers && ev.Helpers != nil:
+		return "paths=" + quoteAll(ev.Helpers.Paths), nil
 	default:
 		return "", fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
@@ -239,7 +244,7 @@ const maxCapsShown = 6
 // change writes what a change of credentials changed: the ids that are
 // another number from now on, the capabilities the process holds that it was
 // not permitted before, the depth of its user namespace when it is not the
-// initial one, whether it happened in the execution of a program, and whether
+// initial one, whether it happened in the execution of a program and which, and whether
 // nobody made it and it was found later.
 func change(c *domain.Creds) string {
 	ids := []struct {
@@ -282,6 +287,9 @@ func change(c *domain.Creds) string {
 	if c.InExec {
 		b.WriteString(" during=exec")
 	}
+	if c.ProgramPath != "" {
+		b.WriteString(" program=" + quote(c.ProgramPath) + cut(c.ProgramPathTruncated))
+	}
 	switch {
 	case c.Found && c.InPlace:
 		b.WriteString(" found=written-over")
@@ -291,12 +299,16 @@ func change(c *domain.Creds) string {
 	return b.String()
 }
 
-// code writes which file a process runs code from, who controls it and whether
-// that is because of the execution of a program.
+// code writes which file a process runs code from, who controls it, whether
+// that is because of the execution of a program, and whether it is the kernel
+// that started it.
 func code(c *domain.Code) string {
 	during := ""
 	if c.Executed || c.InExec {
 		during = " during=exec"
+	}
+	if c.Helper {
+		during += " by=kernel"
 	}
 	return fmt.Sprintf(" code=%s%s owner=%d group=%d mode=%04o%s",
 		quote(c.Path), cut(c.PathTruncated), c.Owner, c.Group, c.Mode&0o7777, during)

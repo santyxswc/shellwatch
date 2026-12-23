@@ -191,6 +191,27 @@ static __always_inline void sw_fill_task(struct sw_task *t, struct task_struct *
 	sw_fill_stdio(t->stdio, task);
 }
 
+/*
+ * sw_is_helper reports whether a task is one that the kernel created to run a program by itself,
+ * such as modprobe, and that program is the one it was created for. It runs as root, in the
+ * namespaces of the first process, and which program it is comes from a string in kernel memory.
+ *
+ * Its parent is a thread of the kernel: the one that waits for the program to end, or else
+ * kthreadd. The first process of the machine has a parent of that kind too, the task that the
+ * kernel booted with, whose process id is 0.
+ *
+ * What the program executes later in the same process is its own choice. executed is how many
+ * programs the process has executed by now: none when it asks for this one, and one when it has it.
+ * No thread of the kernel executes any, so its children start from zero.
+ */
+static __always_inline bool sw_is_helper(struct task_struct *task, __u64 executed)
+{
+	struct task_struct *parent = BPF_CORE_READ(task, real_parent);
+
+	return (BPF_CORE_READ(parent, flags) & SW_PF_KTHREAD) && BPF_CORE_READ(parent, tgid) &&
+	       BPF_CORE_READ(task, self_exec_id) == executed;
+}
+
 /* sw_is_process reports whether task is the leader of its thread group, that is, a process. */
 static __always_inline bool sw_is_process(struct task_struct *task)
 {

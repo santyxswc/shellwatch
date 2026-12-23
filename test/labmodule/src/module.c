@@ -2,8 +2,8 @@
 /*
  * @file module.c
  * @brief A kernel module that does to the process that asks what an exploit of the kernel ends up
- * doing: it gives it the credentials of root. It holds no exploit, and is loaded only in the
- * throwaway virtual machines of the lab.
+ * doing: it gives it the credentials of root, or has the kernel start a program of its own. It
+ * holds no exploit, and is loaded only in the throwaway virtual machines of the lab.
  * @author Santiago Caicedo
  *
  * It is built without the headers of the kernel, which the machines of the lab do not have. What it
@@ -18,6 +18,9 @@ typedef unsigned long long u64;
 
 #define EINVAL 22
 #define ENOMEM 12
+
+/* The shortest of the strings that write_over changes has this many bytes in the kernel. */
+#define SETTING_MAX 128
 
 struct cred;
 struct module;
@@ -123,6 +126,23 @@ static int replace(struct task_struct *task, int both)
 }
 
 /*
+ * write_over puts a string in place of one that the kernel keeps at a fixed address, without the
+ * end of the line. The address is 0 when it is not known.
+ */
+static int write_over(unsigned long address, const char *val)
+{
+	char *to = (char *)address;
+	int n;
+
+	if (!address)
+		return -EINVAL;
+	for (n = 0; n < SETTING_MAX - 1 && val[n] && val[n] != '\n'; n++)
+		to[n] = val[n];
+	to[n] = 0;
+	return 0;
+}
+
+/*
  * act runs in the process that writes to the file, and changes the credentials of that process.
  *
  *   root          all of the credentials of init, what most exploits install
@@ -135,6 +155,11 @@ static int replace(struct task_struct *task, int both)
  *   overwrite PID the user ids, written over the ones in use
  *   replace PID   both pointers of the task, to other credentials
  *   act-as PID    only the pointer to the credentials it acts with
+ *
+ * And these do nothing to the process. They change what the kernel starts by itself, as root:
+ *
+ *   modprobe PATH the program that loads a module
+ *   core PATTERN  what is done with the memory of a program that crashed
  */
 static int act(const char *val, const struct kernel_param *kp)
 {
@@ -147,6 +172,10 @@ static int act(const char *val, const struct kernel_param *kp)
 		return replace(asker(val + 8), 1);
 	if (starts(val, "act-as "))
 		return replace(asker(val + 7), 0);
+	if (starts(val, "modprobe "))
+		return write_over(MODPROBE_PATH, val + 9);
+	if (starts(val, "core "))
+		return write_over(CORE_PATTERN, val + 5);
 	if (same(val, "root")) {
 		new = prepare_kernel_cred(init_task);
 		return new ? commit_creds(new) : -ENOMEM;

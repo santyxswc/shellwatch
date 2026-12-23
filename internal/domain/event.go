@@ -72,6 +72,9 @@ const (
 	// KindCode is a process with privileges that a program gave it, which
 	// runs code that somebody other than root can write.
 	KindCode
+	// KindHelpers is which programs the kernel is set up to start by itself.
+	// It comes once, when the sensor starts.
+	KindHelpers
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -86,6 +89,7 @@ var kindNames = map[Kind]string{
 	KindHoldings:   "holdings",
 	KindCreds:      "creds",
 	KindCode:       "code",
+	KindHelpers:    "helpers",
 }
 
 // String returns the name used in logs and recordings.
@@ -126,6 +130,7 @@ type Event struct {
 	Holdings   *Holdings
 	Creds      *Creds
 	Code       *Code
+	Helpers    *Helpers
 }
 
 // Process is what the kernel knows about a process at the instant of an
@@ -188,6 +193,9 @@ type Exec struct {
 	// ArgsTruncated is set when the arguments did not fit in the record; the
 	// last element may then be cut short.
 	ArgsTruncated bool
+	// Helper is set when the kernel started the program by itself, in a process
+	// that it created for that, and not at the request of another one.
+	Helper bool
 }
 
 // Fork is a new process, described as it was when the kernel finished creating
