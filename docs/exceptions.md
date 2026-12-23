@@ -29,9 +29,9 @@ exceptions:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
-| `rule` | yes | The rule it applies to: `R1`, the direct shell, or `R2`, the [relayed shell](#exceptions-for-a-relayed-shell) |
+| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), or `P1`, the [unearned privilege](#exceptions-for-an-unearned-privilege) |
 | `reason` | yes | Why this is legitimate, in one line |
-| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell |
+| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1` the one whose process gained the privilege |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
 | `cgroup` | one of the two | The control group it must be in: a path, or a path followed by `/*` for every group below it |
 
@@ -77,6 +77,12 @@ Everything above holds for it: the relay is matched by the identity of its file,
 - **The control group of a service is often the wrong place to name.** A login manager moves the processes of a session into a control group of the user, so the `sshd-session` that drives the shell is not in `/system.slice/sshd.service` by then. The entry for sshd names the lineage alone. An sshd that a user starts is the same file and passes for it here, but its `sshd-session` is handed the connection outside the service, which the first detection reports when its own exceptions name the control group, as those of the [example](../examples/exceptions.yaml) do.
 
 A web terminal, an agent that pipes each job into a shell and a remote-management tool have the same shape as sshd: a program that holds a connection and types into a shell. They are remote shells by design, and this is how the sensor is told so. One that is installed in the home directory of a user cannot be named, because its file is not one that root controls.
+
+## Exceptions for an unearned privilege
+
+The third detection raises its alert about a process that became root, or took capabilities, when nothing in its old credentials allowed it. `sudo`, `su` and every other program that becomes root by the rules of the kernel raise nothing, so none of them needs an exception.
+
+No program is known that needs one. A kernel module that changes the credentials of a process on purpose would, and the exception names the program that asks the module for it.
 
 ## What is done with it
 

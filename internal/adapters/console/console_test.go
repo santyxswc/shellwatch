@@ -94,6 +94,26 @@ func holdingsEvent(h *domain.Holdings) domain.Event {
 	return ev
 }
 
+// credsEvent returns the change of the credentials of a process from those of
+// an ordinary user to what the given function makes of them.
+func credsEvent(inExec bool, change func(*domain.Cred)) domain.Event {
+	old := domain.Cred{
+		UID: 1000, EUID: 1000, SUID: 1000, FSUID: 1000,
+		GID: 1000, EGID: 1000, SGID: 1000, FSGID: 1000,
+	}
+	after := old
+	change(&after)
+	ev := event(domain.KindCreds)
+	ev.Creds = &domain.Creds{Process: processNamed("su"), Old: old, New: after, InExec: inExec}
+	return ev
+}
+
+// atLevel puts the old credentials of a change in a user namespace that deep.
+func atLevel(ev domain.Event, level uint32) domain.Event {
+	ev.Creds.Old.UserNSLevel = level
+	return ev
+}
+
 // oneOfEachKind returns a printable event of every kind.
 func oneOfEachKind() []domain.Event {
 	return []domain.Event{
@@ -105,6 +125,7 @@ func oneOfEachKind() []domain.Event {
 		cgroupGoneEvent(),
 		lossEvent(map[domain.Kind]uint64{domain.KindExec: 1}),
 		holdingsEvent(&domain.Holdings{}),
+		credsEvent(false, func(c *domain.Cred) { c.EUID = 0 }),
 	}
 }
 
@@ -227,6 +248,71 @@ func TestEmitLine(t *testing.T) {
 			name: "answer that is not all there was",
 			ev:   holdingsEvent(&domain.Holdings{Files: make([]domain.FileID, 1), Truncated: true}),
 			want: at + "holdings asked=1 file(s), 0 process(es) found=0 open file(s) (truncated)",
+		},
+		{
+			name: "set-user-ID execution",
+			ev: credsEvent(true, func(c *domain.Cred) {
+				c.EUID, c.SUID, c.FSUID = 0, 0, 0
+				c.Effective, c.Permitted = 1<<41-1, 1<<41-1
+			}),
+			want: at + "creds " + who + `comm="su" ids=[euid=1000->0 suid=1000->0 fsuid=1000->0] gained=[41 capabilities] during=exec`,
+		},
+		{
+			name: "every id",
+			ev: credsEvent(false, func(c *domain.Cred) {
+				c.UID, c.EUID, c.SUID, c.FSUID, c.GID, c.EGID, c.SGID, c.FSGID = 0, 1, 2, 3, 4, 5, 6, 7
+			}),
+			want: at + "creds " + who + `comm="su" ids=[uid=1000->0 euid=1000->1 suid=1000->2 fsuid=1000->3 ` +
+				`gid=1000->4 egid=1000->5 sgid=1000->6 fsgid=1000->7]`,
+		},
+		{
+			name: "capabilities by name",
+			ev:   credsEvent(false, func(c *domain.Cred) { c.Effective, c.Permitted = 1<<7, 1<<21 }),
+			want: at + "creds " + who + `comm="su" gained=[cap_setuid cap_sys_admin]`,
+		},
+		{
+			name: "six capabilities",
+			ev:   credsEvent(false, func(c *domain.Cred) { c.Permitted = 0x3f }),
+			want: at + "creds " + who + `comm="su" gained=[cap_chown cap_dac_override cap_dac_read_search cap_fowner cap_fsetid cap_kill]`,
+		},
+		{
+			name: "seven capabilities",
+			ev:   credsEvent(false, func(c *domain.Cred) { c.Permitted = 0x7f }),
+			want: at + "creds " + who + `comm="su" gained=[7 capabilities]`,
+		},
+		{
+			name: "a namespace of its own",
+			ev:   credsEvent(false, func(c *domain.Cred) { c.UserNSLevel, c.Effective = 2, 1<<41-1 }),
+			want: at + "creds " + who + `comm="su" userns_level=0->2`,
+		},
+		{
+			name: "a change within the same namespace of its own",
+			ev:   atLevel(credsEvent(false, func(c *domain.Cred) { c.UserNSLevel, c.EUID, c.Effective = 2, 0, 1<<41-1 }), 2),
+			want: at + "creds " + who + `comm="su" ids=[euid=1000->0] userns_level=2`,
+		},
+		{
+			name: "up to another namespace of its own",
+			ev:   atLevel(credsEvent(false, func(c *domain.Cred) { c.UserNSLevel, c.Effective = 1, 1<<41-1 }), 2),
+			want: at + "creds " + who + `comm="su" userns_level=2->1`,
+		},
+		{
+			name: "out of a namespace with what it held there",
+			ev: func() domain.Event {
+				ev := atLevel(credsEvent(false, func(c *domain.Cred) { c.Effective, c.Permitted = 1<<7, 1<<7 }), 1)
+				ev.Creds.Old.Effective, ev.Creds.Old.Permitted = 1<<41-1, 1<<41-1
+				return ev
+			}(),
+			want: at + "creds " + who + `comm="su" userns_level=1->0 gained=[cap_setuid]`,
+		},
+		{
+			name: "out of a namespace with nothing",
+			ev:   atLevel(credsEvent(false, func(*domain.Cred) {}), 1),
+			want: at + "creds " + who + `comm="su" userns_level=1->0`,
+		},
+		{
+			name: "nothing that is shown",
+			ev:   credsEvent(false, func(*domain.Cred) {}),
+			want: at + "creds " + who + `comm="su"`,
 		},
 		{name: "answer to a question about nothing", ev: holdingsEvent(&domain.Holdings{}), want: at + "holdings asked=nothing"},
 	}

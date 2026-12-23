@@ -132,6 +132,8 @@ func describe(ev domain.Event) (string, error) {
 		return losses(ev.Loss), nil
 	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
 		return holdings(ev.Holdings), nil
+	case ev.Kind == domain.KindCreds && ev.Creds != nil:
+		return process(ev.Creds.Process) + change(ev.Creds), nil
 	default:
 		return "", fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
@@ -228,6 +230,57 @@ func holdings(h *domain.Holdings) string {
 		return "asked=nothing"
 	}
 	return fmt.Sprintf("asked=%d file(s), %d process(es) found=%d open file(s)%s", len(h.Files), len(h.Procs), len(h.Held), cut(h.Truncated))
+}
+
+// maxCapsShown bounds how many capabilities a line names one by one.
+const maxCapsShown = 6
+
+// change writes what a change of credentials changed: the ids that are
+// another number from now on, the capabilities the process holds that it was
+// not permitted before, the depth of its user namespace when it is not the
+// initial one, and whether it happened in the execution of a program.
+func change(c *domain.Creds) string {
+	ids := []struct {
+		name     string
+		old, new uint32
+	}{
+		{"uid", c.Old.UID, c.New.UID}, {"euid", c.Old.EUID, c.New.EUID},
+		{"suid", c.Old.SUID, c.New.SUID}, {"fsuid", c.Old.FSUID, c.New.FSUID},
+		{"gid", c.Old.GID, c.New.GID}, {"egid", c.Old.EGID, c.New.EGID},
+		{"sgid", c.Old.SGID, c.New.SGID}, {"fsgid", c.Old.FSGID, c.New.FSGID},
+	}
+	var changed []string
+	for _, id := range ids {
+		if id.old != id.new {
+			changed = append(changed, fmt.Sprintf("%s=%d->%d", id.name, id.old, id.new))
+		}
+	}
+	var b strings.Builder
+	if len(changed) > 0 {
+		b.WriteString(" ids=[" + strings.Join(changed, " ") + "]")
+	}
+	switch {
+	case c.New.UserNSLevel != c.Old.UserNSLevel:
+		fmt.Fprintf(&b, " userns_level=%d->%d", c.Old.UserNSLevel, c.New.UserNSLevel)
+	case c.New.UserNSLevel != 0:
+		fmt.Fprintf(&b, " userns_level=%d", c.New.UserNSLevel)
+	}
+	if got := c.Gained(); got != 0 {
+		list := got.List()
+		if len(list) > maxCapsShown {
+			fmt.Fprintf(&b, " gained=[%d capabilities]", len(list))
+		} else {
+			names := make([]string, len(list))
+			for i, capability := range list {
+				names[i] = capability.String()
+			}
+			b.WriteString(" gained=[" + strings.Join(names, " ") + "]")
+		}
+	}
+	if c.InExec {
+		b.WriteString(" during=exec")
+	}
+	return b.String()
 }
 
 // image returns the field that names the file a process runs, when the path it

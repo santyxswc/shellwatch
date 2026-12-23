@@ -10,4 +10,4 @@ package ebpfsource
 // no C compiler. Regenerate with `make generate`, which runs this inside the
 // pinned builder image; CI fails if the committed files differ from its output.
 //
-//go:generate go tool bpf2go -tags linux -target amd64 -cc clang -strip llvm-strip -cflags "-O2 -g -Wall -Werror -mcpu=v3" -type sw_proc_key -type sw_file_id -type sw_sock -type sw_fd -type sw_task -type sw_event_hdr -type sw_exec_event -type sw_fork_event -type sw_exit_event -type sw_cgroup_event -type sw_snapshot_record -type sw_holding shellwatch ../../../bpf/shellwatch.bpf.c -- -I../../../bpf/include -I../../../bpf/vmlinux/x86
+//go:generate go tool bpf2go -tags linux -target amd64 -cc clang -strip llvm-strip -cflags "-O2 -g -Wall -Werror -mcpu=v3" -type sw_proc_key -type sw_file_id -type sw_sock -type sw_fd -type sw_task -type sw_event_hdr -type sw_exec_event -type sw_fork_event -type sw_exit_event -type sw_cgroup_event -type sw_cred -type sw_program -type sw_creds_event -type sw_snapshot_record -type sw_holding shellwatch ../../../bpf/shellwatch.bpf.c -- -I../../../bpf/include -I../../../bpf/vmlinux/x86

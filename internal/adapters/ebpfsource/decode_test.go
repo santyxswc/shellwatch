@@ -207,6 +207,35 @@ func wireCgroup(kind shellwatchSwEventKind, path string, flags uint32) shellwatc
 	return rec
 }
 
+// wireCred returns a set of credentials with a different number in every
+// field, counting from base.
+func wireCred(base uint32, flags uint32) shellwatchSwCred {
+	wide := uint64(base) << 32
+	return shellwatchSwCred{
+		Uid: base + 1, Euid: base + 2, Suid: base + 3, Fsuid: base + 4,
+		Gid: base + 5, Egid: base + 6, Sgid: base + 7, Fsgid: base + 8,
+		CapEffective: wide + 9, CapPermitted: wide + 10, CapInheritable: wide + 11,
+		CapBounding: wide + 12, CapAmbient: wide + 13,
+		Userns: base + 14, UsernsLevel: base + 15, Flags: flags,
+	}
+}
+
+// wireCreds returns the record of a change of credentials. The flags are those
+// of the event, of the old credentials and of the new ones.
+func wireCreds(flags, before, after uint32) shellwatchSwCredsEvent {
+	return shellwatchSwCredsEvent{
+		Hdr:    wireHdr(shellwatchSwEventKindSW_EVENT_CREDS),
+		Task:   wireTask("su", 0),
+		Before: wireCred(100, before),
+		After:  wireCred(200, after),
+		Program: shellwatchSwProgram{
+			File:  shellwatchSwFileId{Ino: 1<<40 + 301, Dev: 302},
+			Owner: 303, Mode: 304, RunsAs: 305,
+		},
+		Flags: flags,
+	}
+}
+
 // wireSnapshot returns a record of the task iterator.
 func wireSnapshot(comm string, flags uint32) shellwatchSwSnapshotRecord {
 	return shellwatchSwSnapshotRecord{TsNs: testBootNs, Task: wireTask(comm, flags)}
@@ -265,6 +294,42 @@ func wantCgroupGone() domain.Event {
 	return ev
 }
 
+// wantCred is what wireCred should decode to.
+func wantCred(base uint32, mapsRoot bool) domain.Cred {
+	wide := domain.CapSet(base) << 32
+	return domain.Cred{
+		UID: base + 1, EUID: base + 2, SUID: base + 3, FSUID: base + 4,
+		GID: base + 5, EGID: base + 6, SGID: base + 7, FSGID: base + 8,
+		Effective: wide + 9, Permitted: wide + 10, Inheritable: wide + 11,
+		Bounding: wide + 12, Ambient: wide + 13,
+		UserNS: base + 14, UserNSLevel: base + 15, MapsRoot: mapsRoot,
+	}
+}
+
+// wantCreds is the event that wireCreds should decode to.
+func wantCreds(inExec, oldMapsRoot, newMapsRoot bool) domain.Event {
+	ev := wantEvent(domain.KindCreds)
+	ev.Creds = &domain.Creds{
+		Process: wantProcess("su", false),
+		Old:     wantCred(100, oldMapsRoot),
+		New:     wantCred(200, newMapsRoot),
+		InExec:  inExec,
+		Program: domain.Program{
+			File:  domain.FileID{Ino: 1<<40 + 301, Dev: 302},
+			Owner: 303, Mode: 304, RunsAs: 305,
+		},
+	}
+	return ev
+}
+
+// wantUnknownProgram is wantCreds for an execution whose program the kernel
+// could not note down.
+func wantUnknownProgram(inExec bool) domain.Event {
+	ev := wantCreds(inExec, false, false)
+	ev.Creds.ProgramUnknown = true
+	return ev
+}
+
 // ringRecords returns one valid record of every kind that comes through the
 // ring, by name.
 func ringRecords(tb testing.TB) map[string][]byte {
@@ -275,6 +340,7 @@ func ringRecords(tb testing.TB) map[string][]byte {
 		"exit":  serialise(tb, wireExit(1<<8)),
 		"mkdir": serialise(tb, wireCgroup(shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR, "/a/b", 0)),
 		"rmdir": serialise(tb, wireCgroup(shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR, "/a/b", 0)),
+		"creds": serialise(tb, wireCreds(credsInExec, credMapsRoot, credMapsRoot)),
 	}
 }
 
@@ -356,6 +422,33 @@ func TestDecode(t *testing.T) {
 			want: wantCgroup("/a", false),
 		},
 		{name: "rmdir", raw: serialise(t, wireCgroup(rmdir, "/a/b", cgroupPathTruncated)), want: wantCgroupGone()},
+		{name: "creds", raw: serialise(t, wireCreds(0, 0, 0)), want: wantCreds(false, false, false)},
+		{
+			name: "creds of an execution",
+			raw:  serialise(t, wireCreds(credsInExec, 0, 0)), want: wantCreds(true, false, false),
+		},
+		{
+			name: "creds of an execution of an unknown program",
+			raw:  serialise(t, wireCreds(credsInExec|credsProgramUnknown, 0, 0)), want: wantUnknownProgram(true),
+		},
+		{
+			name: "creds with the program unknown alone",
+			raw:  serialise(t, wireCreds(credsProgramUnknown, 0, 0)), want: wantUnknownProgram(false),
+		},
+		{
+			name: "creds with root mapped before",
+			raw:  serialise(t, wireCreds(0, credMapsRoot, 0)), want: wantCreds(false, true, false),
+		},
+		{
+			name: "creds with root mapped after",
+			raw:  serialise(t, wireCreds(0, 0, credMapsRoot)), want: wantCreds(false, false, true),
+		},
+		{
+			name: "creds with unrelated flag bits",
+			raw: serialise(t, wireCreds(^uint32(credsInExec|credsProgramUnknown),
+				^uint32(credMapsRoot), ^uint32(credMapsRoot))),
+			want: wantCreds(false, false, false),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -412,7 +505,7 @@ func TestDecodeRejects(t *testing.T) {
 		{
 			name: "kind past the last one",
 			raw:  unknown(uint32(shellwatchSwEventKindSW_EVENT_KIND_MAX)),
-			text: "unknown record kind 6",
+			text: "unknown record kind 7",
 		},
 		{name: "huge kind", raw: unknown(^uint32(0)), text: "unknown record kind 4294967295"},
 	}
@@ -691,6 +784,7 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		domain.KindCgroup:     ev.Cgroup != nil,
 		domain.KindCgroupGone: ev.CgroupGone != nil,
 		domain.KindLoss:       ev.Loss != nil,
+		domain.KindCreds:      ev.Creds != nil,
 	}
 	for kind, present := range payloads {
 		if present != (kind == ev.Kind) {
@@ -720,6 +814,8 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		p = &ev.Fork.Process
 	case domain.KindSnapshot:
 		p = &ev.Snapshot.Process
+	case domain.KindCreds:
+		p = &ev.Creds.Process
 	}
 	if p != nil {
 		checkAddresses(t, p)
@@ -743,6 +839,8 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		field("Comm", ev.Snapshot.Comm, len(task.Comm))
 	case domain.KindCgroup:
 		field("Path", ev.Cgroup.Path, len(cgroup.Path))
+	case domain.KindCreds:
+		field("Comm", ev.Creds.Comm, len(task.Comm))
 	}
 }
 

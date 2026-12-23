@@ -128,7 +128,7 @@ func (d *decoder) process() domain.Process {
 
 func (d *decoder) event() domain.Event {
 	paths := []string{"", "/", "/bin/sh", "rel", "/docker/" + strings.Repeat("a", 64)}
-	ev := domain.Event{Kind: domain.Kind(d.next(9)), BootNs: uint64(d.next(256))}
+	ev := domain.Event{Kind: domain.Kind(d.next(int(domain.KindCreds) + 1)), BootNs: uint64(d.next(256))}
 	if d.next(16) == 0 {
 		return ev // no payload
 	}
@@ -147,6 +147,13 @@ func (d *decoder) event() domain.Event {
 		ev.CgroupGone = &domain.CgroupGone{ID: uint64(d.next(7))}
 	case domain.KindLoss:
 		ev.Loss = &domain.Loss{}
+	case domain.KindCreds:
+		ids := []uint32{0, 1000}
+		ev.Creds = &domain.Creds{
+			Process: d.process(),
+			Old:     domain.Cred{UID: ids[d.next(2)], EUID: ids[d.next(2)]},
+			New:     domain.Cred{UID: ids[d.next(2)], EUID: ids[d.next(2)]},
+		}
 	}
 	return ev
 }

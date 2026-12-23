@@ -27,7 +27,7 @@ import (
 // Version is the format version written to every line. A reader refuses lines
 // of a version it does not know instead of guessing. The format may still
 // change between releases before 1.0, and the number changes with it.
-const Version = 5
+const Version = 6
 
 // record is one line of a recording. Exactly one payload is present: the one
 // named by Kind.
@@ -44,6 +44,7 @@ type record struct {
 	CgroupGone *cgroupGoneRec    `json:"cgroup_gone,omitempty"`
 	Loss       map[string]uint64 `json:"loss,omitempty"`
 	Holdings   *holdingsRec      `json:"holdings,omitempty"`
+	Creds      *credsRec         `json:"creds,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -130,6 +131,93 @@ type execRec struct {
 	ExeName           text   `json:"exe_name,omitempty"`
 	Args              []text `json:"args,omitempty"`
 	ArgsTruncated     bool   `json:"args_truncated,omitempty"`
+}
+
+// credRec is the recorded form of domain.Cred.
+type credRec struct {
+	UID         uint32 `json:"uid"`
+	EUID        uint32 `json:"euid"`
+	SUID        uint32 `json:"suid"`
+	FSUID       uint32 `json:"fsuid"`
+	GID         uint32 `json:"gid"`
+	EGID        uint32 `json:"egid"`
+	SGID        uint32 `json:"sgid"`
+	FSGID       uint32 `json:"fsgid"`
+	Effective   uint64 `json:"cap_effective"`
+	Permitted   uint64 `json:"cap_permitted"`
+	Inheritable uint64 `json:"cap_inheritable"`
+	Bounding    uint64 `json:"cap_bounding"`
+	Ambient     uint64 `json:"cap_ambient"`
+	UserNS      uint32 `json:"userns"`
+	UserNSLevel uint32 `json:"userns_level,omitempty"`
+	MapsRoot    bool   `json:"maps_root,omitempty"`
+}
+
+// credsRec is the recorded form of domain.Creds.
+type credsRec struct {
+	processRec
+	Old     credRec     `json:"old"`
+	New     credRec     `json:"new"`
+	InExec  bool        `json:"in_exec,omitempty"`
+	Program *programRec `json:"program,omitempty"`
+	// ProgramUnknown says that an execution has no program because the
+	// kernel could not note it down.
+	ProgramUnknown bool `json:"program_unknown,omitempty"`
+}
+
+// programRec is the recorded form of domain.Program.
+type programRec struct {
+	exeRec
+	RunsAs uint32 `json:"runs_as"`
+}
+
+// fromProgram converts the program of an execution to its recorded form. One
+// that says nothing is left out.
+func fromProgram(p domain.Program) *programRec {
+	if p == (domain.Program{}) {
+		return nil
+	}
+	return &programRec{exeRec{Dev: p.File.Dev, Ino: p.File.Ino, Owner: p.Owner, Mode: p.Mode}, p.RunsAs}
+}
+
+// toProgram converts a recorded program back.
+func (p *programRec) toProgram() domain.Program {
+	if p == nil {
+		return domain.Program{}
+	}
+	return domain.Program{File: domain.FileID{Dev: p.Dev, Ino: p.Ino}, Owner: p.Owner, Mode: p.Mode, RunsAs: p.RunsAs}
+}
+
+// fromCred converts one set of credentials to its recorded form.
+func fromCred(c domain.Cred) credRec {
+	return credRec{
+		UID: c.UID, EUID: c.EUID, SUID: c.SUID, FSUID: c.FSUID,
+		GID: c.GID, EGID: c.EGID, SGID: c.SGID, FSGID: c.FSGID,
+		Effective:   uint64(c.Effective),
+		Permitted:   uint64(c.Permitted),
+		Inheritable: uint64(c.Inheritable),
+		Bounding:    uint64(c.Bounding),
+		Ambient:     uint64(c.Ambient),
+		UserNS:      c.UserNS,
+		UserNSLevel: c.UserNSLevel,
+		MapsRoot:    c.MapsRoot,
+	}
+}
+
+// toCred converts one recorded set of credentials back.
+func (c credRec) toCred() domain.Cred {
+	return domain.Cred{
+		UID: c.UID, EUID: c.EUID, SUID: c.SUID, FSUID: c.FSUID,
+		GID: c.GID, EGID: c.EGID, SGID: c.SGID, FSGID: c.FSGID,
+		Effective:   domain.CapSet(c.Effective),
+		Permitted:   domain.CapSet(c.Permitted),
+		Inheritable: domain.CapSet(c.Inheritable),
+		Bounding:    domain.CapSet(c.Bounding),
+		Ambient:     domain.CapSet(c.Ambient),
+		UserNS:      c.UserNS,
+		UserNSLevel: c.UserNSLevel,
+		MapsRoot:    c.MapsRoot,
+	}
 }
 
 // exitRec is the recorded form of domain.Exit.
@@ -328,6 +416,18 @@ func toRecord(ev domain.Event) (record, error) {
 			}
 			rec.Holdings = h
 		}
+	case domain.KindCreds:
+		if missing = ev.Creds == nil; !missing {
+			rec.Creds = &credsRec{
+				processRec: fromProcess(ev.Creds.Process),
+				Old:        fromCred(ev.Creds.Old),
+				New:        fromCred(ev.Creds.New),
+				InExec:     ev.Creds.InExec,
+				Program:    fromProgram(ev.Creds.Program),
+
+				ProgramUnknown: ev.Creds.ProgramUnknown,
+			}
+		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
 	}
@@ -478,6 +578,22 @@ func (rec record) toEvent() (domain.Event, error) {
 			}
 			ev.Holdings = h
 		}
+	case domain.KindCreds:
+		if missing = rec.Creds == nil; !missing {
+			p, err := rec.Creds.toProcess()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Creds = &domain.Creds{
+				Process: p,
+				Old:     rec.Creds.Old.toCred(),
+				New:     rec.Creds.New.toCred(),
+				InExec:  rec.Creds.InExec,
+				Program: rec.Creds.Program.toProgram(),
+
+				ProgramUnknown: rec.Creds.ProgramUnknown,
+			}
+		}
 	}
 	if missing {
 		return domain.Event{}, fmt.Errorf("%s event without its %q object", kind, rec.Kind)
@@ -499,6 +615,8 @@ func processOf(ev domain.Event) *domain.Process {
 		return &ev.Fork.Process
 	case ev.Snapshot != nil:
 		return &ev.Snapshot.Process
+	case ev.Creds != nil:
+		return &ev.Creds.Process
 	default:
 		return nil
 	}

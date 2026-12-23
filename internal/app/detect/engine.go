@@ -188,6 +188,9 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 		e.unwatch(ev.Exit.Proc)
 	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
 		alerts = e.answered(ev)
+	case ev.Kind == domain.KindCreds && ev.Creds != nil:
+		e.reused(ev.Creds.Key)
+		alerts = e.gained(ev)
 	}
 	e.look(ev.BootNs)
 	return alerts
@@ -260,6 +263,25 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 	if !ok {
 		return nil
 	}
+	if _, excepted := e.except.match(f.rule, p, line); excepted {
+		e.stats.Excepted++
+		return nil
+	}
+	return e.raise(ev, p, f, line)
+}
+
+// gained runs the rule that reads a change of credentials, and returns the
+// alert if what it found is news.
+func (e *Engine) gained(ev domain.Event) []Alert {
+	p := &ev.Creds.Process
+	if p.Key.IsZero() {
+		return nil
+	}
+	f, ok := unearned(ev.Creds)
+	if !ok {
+		return nil
+	}
+	line := e.procs.Lineage(p.Key)
 	if _, excepted := e.except.match(f.rule, p, line); excepted {
 		e.stats.Excepted++
 		return nil
@@ -402,17 +424,28 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 	if ev.Exec != nil {
 		a.Filename, a.Args, a.ExeName = ev.Exec.Filename, ev.Exec.Args, ev.Exec.ExeName
 	}
+	a.Creds = ev.Creds
 	if len(line) == 0 {
 		return a
 	}
 	self := &line[0]
-	if ev.Exec == nil {
+	switch {
+	case ev.Exec != nil:
+	case ev.Creds != nil && ev.Creds.InExec:
+		// The process already runs another image than the one it was last
+		// seen to start, and what that one is called comes in the event of
+		// the execution, after this one.
+	default:
 		a.Filename, a.Args, a.ExeName = self.Filename, self.Args, self.ExeName
 	}
 	a.ExePath, a.Cgroup, a.Container = self.ExePath, self.Cgroup, self.ContainerID
 	a.Lineage = make([]Ancestor, len(line))
 	for i := range line {
 		a.Lineage[i] = Ancestor{Key: line[i].Key, Comm: line[i].Comm, ExePath: line[i].ExePath}
+	}
+	if ev.Creds != nil && ev.Creds.InExec {
+		// Nor is the path of the file it ran before that of the one it runs.
+		a.ExePath, a.Lineage[0].ExePath = "", ""
 	}
 	a.Complete = line[len(line)-1].Parent.IsZero()
 	return a

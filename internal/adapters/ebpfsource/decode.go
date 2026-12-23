@@ -37,6 +37,9 @@ const (
 	execFilenameTruncated = 1 << 0
 	execArgsTruncated     = 1 << 1
 	cgroupPathTruncated   = 1 << 0
+	credMapsRoot          = 1 << 0
+	credsInExec           = 1 << 0
+	credsProgramUnknown   = 1 << 1
 )
 
 // wireKinds maps the kinds of the wire format to the domain ones.
@@ -46,6 +49,7 @@ var wireKinds = map[shellwatchSwEventKind]domain.Kind{
 	shellwatchSwEventKindSW_EVENT_EXIT:         domain.KindExit,
 	shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR: domain.KindCgroup,
 	shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR: domain.KindCgroupGone,
+	shellwatchSwEventKindSW_EVENT_CREDS:        domain.KindCreds,
 }
 
 // errShortRecord is returned for a record smaller than its kind requires.
@@ -113,6 +117,8 @@ func decode(raw []byte, clock bootClock) (domain.Event, error) {
 		return decodeExit(raw, clock)
 	case shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR, shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR:
 		return decodeCgroup(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_CREDS:
+		return decodeCreds(raw, clock)
 	default:
 		return domain.Event{}, fmt.Errorf("unknown record kind %d", wire)
 	}
@@ -177,6 +183,45 @@ func decodeCgroup(raw []byte, clock bootClock) (domain.Event, error) {
 		PathTruncated: rec.Flags&cgroupPathTruncated != 0,
 	}
 	return ev, nil
+}
+
+// decodeCreds parses the record of a change of credentials.
+func decodeCreds(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwCredsEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindCreds, rec.Hdr.TsNs)
+	ev.Creds = &domain.Creds{
+		Process: process(&rec.Task),
+		Old:     cred(&rec.Before),
+		New:     cred(&rec.After),
+		InExec:  rec.Flags&credsInExec != 0,
+		Program: domain.Program{
+			File:   domain.FileID{Dev: rec.Program.File.Dev, Ino: rec.Program.File.Ino},
+			Owner:  rec.Program.Owner,
+			Mode:   rec.Program.Mode,
+			RunsAs: rec.Program.RunsAs,
+		},
+		ProgramUnknown: rec.Flags&credsProgramUnknown != 0,
+	}
+	return ev, nil
+}
+
+// cred converts one set of credentials.
+func cred(c *shellwatchSwCred) domain.Cred {
+	return domain.Cred{
+		UID: c.Uid, EUID: c.Euid, SUID: c.Suid, FSUID: c.Fsuid,
+		GID: c.Gid, EGID: c.Egid, SGID: c.Sgid, FSGID: c.Fsgid,
+		Effective:   domain.CapSet(c.CapEffective),
+		Permitted:   domain.CapSet(c.CapPermitted),
+		Inheritable: domain.CapSet(c.CapInheritable),
+		Bounding:    domain.CapSet(c.CapBounding),
+		Ambient:     domain.CapSet(c.CapAmbient),
+		UserNS:      c.Userns,
+		UserNSLevel: c.UsernsLevel,
+		MapsRoot:    c.Flags&credMapsRoot != 0,
+	}
 }
 
 // decodeSnapshot parses one record written by the task iterator. The path of
