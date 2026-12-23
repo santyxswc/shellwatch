@@ -17,11 +17,17 @@ The repository carries a recording made in a virtual machine while two shells co
 ```console
 $ make build
 $ bin/shellwatch replay test/replays/direct-shell.jsonl
-09:45:08.011653 alert incident=1 change=opened severity=critical rule=R1 name=direct-shell pid=75 ppid=74 uid=0 euid=0 comm="bash" file="/usr/bin/bash" args=["bash" "-i"] stdio=[tcp:127.0.0.1:40970->127.0.0.1:4444 tcp:127.0.0.1:40970->127.0.0.1:4444 tcp:127.0.0.1:40970->127.0.0.1:4444] peer=127.0.0.1:4444 lineage=["init" "shell.sh" "bash" "bash"] why=["standard input and output are a TCP socket connected to 127.0.0.1 port 4444" "the program is named like a shell or a script interpreter: bash"]
-09:45:08.402085 alert incident=2 change=opened severity=critical rule=R1 name=direct-shell pid=80 ppid=79 uid=0 euid=0 comm="python3" file="/usr/bin/python3" args=["/usr/bin/python3" "-c" "import os, socket, subprocess\ns = socket.socket()\ns.connect((\"127.0.0.1\", 4444))\nfor fd in (0, 1, 2):\n    os.dup2(s.fileno(), fd)\nsubprocess.call([\"/bin/sh\", \"-i\"])"] stdio=[tcp:127.0.0.1:40982->127.0.0.1:4444 tcp:127.0.0.1:40982->127.0.0.1:4444 tcp:127.0.0.1:40982->127.0.0.1:4444] peer=127.0.0.1:4444 lineage=["init" "shell.sh" "python3" "python3"] why=["standard input and output are a TCP socket connected to 127.0.0.1 port 4444" "the program is named like a shell or a script interpreter: python3"]
+10:10:24.114277 alert incident=1 change=opened severity=critical rule=R1 name=direct-shell pid=74 ppid=73 uid=0 euid=0 comm="bash" file="/usr/bin/bash" args=["bash" "-i"] stdio=[tcp:127.0.0.1:50374->127.0.0.1:4444 tcp:127.0.0.1:50374->127.0.0.1:4444 tcp:127.0.0.1:50374->127.0.0.1:4444] peer=127.0.0.1:4444 lineage=["init" "shell.sh" "bash" "bash"] why=["standard input and output are a TCP socket connected to 127.0.0.1 port 4444" "the program is named like a shell or a script interpreter: bash"]
+10:10:24.552920 alert incident=2 change=opened severity=critical rule=R1 name=direct-shell pid=79 ppid=78 uid=0 euid=0 comm="python3" file="/usr/bin/python3" args=["/usr/bin/python3" "-c" "import os, socket, subprocess\ns = socket.socket()\ns.connect((\"127.0.0.1\", 4444))\nfor fd in (0, 1, 2):\n    os.dup2(s.fileno(), fd)\nsubprocess.call([\"/bin/sh\", \"-i\"])"] stdio=[tcp:127.0.0.1:50386->127.0.0.1:4444 tcp:127.0.0.1:50386->127.0.0.1:4444 tcp:127.0.0.1:50386->127.0.0.1:4444] peer=127.0.0.1:4444 lineage=["init" "shell.sh" "python3" "python3"] why=["standard input and output are a TCP socket connected to 127.0.0.1 port 4444" "the program is named like a shell or a script interpreter: python3"]
 ```
 
 An alert is one line. `incident` numbers the intrusion it belongs to and `change` says whether this line opens it or makes it worse. Each of those shells went on to run commands, and every one of them inherited the connection: they are counted in the incident, not printed as alerts of their own. `severity` follows what the connection can be used for: input and output on the network is `high`, and a program named like a shell is one step above. `why` says what was seen, in words. The second alert is raised when the Python process creates a child, before any shell is executed: what is checked is what the descriptors are, not which calls put them there or what the program is called. [ADR 0007](docs/adr/0007-direct-shell-is-a-state-of-the-standard-descriptors.md), [ADR 0008](docs/adr/0008-one-alert-per-incident.md)
+
+Some programs are in that state by design: a service that inetd or systemd starts on the accepted connection has it as its standard input. An exception tells the sensor so. It names the program by the identity of its executable, device and inode, and by where it runs, never by its name, and it must give a reason. [docs/exceptions.md](docs/exceptions.md)
+
+```console
+$ sudo bin/shellwatch run -exceptions /etc/shellwatch/exceptions.yaml
+```
 
 Live, the sensor is quiet until something is wrong. `-show` adds the events it is working from:
 
@@ -52,7 +58,7 @@ $ sudo bin/shellwatch run -show fork,exec,exit
 | Event | When | What it carries |
 | --- | --- | --- |
 | `exec` | A process replaces its image | Who it is and who created it, its real and effective uid, the file that runs (device and inode, owner and mode), the path given to `execve`, the arguments, its control group, its mount and pid namespaces, and what its descriptors 0, 1 and 2 are: the kind of file and its identity and, for a socket, its family, protocol, state and both ends |
-| `fork` | A process is created. Threads are not processes and are not reported | The same facts about the new process |
+| `fork` | A process is created. Threads are not processes and are not reported | The same facts about the new process, except the path and the arguments |
 | `exit` | The last thread of a process ends | Its exit status, or the signal that killed it |
 | `snapshot` | Once for every process that was already running when the sensor started | The same facts as `fork`, plus the path of its image |
 | `cgroup`, `cgroup_gone` | A control group is created or removed, and once for every group that already existed | Its id and its path, which is what ties a process to its container |
@@ -93,6 +99,7 @@ It exits with status 1 and names the failed check when the sensor cannot run, so
 - **Identities that cannot be reused or renamed.** A process is its pid plus its start time: the kernel reuses pids, and the pair is unique while the machine is up. A file is its device plus its inode: what runs is identified by what the kernel opened, not by a path that can point somewhere else a moment later.
 - **A process table built from the events alone.** Lineage and container come from a table that never looks at the machine: it is fed the same events that get recorded, so a recording replays to the same answers. It holds a bounded number of processes, remembers one that exited only while something that is still held descends from it, and expects holes: when a pid comes back with another start time, the exit that was missed is inferred.
 - **Detections that read state, not names.** The first one asks what descriptors 0, 1 and 2 are. An internet socket that is not listening is a signal under any program name; the name only makes it more urgent. [ADR 0007](docs/adr/0007-direct-shell-is-a-state-of-the-standard-descriptors.md)
+- **Exceptions by identity.** What is legitimate is named by the device and inode of its executable, which must belong to root, together with what it descends from or the control group it runs in. A name, a path, a link or a mount over the path neither makes nor defeats an exception. The file is read strictly and its hash is printed at startup. [ADR 0009](docs/adr/0009-exceptions-by-file-identity.md)
 - **One alert per incident.** What a suspect process starts belongs to the same incident. An alert is raised when an incident opens and again only when it gets worse, with no clock involved, so a recording replays to the same alerts. [ADR 0008](docs/adr/0008-one-alert-per-incident.md)
 - **One ordered ring.** Events travel through a BPF ring buffer shared by all CPUs, which keeps a single global order, and losses are counted per kind of event.
 - **A reproducible kernel object.** The object embedded in the binary is built by a pinned compiler from pinned headers, and CI rebuilds it and fails on any difference. [ADR 0005](docs/adr/0005-reproducible-kernel-object.md), [ADR 0006](docs/adr/0006-kernel-types-from-the-test-matrix.md)
@@ -128,7 +135,8 @@ Alongside the detections: an evasion matrix that records, technique by technique
 
 ## Limitations today
 
-- One detection so far, and no way yet to write an exception for it. A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert.
+- One detection so far. A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert until an [exception](docs/exceptions.md) is written for it.
+- An exception takes the identity of a program when the sensor starts. After an upgrade replaces the program the sensor has to be restarted, and a program inside a container cannot be named yet.
 - A shell that reaches the network through a pipe, a terminal or a local socket held by another process has no network socket of its own and is not detected yet. That is the next detection.
 - Alerts are printed as text. A machine-readable output for them is not there yet.
 - The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.

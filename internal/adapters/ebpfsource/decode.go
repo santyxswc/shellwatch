@@ -131,8 +131,6 @@ func decodeExec(raw []byte, clock bootClock) (domain.Event, error) {
 		FilenameTruncated: rec.Flags&execFilenameTruncated != 0,
 		Args:              argv(rec.Args[:], rec.ArgsLen),
 		ArgsTruncated:     rec.Flags&execArgsTruncated != 0,
-		ExeOwner:          rec.ExeOwner,
-		ExeMode:           rec.ExeMode,
 	}
 	return ev, nil
 }
@@ -206,6 +204,8 @@ func process(t *shellwatchSwTask) domain.Process {
 		EUID:         t.Euid,
 		Comm:         cString(t.Comm[:]),
 		Exe:          domain.FileID{Dev: t.Exe.Dev, Ino: t.Exe.Ino},
+		ExeOwner:     t.ExeOwner,
+		ExeMode:      t.ExeMode,
 		KernelThread: t.Flags&taskKernelThread != 0,
 		CgroupID:     t.CgroupId,
 		MntNS:        t.MntNs,

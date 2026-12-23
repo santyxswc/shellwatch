@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/santyxswc/shellwatch/blob/main/docs/exceptions.schema.json",
+  "title": "shellwatch exceptions",
+  "description": "Programs that are expected to trip a rule, named by the identity of their executable and by where they run.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {
+      "description": "Version of this format.",
+      "const": 1
+    },
+    "exceptions": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": { "$ref": "#/$defs/exception" }
+    }
+  },
+  "$defs": {
+    "exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rule", "reason", "executable"],
+      "anyOf": [
+        { "required": ["descends_from"] },
+        { "required": ["cgroup"] }
+      ],
+      "properties": {
+        "id": {
+          "description": "Name of the exception in what the sensor reports. Unique in the file.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+        },
+        "rule": {
+          "description": "The rule the exception applies to.",
+          "enum": ["R1"]
+        },
+        "reason": {
+          "description": "Why this is legitimate. One line of printable text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "executable": {
+          "description": "Absolute path of the program. It is turned into the identity of the file when the sensor starts; the file must belong to root and be writable by nobody else.",
+          "$ref": "#/$defs/path"
+        },
+        "descends_from": {
+          "description": "Absolute path of a program that one of the processes the subject descends from must be running. Same requirements as executable.",
+          "$ref": "#/$defs/path"
+        },
+        "cgroup": {
+          "description": "Control group the process must be in, as a path in the unified hierarchy, or a path followed by /* for every group below it.",
+          "type": "string",
+          "pattern": "^(/[^/*]+)+(/\\*)?$",
+          "not": { "pattern": "(^|/)\\.\\.?(/|$)" }
+        }
+      }
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^(/[^/]+)+$",
+      "not": { "pattern": "(^|/)\\.\\.?(/|$)" }
+    }
+  }
+}

@@ -87,6 +87,8 @@ struct sw_task {
 	struct sw_proc_key proc;
 	struct sw_proc_key parent;
 	struct sw_file_id exe; /* the image the process runs; zero for a kernel thread */
+	__u32 exe_owner;       /* uid that owns that file */
+	__u32 exe_mode;	       /* its mode bits, set-user-ID and set-group-ID included */
 	__u64 cgroup_id;       /* its control group in the unified hierarchy */
 	__u32 uid;	       /* real uid in the initial user namespace */
 	__u32 euid;	       /* effective uid in the initial user namespace */
@@ -109,8 +111,6 @@ struct sw_event_hdr {
 struct sw_exec_event {
 	struct sw_event_hdr hdr;
 	struct sw_task task;
-	__u32 exe_owner; /* uid that owns the file in task.exe */
-	__u32 exe_mode;	 /* its mode bits, set-user-ID and set-group-ID included */
 	__u32 flags;
 	__u32 args_len;		    /* bytes of args that are in use */
 	char filename[SW_PATH_LEN]; /* path as given to execve, NUL terminated */

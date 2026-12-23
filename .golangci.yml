@@ -34,6 +34,8 @@ linters:
               desc: domain and app must not depend on adapters
             - pkg: github.com/cilium/ebpf
               desc: access to the kernel belongs in adapters
+            - pkg: go.yaml.in/yaml
+              desc: file formats belong in adapters
   exclusions:
     rules:
       - path: _test\.go

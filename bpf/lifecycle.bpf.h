@@ -19,7 +19,6 @@ SEC("tp_btf/sched_process_exec")
 int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binprm *bprm)
 {
 	struct sw_exec_event *e;
-	struct inode *exe;
 	const char *filename;
 	unsigned long arg_start;
 	unsigned long arg_end;
@@ -42,16 +41,7 @@ int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binp
 	e->hdr.kind = SW_EVENT_EXEC;
 	sw_fill_task(&e->task, task);
 
-	/*
-	 * For a script this is its interpreter, the file whose code runs; bprm->filename is still
-	 * the script.
-	 */
-	exe = BPF_CORE_READ(task, mm, exe_file, f_inode);
-	if (exe) {
-		e->exe_owner = BPF_CORE_READ(exe, i_uid.val);
-		e->exe_mode = BPF_CORE_READ(exe, i_mode);
-	}
-
+	/* For a script this is the script, while the image in the task is its interpreter. */
 	filename = BPF_CORE_READ(bprm, filename);
 	n = bpf_probe_read_kernel_str(e->filename, sizeof(e->filename), filename);
 	if (n == sizeof(e->filename))
