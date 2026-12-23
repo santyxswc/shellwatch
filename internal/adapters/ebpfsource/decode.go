@@ -40,6 +40,8 @@ const (
 	credMapsRoot          = 1 << 0
 	credsInExec           = 1 << 0
 	credsProgramUnknown   = 1 << 1
+	credsFound            = 1 << 2
+	credsInPlace          = 1 << 3
 )
 
 // wireKinds maps the kinds of the wire format to the domain ones.
@@ -204,6 +206,8 @@ func decodeCreds(raw []byte, clock bootClock) (domain.Event, error) {
 			RunsAs: rec.Program.RunsAs,
 		},
 		ProgramUnknown: rec.Flags&credsProgramUnknown != 0,
+		Found:          rec.Flags&credsFound != 0,
+		InPlace:        rec.Flags&credsInPlace != 0,
 	}
 	return ev, nil
 }

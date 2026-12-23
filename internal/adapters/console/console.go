@@ -238,7 +238,8 @@ const maxCapsShown = 6
 // change writes what a change of credentials changed: the ids that are
 // another number from now on, the capabilities the process holds that it was
 // not permitted before, the depth of its user namespace when it is not the
-// initial one, and whether it happened in the execution of a program.
+// initial one, whether it happened in the execution of a program, and whether
+// nobody made it and it was found later.
 func change(c *domain.Creds) string {
 	ids := []struct {
 		name     string
@@ -279,6 +280,12 @@ func change(c *domain.Creds) string {
 	}
 	if c.InExec {
 		b.WriteString(" during=exec")
+	}
+	switch {
+	case c.Found && c.InPlace:
+		b.WriteString(" found=written-over")
+	case c.Found:
+		b.WriteString(" found=replaced")
 	}
 	return b.String()
 }

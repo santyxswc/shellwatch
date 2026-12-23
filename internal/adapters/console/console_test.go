@@ -114,6 +114,12 @@ func atLevel(ev domain.Event, level uint32) domain.Event {
 	return ev
 }
 
+// asFound marks a change of credentials as one that nobody installed.
+func asFound(ev domain.Event, found, inPlace bool) domain.Event {
+	ev.Creds.Found, ev.Creds.InPlace = found, inPlace
+	return ev
+}
+
 // oneOfEachKind returns a printable event of every kind.
 func oneOfEachKind() []domain.Event {
 	return []domain.Event{
@@ -308,6 +314,21 @@ func TestEmitLine(t *testing.T) {
 			name: "out of a namespace with nothing",
 			ev:   atLevel(credsEvent(false, func(*domain.Cred) {}), 1),
 			want: at + "creds " + who + `comm="su" userns_level=1->0`,
+		},
+		{
+			name: "credentials written over",
+			ev:   asFound(credsEvent(false, func(c *domain.Cred) { c.EUID = 0 }), true, true),
+			want: at + "creds " + who + `comm="su" ids=[euid=1000->0] found=written-over`,
+		},
+		{
+			name: "credentials replaced",
+			ev:   asFound(credsEvent(false, func(c *domain.Cred) { c.EUID = 0 }), true, false),
+			want: at + "creds " + who + `comm="su" ids=[euid=1000->0] found=replaced`,
+		},
+		{
+			name: "in place without having been found",
+			ev:   asFound(credsEvent(false, func(*domain.Cred) {}), false, true),
+			want: at + "creds " + who + `comm="su"`,
 		},
 		{
 			name: "nothing that is shown",

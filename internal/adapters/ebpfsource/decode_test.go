@@ -330,6 +330,14 @@ func wantUnknownProgram(inExec bool) domain.Event {
 	return ev
 }
 
+// wantFound is wantCreds with what says that nobody installed the new
+// credentials.
+func wantFound(found, inPlace bool) domain.Event {
+	ev := wantCreds(false, false, false)
+	ev.Creds.Found, ev.Creds.InPlace = found, inPlace
+	return ev
+}
+
 // ringRecords returns one valid record of every kind that comes through the
 // ring, by name.
 func ringRecords(tb testing.TB) map[string][]byte {
@@ -435,6 +443,21 @@ func TestDecode(t *testing.T) {
 			name: "creds with the program unknown alone",
 			raw:  serialise(t, wireCreds(credsProgramUnknown, 0, 0)), want: wantUnknownProgram(false),
 		},
+		{name: "creds found replaced", raw: serialise(t, wireCreds(credsFound, 0, 0)), want: wantFound(true, false)},
+		{
+			name: "creds found written over",
+			raw:  serialise(t, wireCreds(credsFound|credsInPlace, 0, 0)), want: wantFound(true, true),
+		},
+		{
+			name: "creds found that an execution prepared",
+			raw:  serialise(t, wireCreds(credsFound|credsInExec, 0, 0)),
+			want: func() domain.Event {
+				ev := wantCreds(true, false, false)
+				ev.Creds.Found = true
+				return ev
+			}(),
+		},
+		{name: "creds with the in place flag alone", raw: serialise(t, wireCreds(credsInPlace, 0, 0)), want: wantFound(false, true)},
 		{
 			name: "creds with root mapped before",
 			raw:  serialise(t, wireCreds(0, credMapsRoot, 0)), want: wantCreds(false, true, false),
@@ -445,7 +468,7 @@ func TestDecode(t *testing.T) {
 		},
 		{
 			name: "creds with unrelated flag bits",
-			raw: serialise(t, wireCreds(^uint32(credsInExec|credsProgramUnknown),
+			raw: serialise(t, wireCreds(^uint32(credsInExec|credsProgramUnknown|credsFound|credsInPlace),
 				^uint32(credMapsRoot), ^uint32(credMapsRoot))),
 			want: wantCreds(false, false, false),
 		},

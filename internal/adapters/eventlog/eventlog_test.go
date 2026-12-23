@@ -181,6 +181,23 @@ func unnotedCredsEvent() domain.Event {
 	return ev
 }
 
+// foundCredsEvent returns credentials that nobody installed, with no execution
+// and no program.
+func foundCredsEvent(inPlace bool) domain.Event {
+	ev := credsEvent()
+	ev.Creds.InExec, ev.Creds.Program = false, domain.Program{}
+	ev.Creds.Found, ev.Creds.InPlace = true, inPlace
+	return ev
+}
+
+// missedExecEvent returns credentials that an execution prepared and that were
+// found installed: every field of the program is there.
+func missedExecEvent() domain.Event {
+	ev := credsEvent()
+	ev.Creds.Found = true
+	return ev
+}
+
 // readAll reads every event of a recording.
 func readAll(data []byte) ([]domain.Event, error) {
 	r := NewReader(bytes.NewReader(data))
@@ -312,6 +329,15 @@ func TestRoundTrip(t *testing.T) {
 		{
 			name: "creds with a program that says one thing", ev: runsAsOnly,
 			contains: []string{`"program":{"dev":0,"ino":0,"owner":0,"mode":0,"runs_as":1000}`},
+		},
+		{
+			name: "creds found that an execution prepared", ev: missedExecEvent(),
+			contains: []string{`"in_exec":true,"program":{"dev":41,"ino":42,"owner":43,"mode":44,"runs_as":45},"found":true}}`},
+		},
+		{name: "creds found replaced", ev: foundCredsEvent(false), contains: []string{`"maps_root":true},"found":true}}`}},
+		{
+			name: "creds found written over", ev: foundCredsEvent(true),
+			contains: []string{`"maps_root":true},"found":true,"in_place":true}}`},
 		},
 		{name: "creds with descriptors", ev: withStdio(credsEvent(), ttyFD, pipeFD, tcp4FD)},
 		{
@@ -801,6 +827,18 @@ func pinned() []struct {
 				`"cap_effective":18446744073709551615,"cap_permitted":30,"cap_inheritable":31,"cap_bounding":32,` +
 				`"cap_ambient":33,"userns":34,"userns_level":35,"maps_root":true},` +
 				`"in_exec":true,"program_unknown":true}}`,
+		},
+		{
+			name: "creds found written over",
+			ev:   foundCredsEvent(true),
+			line: `{"v":6,"kind":"creds",` + head + `"creds":{` + who + `"comm":"su",` + where + `,` + closedStdio + `,` +
+				`"old":{"uid":1,"euid":2,"suid":3,"fsuid":4,"gid":5,"egid":6,"sgid":7,"fsgid":8,` +
+				`"cap_effective":9,"cap_permitted":10,"cap_inheritable":11,"cap_bounding":12,"cap_ambient":13,` +
+				`"userns":14,"userns_level":15,"maps_root":true},` +
+				`"new":{"uid":21,"euid":22,"suid":23,"fsuid":24,"gid":25,"egid":26,"sgid":27,"fsgid":28,` +
+				`"cap_effective":18446744073709551615,"cap_permitted":30,"cap_inheritable":31,"cap_bounding":32,` +
+				`"cap_ambient":33,"userns":34,"userns_level":35,"maps_root":true},` +
+				`"found":true,"in_place":true}}`,
 		},
 		{
 			name: "loss",

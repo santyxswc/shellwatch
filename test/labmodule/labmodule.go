@@ -51,10 +51,17 @@ const (
 	ActEffective = "effective"
 	// ActCapabilities gives every capability and changes no id.
 	ActCapabilities = "capabilities"
-	// ActOverwrite makes the user ids root in the credentials that are in
-	// use, without installing any. A space and the pid of the process follow
-	// it.
+
+	// The ones below install nothing. A space and the pid of the process
+	// follow them.
+
+	// ActOverwrite makes the user ids root in the credentials in use.
 	ActOverwrite = "overwrite"
+	// ActReplace has the process point to the credentials of root.
+	ActReplace = "replace"
+	// ActActAs does it only with the pointer to the credentials that the
+	// process acts with. The one that says who it is stays as it was.
+	ActActAs = "act-as"
 )
 
 //go:embed src/module.c
@@ -192,6 +199,8 @@ func layoutOfTheKernel() ([]string, error) {
 		{"MODULE_INIT_OFF", "init", module},
 		{"MODULE_EXIT_OFF", "exit", module},
 		{"TASK_CRED", "cred", task},
+		{"TASK_REAL_CRED", "real_cred", task},
+		{"CRED_USAGE", "usage", cred},
 		{"CRED_UID", "uid", cred},
 		{"CRED_EUID", "euid", cred},
 		{"CRED_SUID", "suid", cred},

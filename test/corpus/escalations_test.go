@@ -25,6 +25,7 @@ const escalationFile = "sample-escalation.sh"
 // The verdicts a made up escalation can end with.
 const (
 	rootedVerdict  = "# expect: alert\n# rule: P1\n# severity: critical\n"
+	writtenVerdict = "# expect: alert\n# rule: P2\n# severity: critical\n"
 	unseenVerdict  = "# expect: none\n# gap: in-place\n"
 	escalationBody = "\necho root > \"$1\" && cat \"$2\"\n"
 )
@@ -65,6 +66,11 @@ func TestEveryFieldOfAnEscalationIsReadAsWritten(t *testing.T) {
 		{
 			name: "one that alerts", verdict: rootedVerdict,
 			want:     Escalation{Alert: true, Rule: RuleUnearned, Severity: "critical"},
+			expected: "alert, critical",
+		},
+		{
+			name: "one that writes over credentials", verdict: writtenVerdict,
+			want:     Escalation{Alert: true, Rule: RuleTampered, Severity: "critical"},
 			expected: "alert, critical",
 		},
 		{
@@ -199,10 +205,12 @@ func TestTheTableOfEscalationsSaysWhatIsExpectedOfEach(t *testing.T) {
 			list: []Escalation{
 				{Name: "one", Brief: "First.", Source: "here", Alert: true, Rule: RuleUnearned, Severity: "critical"},
 				{Name: "two", Brief: "Second.", Source: "there", Gap: GapInPlace},
+				{Name: "three", Brief: "Third.", Source: "a book", Alert: true, Rule: RuleTampered, Severity: "critical"},
 			},
 			want: header +
 				"| [`one`](../test/corpus/escalations/one.sh) | First. | here | alert, critical, by P1 |\n" +
-				"| [`two`](../test/corpus/escalations/two.sh) | Second. | there | none: written in place |\n",
+				"| [`two`](../test/corpus/escalations/two.sh) | Second. | there | none: written in place |\n" +
+				"| [`three`](../test/corpus/escalations/three.sh) | Third. | a book | alert, critical, by P2 |\n",
 		},
 	}
 	for _, tt := range tests {
@@ -234,6 +242,17 @@ func TestAtLeastFourEscalationsExpectAnAlert(t *testing.T) {
 	}
 	if alerts < 4 {
 		t.Errorf("%d escalations expect an alert, want at least 4", alerts)
+	}
+}
+
+func TestTheEscalationsTryBothRulesOfCredentials(t *testing.T) {
+	list := escalationsOfTheProject(t)
+	rules := map[string]int{}
+	for i := range list {
+		rules[list[i].Rule]++
+	}
+	if rules[RuleUnearned] == 0 || rules[RuleTampered] == 0 {
+		t.Errorf("escalations by rule = %v, want some for each", rules)
 	}
 }
 

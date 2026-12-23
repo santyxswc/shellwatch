@@ -64,6 +64,10 @@ const RelayedShell Rule = "R2"
 // the kernel itself gives to them.
 const UnearnedPrivilege Rule = "P1"
 
+// TamperedCredentials is the detection of a process whose credentials are not
+// the last ones the kernel installed on it: somebody wrote over them.
+const TamperedCredentials Rule = "P2"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -94,6 +98,12 @@ func (r Rule) Info() RuleInfo {
 		return RuleInfo{
 			Name:       "unearned-privilege",
 			Summary:    "A process became root, or took capabilities, that its old credentials did not allow it to take.",
+			Techniques: []string{"T1068"},
+		}
+	case TamperedCredentials:
+		return RuleInfo{
+			Name:       "tampered-credentials",
+			Summary:    "A process has other credentials than the last ones the kernel installed on it.",
 			Techniques: []string{"T1068"},
 		}
 	default:

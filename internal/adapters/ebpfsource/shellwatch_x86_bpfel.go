@@ -85,12 +85,6 @@ type shellwatchSwExecEvent struct {
 	Args     [512]int8
 }
 
-type shellwatchSwExecNote struct {
-	_       structs.HostLayout
-	Cred    uint64
-	Program shellwatchSwProgram
-}
-
 type shellwatchSwExitEvent struct {
 	_        structs.HostLayout
 	Hdr      shellwatchSwEventHdr
@@ -184,13 +178,23 @@ type shellwatchSwTask struct {
 	Stdio    [3]shellwatchSwFd
 }
 
+type shellwatchSwTaskNote struct {
+	_            structs.HostLayout
+	Cred         uint64
+	Known        shellwatchSwCred
+	ExecCred     uint64
+	Program      shellwatchSwProgram
+	ProgramKnown uint8
+	Pad          [7]uint8
+}
+
 // Names of all BPF objects in the ELF.
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
 	shellwatchMapSwEvents               = "sw_events"
-	shellwatchMapSwExecNotes            = "sw_exec_notes"
 	shellwatchMapSwLost                 = "sw_lost"
+	shellwatchMapSwTaskNotes            = "sw_task_notes"
 	shellwatchMapSwWantedFiles          = "sw_wanted_files"
 	shellwatchMapSwWantedProcs          = "sw_wanted_procs"
 	shellwatchProgSwCgroupMkdir         = "sw_cgroup_mkdir"
@@ -198,6 +202,7 @@ const (
 	shellwatchProgSwCreds               = "sw_creds"
 	shellwatchProgSwExec                = "sw_exec"
 	shellwatchProgSwExecCreds           = "sw_exec_creds"
+	shellwatchProgSwExecPrepares        = "sw_exec_prepares"
 	shellwatchProgSwExit                = "sw_exit"
 	shellwatchProgSwFork                = "sw_fork"
 	shellwatchProgSwHolders             = "sw_holders"
@@ -260,15 +265,16 @@ type shellwatchSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchProgramSpecs struct {
-	SwCgroupMkdir *ebpf.ProgramSpec `ebpf:"sw_cgroup_mkdir"`
-	SwCgroupRmdir *ebpf.ProgramSpec `ebpf:"sw_cgroup_rmdir"`
-	SwCreds       *ebpf.ProgramSpec `ebpf:"sw_creds"`
-	SwExec        *ebpf.ProgramSpec `ebpf:"sw_exec"`
-	SwExecCreds   *ebpf.ProgramSpec `ebpf:"sw_exec_creds"`
-	SwExit        *ebpf.ProgramSpec `ebpf:"sw_exit"`
-	SwFork        *ebpf.ProgramSpec `ebpf:"sw_fork"`
-	SwHolders     *ebpf.ProgramSpec `ebpf:"sw_holders"`
-	SwSnapshot    *ebpf.ProgramSpec `ebpf:"sw_snapshot"`
+	SwCgroupMkdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_mkdir"`
+	SwCgroupRmdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_rmdir"`
+	SwCreds        *ebpf.ProgramSpec `ebpf:"sw_creds"`
+	SwExec         *ebpf.ProgramSpec `ebpf:"sw_exec"`
+	SwExecCreds    *ebpf.ProgramSpec `ebpf:"sw_exec_creds"`
+	SwExecPrepares *ebpf.ProgramSpec `ebpf:"sw_exec_prepares"`
+	SwExit         *ebpf.ProgramSpec `ebpf:"sw_exit"`
+	SwFork         *ebpf.ProgramSpec `ebpf:"sw_fork"`
+	SwHolders      *ebpf.ProgramSpec `ebpf:"sw_holders"`
+	SwSnapshot     *ebpf.ProgramSpec `ebpf:"sw_snapshot"`
 }
 
 // shellwatchMapSpecs contains maps before they are loaded into the kernel.
@@ -276,8 +282,8 @@ type shellwatchProgramSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchMapSpecs struct {
 	SwEvents      *ebpf.MapSpec `ebpf:"sw_events"`
-	SwExecNotes   *ebpf.MapSpec `ebpf:"sw_exec_notes"`
 	SwLost        *ebpf.MapSpec `ebpf:"sw_lost"`
+	SwTaskNotes   *ebpf.MapSpec `ebpf:"sw_task_notes"`
 	SwWantedFiles *ebpf.MapSpec `ebpf:"sw_wanted_files"`
 	SwWantedProcs *ebpf.MapSpec `ebpf:"sw_wanted_procs"`
 }
@@ -323,8 +329,8 @@ func (o *shellwatchObjects) Close() error {
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchMaps struct {
 	SwEvents      *ebpf.Map `ebpf:"sw_events"`
-	SwExecNotes   *ebpf.Map `ebpf:"sw_exec_notes"`
 	SwLost        *ebpf.Map `ebpf:"sw_lost"`
+	SwTaskNotes   *ebpf.Map `ebpf:"sw_task_notes"`
 	SwWantedFiles *ebpf.Map `ebpf:"sw_wanted_files"`
 	SwWantedProcs *ebpf.Map `ebpf:"sw_wanted_procs"`
 }
@@ -332,8 +338,8 @@ type shellwatchMaps struct {
 func (m *shellwatchMaps) Close() error {
 	return _ShellwatchClose(
 		m.SwEvents,
-		m.SwExecNotes,
 		m.SwLost,
+		m.SwTaskNotes,
 		m.SwWantedFiles,
 		m.SwWantedProcs,
 	)
@@ -363,15 +369,16 @@ type shellwatchVariables struct {
 //
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchPrograms struct {
-	SwCgroupMkdir *ebpf.Program `ebpf:"sw_cgroup_mkdir"`
-	SwCgroupRmdir *ebpf.Program `ebpf:"sw_cgroup_rmdir"`
-	SwCreds       *ebpf.Program `ebpf:"sw_creds"`
-	SwExec        *ebpf.Program `ebpf:"sw_exec"`
-	SwExecCreds   *ebpf.Program `ebpf:"sw_exec_creds"`
-	SwExit        *ebpf.Program `ebpf:"sw_exit"`
-	SwFork        *ebpf.Program `ebpf:"sw_fork"`
-	SwHolders     *ebpf.Program `ebpf:"sw_holders"`
-	SwSnapshot    *ebpf.Program `ebpf:"sw_snapshot"`
+	SwCgroupMkdir  *ebpf.Program `ebpf:"sw_cgroup_mkdir"`
+	SwCgroupRmdir  *ebpf.Program `ebpf:"sw_cgroup_rmdir"`
+	SwCreds        *ebpf.Program `ebpf:"sw_creds"`
+	SwExec         *ebpf.Program `ebpf:"sw_exec"`
+	SwExecCreds    *ebpf.Program `ebpf:"sw_exec_creds"`
+	SwExecPrepares *ebpf.Program `ebpf:"sw_exec_prepares"`
+	SwExit         *ebpf.Program `ebpf:"sw_exit"`
+	SwFork         *ebpf.Program `ebpf:"sw_fork"`
+	SwHolders      *ebpf.Program `ebpf:"sw_holders"`
+	SwSnapshot     *ebpf.Program `ebpf:"sw_snapshot"`
 }
 
 func (p *shellwatchPrograms) Close() error {
@@ -381,6 +388,7 @@ func (p *shellwatchPrograms) Close() error {
 		p.SwCreds,
 		p.SwExec,
 		p.SwExecCreds,
+		p.SwExecPrepares,
 		p.SwExit,
 		p.SwFork,
 		p.SwHolders,

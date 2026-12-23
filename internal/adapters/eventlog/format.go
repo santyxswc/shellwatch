@@ -161,8 +161,10 @@ type credsRec struct {
 	InExec  bool        `json:"in_exec,omitempty"`
 	Program *programRec `json:"program,omitempty"`
 	// ProgramUnknown says that an execution has no program because the
-	// kernel could not note it down.
+	// sensor could not note it down.
 	ProgramUnknown bool `json:"program_unknown,omitempty"`
+	Found          bool `json:"found,omitempty"`
+	InPlace        bool `json:"in_place,omitempty"`
 }
 
 // programRec is the recorded form of domain.Program.
@@ -426,6 +428,8 @@ func toRecord(ev domain.Event) (record, error) {
 				Program:    fromProgram(ev.Creds.Program),
 
 				ProgramUnknown: ev.Creds.ProgramUnknown,
+				Found:          ev.Creds.Found,
+				InPlace:        ev.Creds.InPlace,
 			}
 		}
 	default:
@@ -592,6 +596,8 @@ func (rec record) toEvent() (domain.Event, error) {
 				Program: rec.Creds.Program.toProgram(),
 
 				ProgramUnknown: rec.Creds.ProgramUnknown,
+				Found:          rec.Creds.Found,
+				InPlace:        rec.Creds.InPlace,
 			}
 		}
 	}

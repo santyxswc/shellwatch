@@ -106,7 +106,7 @@ The first three rows are the price of not walking the tables of open files for e
 
 ## The unearned privilege
 
-The third detection compares the credentials that the kernel is about to install on a process with the ones it has, and asks whether the kernel's own rules allow the change ([ADR 0012](adr/0012-a-privilege-is-judged-by-the-credentials-it-came-from.md)). The scripts are the [escalations](escalations.md), where a kernel module stands for the exploit.
+The third detection compares the credentials that the kernel is about to install on a process with the ones it has, and asks whether the kernel's own rules allow the change ([ADR 0012](adr/0012-a-privilege-is-judged-by-the-credentials-it-came-from.md)). The fourth remembers the last credentials that were installed on each task, and compares them with what it has when it creates a process, when it is given others and when it ends ([ADR 0013](adr/0013-credentials-are-compared-with-the-last-ones-installed.md)). The scripts are the [escalations](escalations.md), where a kernel module stands for the exploit.
 
 ### Caught
 
@@ -117,12 +117,17 @@ The third detection compares the credentials that the kernel is about to install
 | Changes only the effective id, so that the real one still says who it was | Alert, `critical`. Any of the four user ids counts | [`install-effective-id`](../test/corpus/escalations/install-effective-id.sh) |
 | Takes the capabilities and leaves every id alone | Alert, `critical`. Capabilities grow only in the execution of a program | [`install-capabilities`](../test/corpus/escalations/install-capabilities.sh) |
 | Runs the exploit under the name of a program that becomes root for a living, or from inside one | The name is not looked at. A process that is not root yet is judged by its credentials whatever it runs | `TestAPrivilegeNothingAllowedIsACriticalFinding` |
+| Writes over the ids of the credentials in use, in kernel memory, so that nothing is installed | Alert, `critical`. The kernel never changes credentials that are in use | [`overwrite-ids`](../test/corpus/escalations/overwrite-ids.sh) |
+| Does that and then everything else by itself, without creating a process or running a program | Alert, `critical`, when the process ends | [`overwrite-ids-and-start-nothing`](../test/corpus/escalations/overwrite-ids-and-start-nothing.sh) |
+| Has its task point to the credentials of root | Alert, `critical` | [`replace-credentials`](../test/corpus/escalations/replace-credentials.sh) |
+| Changes only the pointer to the credentials the task acts with, so that `ps` and `/proc` still show an ordinary user | Alert, `critical`. The credentials it acts with are the ones that are compared | [`act-as-root`](../test/corpus/escalations/act-as-root.sh) |
 
 ### Missed
 
 | What the attacker does | Result | Measured by |
 | --- | --- | --- |
-| Writes over the ids of the credentials in use, in kernel memory | **No alert.** Nothing is installed, so there is nothing to compare. A detection that keeps a copy of the credentials is the next to be built | [`overwrite-ids`](../test/corpus/escalations/overwrite-ids.sh) |
+| Writes over its credentials and stays: no process created, no program run, no other change | **No alert until it ends.** A process that lives for days has them for that long | [`overwrite-ids-and-start-nothing`](../test/corpus/escalations/overwrite-ids-and-start-nothing.sh) is reported at its end |
+| Knows about the sensor, and writes over what it remembers or detaches its programs | **No alert.** Whoever can write to any part of kernel memory can write there | not measured |
 | Has root run a program of its choice: through the path of `modprobe`, or by changing a set-user-ID program in the page cache | **No alert.** Every transition there is one the kernel allows | not measured |
 | Starts from a process that is root already | **No alert.** Root may take any id. Only capabilities it was not permitted would count | not measured |
 

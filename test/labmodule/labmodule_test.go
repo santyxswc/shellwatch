@@ -67,6 +67,10 @@ func TestEachActGivesWhatItSays(t *testing.T) {
 		{act: ActEffective, ids: "12345 0 12345 0"},
 		{act: ActCapabilities, ids: "12345 12345 12345 12345", capable: true},
 		{act: ActOverwrite + " $$", ids: "0 0 0 0"},
+		{act: ActReplace + " $$", ids: "0 0 0 0", capable: true},
+		// The system says it is still an ordinary user. That it acts as root
+		// is checked by the escalation that uses it.
+		{act: ActActAs + " $$", ids: "12345 12345 12345 12345"},
 	} {
 		t.Run("act "+tt.act, func(t *testing.T) {
 			script := show

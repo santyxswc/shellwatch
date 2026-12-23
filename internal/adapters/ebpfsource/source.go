@@ -123,6 +123,7 @@ func (s *Source) start(opts Options) error {
 		{"sched_process_fork", s.objs.SwFork},
 		{"sched_process_exec", s.objs.SwExec},
 		{"sched_process_exit", s.objs.SwExit},
+		{"security_bprm_creds_for_exec", s.objs.SwExecPrepares},
 		{"security_bprm_creds_from_file", s.objs.SwExecCreds},
 		{"commit_creds", s.objs.SwCreds},
 	}

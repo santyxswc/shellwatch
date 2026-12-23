@@ -210,6 +210,10 @@ func TestAlertLineShowsTheChangeOfCredentials(t *testing.T) {
 	suid := credsEvent(true, func(c *domain.Cred) { c.EUID, c.Permitted = 0, 1<<41-1 }).Creds
 	inside := credsEvent(false, func(c *domain.Cred) { c.UID, c.UserNSLevel = 0, 1 }).Creds
 
+	toRoot := func(c *domain.Cred) { c.UID = 0 }
+	written := asFound(credsEvent(false, toRoot), true, true).Creds
+	swapped := asFound(credsEvent(false, toRoot), true, false).Creds
+
 	tests := []struct {
 		name  string
 		creds *domain.Creds
@@ -219,6 +223,8 @@ func TestAlertLineShowsTheChangeOfCredentials(t *testing.T) {
 		{name: "ids", creds: rooted, want: " ids=[uid=1000->0 euid=1000->0]"},
 		{name: "an execution", creds: suid, want: " ids=[euid=1000->0] gained=[41 capabilities] during=exec"},
 		{name: "inside a namespace", creds: inside, want: " ids=[uid=1000->0] userns_level=0->1"},
+		{name: "written over", creds: written, want: " ids=[uid=1000->0] found=written-over"},
+		{name: "replaced", creds: swapped, want: " ids=[uid=1000->0] found=replaced"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

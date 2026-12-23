@@ -16,12 +16,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
+	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
 
+	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -121,15 +126,21 @@ func onlyChange(t *testing.T, cmd *exec.Cmd) *domain.Creds {
 	return got[0]
 }
 
-// publicTrue returns the path of a copy of the program true, owned by root,
-// that every user can execute and that may give privileges to who does.
+// publicTrue returns the path of a public copy of the program true.
+func publicTrue(t *testing.T) string {
+	t.Helper()
+	return publicCopy(t, "true")
+}
+
+// publicCopy returns the path of a copy of a program, owned by root, that
+// every user can execute and that may give privileges to who does.
 //
 // It is put in a file system of its own. The VM mounts all of its own with
 // nosuid, and there the kernel ignores the set-user-ID bit and the
 // capabilities of a file.
-func publicTrue(t *testing.T) string {
+func publicCopy(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(program(t, "true"))
+	data, err := os.ReadFile(program(t, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +157,7 @@ func publicTrue(t *testing.T) string {
 			t.Errorf("unmount %s: %v", dir, err)
 		}
 	})
-	path := filepath.Join(dir, "true")
+	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -368,5 +379,275 @@ func TestAUserNamespaceThatHasTheRootOfTheMachineIsReportedAsSuch(t *testing.T) 
 				t.Errorf("Old = %+v, want user %d in a namespace one deep where root has an id", o, nobodyUID)
 			}
 		})
+	}
+}
+
+// The kernel skips a tracing program that is already running on the same CPU,
+// so some changes of credentials can go unseen when many processes make them
+// at once. They are noticed later, as credentials that nobody installed, and
+// none may raise an alert.
+func TestManyChangesAtOnceAreNotTakenForTampering(t *testing.T) {
+	requireKernel(t)
+	setuid := publicTrue(t)
+	if err := os.Chmod(setuid, 0o755|os.ModeSetuid); err != nil {
+		t.Fatal(err)
+	}
+	self := launcher(t)
+	w := watch(t)
+
+	const workers, rounds = 16, 100
+	var group sync.WaitGroup
+	for n := range workers {
+		group.Go(func() {
+			for i := range rounds {
+				cmd := asNobody(exec.Command(setuid))
+				if act := []string{"", actDrop, actRestore, actCapable}[(n+i)%4]; act != "" {
+					cmd = exec.Command(self)
+					cmd.Env = append(os.Environ(), credsEnv+"="+act)
+				}
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Errorf("%s: %v: %s", cmd.Path, err, out)
+				}
+			}
+		})
+	}
+	// The end of one more process, started after all the others are over, says
+	// that everything before it has been read.
+	var last atomic.Int64
+	go func() {
+		group.Wait()
+		cmd := exec.Command("true")
+		if err := cmd.Start(); err != nil {
+			t.Errorf("run the marker: %v", err)
+			return
+		}
+		last.Store(int64(cmd.Process.Pid))
+		_ = cmd.Wait()
+	}()
+
+	// The events are read while the processes run, or the ring would fill up.
+	changes, late, ended := 0, 0, make(map[uint32]bool)
+	w.until("exit of the marker", func(ev domain.Event) bool {
+		switch ev.Kind {
+		case domain.KindCreds:
+			changes++
+			// The hook was skipped, and the change noticed afterwards.
+			if ev.Creds.Found {
+				late++
+			}
+			if ev.Creds.InPlace {
+				t.Errorf("a change was taken for credentials written over: %+v", ev.Creds)
+			}
+		case domain.KindFork:
+			delete(ended, ev.Fork.Key.PID)
+		case domain.KindExit:
+			ended[ev.Exit.Proc.PID] = true
+		default:
+		}
+		marker := last.Load()
+		return marker != 0 && ended[pidOf(int(marker))]
+	})
+	if want := workers * rounds * 3 / 4; changes < want*9/10 {
+		t.Errorf("%d changes of credentials reported, want about %d", changes, want)
+	}
+	t.Logf("%d changes reported of the %d made, %d of them late", changes, workers*rounds*3/4, late)
+	for name, prog := range map[string]*ebpf.Program{
+		"sched_process_fork":            w.src.objs.SwFork,
+		"sched_process_exec":            w.src.objs.SwExec,
+		"sched_process_exit":            w.src.objs.SwExit,
+		"security_bprm_creds_for_exec":  w.src.objs.SwExecPrepares,
+		"security_bprm_creds_from_file": w.src.objs.SwExecCreds,
+		"commit_creds":                  w.src.objs.SwCreds,
+	} {
+		stats, err := prog.Stats()
+		if err != nil {
+			t.Errorf("read how often %s was skipped: %v", name, err)
+		} else if stats.RecursionMisses != 0 {
+			t.Logf("the kernel skipped %s %d times", name, stats.RecursionMisses)
+		}
+	}
+	for _, a := range w.alerts {
+		if a.Rule == detect.UnearnedPrivilege || a.Rule == detect.TamperedCredentials {
+			t.Errorf("%s about %s: %q", a.Rule, a.Process.Comm, a.Reasons)
+		}
+	}
+}
+
+// The process executes two programs, and the second has the set-user-ID bit:
+// what is noted down about the first must not be taken for the second.
+func TestAHookThatIsSkippedRaisesNothingAboutASetUserIDProgram(t *testing.T) {
+	requireKernel(t)
+	path := publicTrue(t)
+	if err := os.Chmod(path, 0o755|os.ModeSetuid); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, skipped := range map[string]func(*Source) *ebpf.Program{
+		"none":                          func(*Source) *ebpf.Program { return nil },
+		"security_bprm_creds_for_exec":  func(s *Source) *ebpf.Program { return s.objs.SwExecPrepares },
+		"security_bprm_creds_from_file": func(s *Source) *ebpf.Program { return s.objs.SwExecCreds },
+		"commit_creds":                  func(s *Source) *ebpf.Program { return s.objs.SwCreds },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := watch(t)
+			cmd := asNobody(exec.Command(program(t, "sh"), "-c", `read -r _; exec "$0"`, path))
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pid := cmd.Process.Pid
+			w.until("execution of the shell", func(ev domain.Event) bool {
+				return ev.Kind == domain.KindExec && ev.Exec.Key.PID == pidOf(pid)
+			})
+			if prog := skipped(w.src); prog != nil {
+				detach(t, w.src, prog)
+			}
+			if _, err := stdin.Write([]byte("\n")); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+
+			reported := 0
+			w.until("exit of the program", func(ev domain.Event) bool {
+				if ev.Kind == domain.KindCreds && ev.Creds.Key.PID == pidOf(pid) {
+					reported++
+				}
+				return ev.Kind == domain.KindExit && ev.Exit.Proc.PID == pidOf(pid)
+			})
+			if reported != 1 {
+				t.Errorf("the change was reported %d times, want once", reported)
+			}
+			if alerts := w.about(pid); len(alerts) != 0 {
+				t.Errorf("a legitimate execution raised an alert: %+v", alerts)
+			}
+		})
+	}
+}
+
+// detach takes one program off its hook, which is what the process under test
+// would see if the kernel skipped it.
+func detach(t *testing.T, src *Source, prog *ebpf.Program) {
+	t.Helper()
+	info, err := prog.Info()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := info.ID()
+	for i, l := range src.links {
+		about, err := l.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if about.Program != id {
+			continue
+		}
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		src.links = slices.Delete(src.links, i, i+1)
+		return
+	}
+	t.Fatalf("%s is not attached", info.Name)
+}
+
+// Nothing can make the kernel skip a program on purpose, so the note that it
+// keeps about a process is rewritten to what it would say if it had. The
+// process runs a set-user-ID program and really has the credentials of root.
+func TestAMissedInstallationIsJudgedByWhatTheExecutionPrepared(t *testing.T) {
+	requireKernel(t)
+	path := publicCopy(t, "cat")
+	if err := os.Chmod(path, 0o755|os.ModeSetuid); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, prepared := range map[string]bool{
+		"they are what the execution prepared": true,
+		"they are something else":              false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := watch(t)
+			cmd := asNobody(exec.Command(path))
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pid := pidOf(cmd.Process.Pid)
+			w.until("execution of the program", func(ev domain.Event) bool {
+				return ev.Kind == domain.KindExec && ev.Exec.Key.PID == pid
+			})
+
+			missInstallation(t, w.src.objs.SwTaskNotes, cmd.Process.Pid, prepared)
+			if err := stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+
+			var found []*domain.Creds
+			w.until("exit of the program", func(ev domain.Event) bool {
+				if ev.Kind == domain.KindCreds && ev.Creds.Found {
+					found = append(found, ev.Creds)
+				}
+				return ev.Kind == domain.KindExit && ev.Exit.Proc.PID == pid
+			})
+			if len(found) != 1 {
+				t.Fatalf("%d records of credentials that nobody installed, want 1: %+v", len(found), found)
+			}
+			c := found[0]
+			if c.InPlace || c.InExec != prepared || c.New.EUID != 0 || c.Old.EUID != nobodyUID {
+				t.Errorf("the record is not what was prepared: %+v", c)
+			}
+			if prepared {
+				if c.Program.Mode&domain.ModeSetUID == 0 || c.Program.RunsAs != 0 {
+					t.Errorf("the program is %+v, want the set-user-ID one of root", c.Program)
+				}
+				if alerts := w.about(cmd.Process.Pid); len(alerts) != 0 {
+					t.Errorf("an installation that was missed raised an alert: %+v", alerts)
+				}
+				return
+			}
+			if a := w.one(cmd.Process.Pid); a.Rule != detect.TamperedCredentials {
+				t.Errorf("the alert is of %s, want %s: %q", a.Rule, detect.TamperedCredentials, a.Reasons)
+			}
+		})
+	}
+}
+
+// missInstallation has the note about a process say that the last credentials
+// installed on it are those of the ordinary user of the tests, in another
+// object, and that the execution prepared the ones it has now, or did not.
+func missInstallation(t *testing.T, notes *ebpf.Map, pid int, prepared bool) {
+	t.Helper()
+	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	key := int32(fd)
+
+	var note shellwatchSwTaskNote
+	if err := notes.Lookup(key, &note); err != nil {
+		t.Fatalf("read the note about the process: %v", err)
+	}
+	if note.ExecCred != 1 {
+		t.Errorf("the note still has %#x as prepared, after it was installed", note.ExecCred)
+	}
+	if prepared {
+		note.ExecCred = note.Cred
+	}
+	note.Cred = 8
+	note.Known.Euid, note.Known.Suid, note.Known.Fsuid = nobodyUID, nobodyUID, nobodyUID
+	note.Known.CapEffective, note.Known.CapPermitted = 0, 0
+	if err := notes.Update(key, &note, ebpf.UpdateExist); err != nil {
+		t.Fatalf("write the note about the process: %v", err)
 	}
 }

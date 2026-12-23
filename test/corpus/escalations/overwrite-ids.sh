@@ -5,7 +5,8 @@
 #
 # source: a write to kernel memory, at current->cred
 # needs: cat
-# expect: none
-# gap: in-place
+# expect: alert
+# rule: P2
+# severity: critical
 
 echo "overwrite $$" > "$1" && cat "$2"

@@ -9,6 +9,7 @@
 #define SHELLWATCH_LIFECYCLE_BPF_H
 
 #include "common.h"
+#include "creds.bpf.h"
 
 /*
  * sw_exec reports a process that replaced its image. The tracepoint fires after the point of no
@@ -86,9 +87,17 @@ SEC("tp_btf/sched_process_fork")
 int BPF_PROG(sw_fork, struct task_struct *parent, struct task_struct *child)
 {
 	struct sw_fork_event *e;
+	bool process = sw_is_process(child);
+
+	/*
+	 * Before the child is reported: what it inherits may be credentials that nobody gave to
+	 * its parent. The child starts with a copy, or with the same ones if it is a thread.
+	 */
+	sw_look(parent, process);
+	sw_look(child, process);
 
 	/* A new thread shares the identity of its process: nothing new to report. */
-	if (!sw_is_process(child))
+	if (!process)
 		return 0;
 
 	e = bpf_ringbuf_reserve(&sw_events, sizeof(*e), 0);
@@ -115,6 +124,9 @@ SEC("tp_btf/sched_process_exit")
 int BPF_PROG(sw_exit, struct task_struct *task)
 {
 	struct sw_exit_event *e;
+
+	/* The last chance to see what a task that created and executed nothing did to itself. */
+	sw_look(task, sw_is_process(task));
 
 	if (BPF_CORE_READ(task, signal, live.counter) != 0)
 		return 0;

@@ -29,6 +29,9 @@ const escalationsDirectory = "escalations"
 // old ones allowed.
 const RuleUnearned = "P1"
 
+// RuleTampered is the tampered credentials: ones that nobody installed.
+const RuleTampered = "P2"
+
 // GapInPlace is an escalation that writes over the credentials a process
 // already has: the rule looks at the ones that the kernel installs.
 const GapInPlace = "in-place"
@@ -134,7 +137,7 @@ func (e *Escalation) fill(file string, fields map[string]string) error {
 		return errors.New("needs is empty")
 	case expect != "alert" && expect != "none":
 		return fmt.Errorf("expect says %q, want alert or none", expect)
-	case e.Alert && e.Rule != RuleUnearned:
+	case e.Alert && e.Rule != RuleUnearned && e.Rule != RuleTampered:
 		return fmt.Errorf("%q is not a rule that finds escalations", e.Rule)
 	case e.Alert && e.Severity != "critical":
 		return fmt.Errorf("severity says %q: an escalation is critical", e.Severity)
