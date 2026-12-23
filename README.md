@@ -6,7 +6,7 @@ A runtime security sensor for Linux built on eBPF. Small programs in the kernel 
 
 The goal is to detect reverse shells and privilege escalation by checking invariants of kernel state at the points an attacker cannot avoid (exec, fork, a change of credentials), instead of matching sequences of system calls that have a dozen equivalent spellings.
 
-> **Status: early (v0.1).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, and the kernel side is tested on six kernel series. The detections are being built on top of it; see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
+> **Status: early (v0.2).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, every execution is placed in its lineage and its container, and the kernel side is tested on six kernel series. The detections are being built on top of it; see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
 
 ## Try it
 
