@@ -175,6 +175,36 @@ func TestAlertLineShowsTheRelays(t *testing.T) {
 	}
 }
 
+func TestAlertLineNamesTheImageWhenThePathDoesNot(t *testing.T) {
+	tests := []struct {
+		name, filename, image, exePath string
+		want                           string
+	}{
+		{name: "a link", filename: "/tmp/worker", image: "bash", want: ` file="/tmp/worker" image="bash" args=`},
+		{name: "a script", filename: "/tmp/job", image: "python3.12", want: ` file="/tmp/job" image="python3.12" args=`},
+		{name: "the same name", filename: "/usr/bin/bash", image: "bash", want: ` file="/usr/bin/bash" args=`},
+		{name: "no image name", filename: "/tmp/worker", want: ` file="/tmp/worker" args=`},
+		{
+			name: "a name to escape", filename: "/tmp/worker", image: "a\x1b\nb",
+			want: ` file="/tmp/worker" image="a\x1b\nb" args=`,
+		},
+		{name: "only the path of the running file", exePath: "/bin/bash", image: "bash", want: ` exe="/bin/bash" stdio=`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sampleAlert()
+			a.Filename, a.ExeName, a.ExePath = tt.filename, tt.image, tt.exePath
+			got := printed(t, a)
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("line = %q\nwant it to hold %q", got, tt.want)
+			}
+			if strings.Count(got, " image=") != strings.Count(tt.want, " image=") {
+				t.Errorf("line = %q has another image field than expected", got)
+			}
+		})
+	}
+}
+
 func TestAlertShowsAContainerOnlyForAWholeShortID(t *testing.T) {
 	tests := []struct {
 		name string

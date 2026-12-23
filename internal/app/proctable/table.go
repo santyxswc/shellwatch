@@ -92,6 +92,10 @@ type Entry struct {
 	// chosen by the watched process and must be escaped before being shown.
 	Filename string
 	Args     []string
+	// ExeName is the name of the file of the image in its directory, as the
+	// latest exec seen gave it. Unlike Filename it is not what the caller
+	// wrote: a link of another name does not change it.
+	ExeName string
 	// ExePath is an absolute path of the running file, for display only. It is
 	// empty when none is known, which includes an exec given a relative or a
 	// truncated path.
@@ -134,6 +138,7 @@ type node struct {
 	origin   Origin
 	filename string
 	args     []string
+	exeName  string
 	exePath  string
 	exited   bool
 	// inferred is set when the exit was deduced rather than seen, so that the
@@ -266,6 +271,7 @@ func (t *Table) entry(n *node) Entry {
 		Origin:      n.origin,
 		Filename:    n.filename,
 		Args:        slices.Clone(n.args),
+		ExeName:     n.exeName,
 		ExePath:     n.exePath,
 		Cgroup:      cgroup,
 		ContainerID: container,
@@ -282,6 +288,7 @@ func (t *Table) fork(f *domain.Fork) {
 	if creator := t.nodes[f.Parent]; creator != nil {
 		// Sharing the slice is safe: no node ever writes into one.
 		n.filename, n.args, n.exePath = creator.filename, creator.args, creator.exePath
+		n.exeName = creator.exeName
 	}
 	t.insert(n)
 }
@@ -314,7 +321,7 @@ func (t *Table) exec(e *domain.Exec) {
 	args := slices.Clone(e.Args)
 
 	if n == nil {
-		t.insert(&node{proc: e.Process, origin: OriginExec, filename: e.Filename, args: args, exePath: exePath})
+		t.insert(&node{proc: e.Process, origin: OriginExec, filename: e.Filename, args: args, exeName: e.ExeName, exePath: exePath})
 		return
 	}
 	if old := n.proc.CgroupID; old != e.CgroupID {
@@ -324,7 +331,7 @@ func (t *Table) exec(e *domain.Exec) {
 	creator := n.proc.Parent
 	n.proc = e.Process
 	n.proc.Parent = creator
-	n.filename, n.args, n.exePath = e.Filename, args, exePath
+	n.filename, n.args, n.exeName, n.exePath = e.Filename, args, e.ExeName, exePath
 	if !n.exited {
 		t.alive.push(&n.queued)
 	}

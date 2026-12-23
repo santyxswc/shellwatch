@@ -167,6 +167,12 @@ type Exec struct {
 	Filename string
 	// FilenameTruncated is set when the path did not fit in the record.
 	FilenameTruncated bool
+	// ExeName is the name that the file of the image has in its directory.
+	// Filename is what the caller wrote, and a link of any name leads to any
+	// file; this is the name of the file that was reached. For a script it is
+	// the name of its interpreter. It is cut at 63 bytes, and it is empty when
+	// the kernel did not give it.
+	ExeName string
 	// Args is the argument vector the new image starts with, argv[0] included.
 	Args []string
 	// ArgsTruncated is set when the arguments did not fit in the record; the

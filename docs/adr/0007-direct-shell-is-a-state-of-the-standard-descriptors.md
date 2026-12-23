@@ -59,7 +59,7 @@ The details follow from the drivers:
 * Bad, because a service that is given the accepted connection as its standard descriptors by design raises an alert. inetd `nowait` services and units with `Accept=yes` and `StandardInput=socket` work this way, and they are the same state as a bind shell because they are one. They need an exception that names the executable and where it runs, not a name on a list.
 * Bad, because a listening socket on descriptor 0 can be taken out of the listening state and connected by another process that shares it. The process that holds it is then not noticed until it next creates a process or executes one. Measured later: some kernels let such a socket be connected, and others refuse and leave it unconnected and no longer listening, which is a signal as well. On all of them the shell is caught at the first program it runs. The [evasion matrix](../evasion.md#a-socket-that-listened) says which kernel did what.
 * Bad, because the check happens at exec, at fork and at startup. A program that puts a socket on its own standard descriptors and runs commands without ever creating a process is not seen.
-* Bad, because the name is only a hint: a shell started as the interpreter of a script carries the name of the script.
+* Bad, because the name is only a hint: a shell started as the interpreter of a script carries the name of the script. (Since [ADR 0011](0011-a-relayed-shell-is-a-shell-whose-two-sides-lead-to-a-connection.md) the name of the file that runs is read too, and for a script that is its interpreter. A copy under another name still has that name.)
 
 ### Confirmation
 

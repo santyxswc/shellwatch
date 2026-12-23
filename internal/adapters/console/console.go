@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,8 +98,9 @@ func describe(ev domain.Event) (string, error) {
 	switch {
 	case ev.Kind == domain.KindExec && ev.Exec != nil:
 		e := ev.Exec
-		return fmt.Sprintf("%s file=%s%s args=%s%s stdio=%s",
-			process(e.Process), quote(e.Filename), cut(e.FilenameTruncated), quoteAll(e.Args), cut(e.ArgsTruncated), stdio(&e.Process)), nil
+		return fmt.Sprintf("%s file=%s%s%s args=%s%s stdio=%s",
+			process(e.Process), quote(e.Filename), cut(e.FilenameTruncated), image(e.Filename, e.ExeName),
+			quoteAll(e.Args), cut(e.ArgsTruncated), stdio(&e.Process)), nil
 	case ev.Kind == domain.KindFork && ev.Fork != nil:
 		return process(ev.Fork.Process) + " stdio=" + stdio(&ev.Fork.Process), nil
 	case ev.Kind == domain.KindExit && ev.Exit != nil:
@@ -226,6 +228,16 @@ func holdings(h *domain.Holdings) string {
 		return "asked=nothing"
 	}
 	return fmt.Sprintf("asked=%d file(s), %d process(es) found=%d open file(s)%s", len(h.Files), len(h.Procs), len(h.Held), cut(h.Truncated))
+}
+
+// image returns the field that names the file a process runs, when the path it
+// was started by does not end in that name: a link, or a script, whose image
+// is its interpreter. It is empty when the path already says it.
+func image(filename, name string) string {
+	if name == "" || name == path.Base(filename) {
+		return ""
+	}
+	return " image=" + quote(name)
 }
 
 // cut returns the marker shown after a value that did not fit in its record.

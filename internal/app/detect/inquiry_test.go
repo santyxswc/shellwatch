@@ -10,6 +10,7 @@ package detect
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,9 +45,10 @@ func shellEv(ns uint64, k domain.ProcKey) domain.Event {
 	return atNs(ns, execEv(k, initKey, "/bin/bash", piped))
 }
 
-// relayEv returns the execution of the program that stands at the other end.
-func relayEv(ns uint64, k domain.ProcKey, file string) domain.Event {
-	return atNs(ns, execEv(k, initKey, file, [3]domain.Descriptor{}))
+// relayEv returns the execution of the program that stands at the other end,
+// nc, at the time the tests begin at.
+func relayEv() domain.Event {
+	return atNs(start, execEv(relayKey, initKey, "/usr/bin/nc", [3]domain.Descriptor{}))
 }
 
 // answer returns the reply to a question: what it asked, and these open files.
@@ -120,7 +122,7 @@ func relayed(t *testing.T, s sensor) []Alert {
 
 func TestAShellRelayedByOneProcessRaisesAnAlert(t *testing.T) {
 	s := newSensor(Options{})
-	s.none(t, relayEv(start, relayKey, "/usr/bin/nc"))
+	s.none(t, relayEv())
 	s.asks(t)
 
 	got := relayed(t, s)
@@ -486,7 +488,7 @@ func TestExceptingEitherOfTwoRelaysIsEnoughToSilenceThem(t *testing.T) {
 
 func TestTheSameStreamGivesTheSameAlertsAndQuestions(t *testing.T) {
 	stream := []domain.Event{
-		relayEv(start, relayKey, "/usr/bin/nc"),
+		relayEv(),
 		shellEv(start, shKey),
 		otherShell(start, kidKey, 400),
 		otherShell(start, grdKey, 500),
@@ -657,7 +659,7 @@ func TestARelayThatRunsAnotherProgramIsAnotherRelay(t *testing.T) {
 
 func TestAnotherShellOfTheSameRelayOpensItsOwnIncident(t *testing.T) {
 	s := newSensor(Options{})
-	s.none(t, relayEv(start, relayKey, "/usr/bin/nc"))
+	s.none(t, relayEv())
 	if got := relayed(t, s); len(got) != 1 {
 		t.Fatalf("alerts = %+v, want one", got)
 	}
@@ -880,4 +882,58 @@ func TestBusyShellsThatForkAtDifferentTimesAreLookedAtTogether(t *testing.T) {
 	s.asks(t)
 	s.none(t, calledBack(together))
 	s.asks(t, bothFiles())
+}
+
+// linkedEv returns the execution, between the two pipes, of the path filename
+// that reached a file called image, with these arguments.
+func linkedEv(filename, image string, args ...string) domain.Event {
+	ev := atNs(start, imageEv(shKey, initKey, filename, image, piped))
+	ev.Exec.Args = args
+	return ev
+}
+
+func TestAShellReachedThroughALinkIsAskedAboutAndRaisesAnAlert(t *testing.T) {
+	s := newSensor(Options{})
+	s.none(t, relayEv(), linkedEv("/tmp/worker", "sh", "worker", "-i"))
+	s.asks(t, aboutPipes())
+	s.none(t, answer(start+1, aboutPipes(), pipeHolders(relayKey, relayKey)...))
+	s.asks(t, aboutProcs(relayKey))
+	got := s.one(t, answer(start+2, aboutProcs(relayKey), relayHeld(relayKey)...))
+	if got.Rule != RelayedShell || got.Severity != SeverityHigh || got.ExeName != "sh" || got.Filename != "/tmp/worker" {
+		t.Errorf("alert = %+v, want R2 high about the link to sh", got)
+	}
+	if want := "from standard input: sh"; !strings.HasSuffix(got.Reasons[len(got.Reasons)-1], want) {
+		t.Errorf("reasons = %q, want the last to end in %q", got.Reasons, want)
+	}
+}
+
+func TestTheArgumentsAreReadAsTheImageReadsThem(t *testing.T) {
+	tests := []struct {
+		name, filename, image string
+		args                  []string
+		asked                 bool
+	}{
+		{name: "a link to a shell", filename: "/tmp/worker", image: "sh", args: []string{"worker", "-i"}, asked: true},
+		{name: "a copy under another name", filename: "/tmp/worker", image: "worker", args: []string{"worker", "-i"}},
+		// To bash -r is the restricted shell, which reads its commands as any
+		// other; to php it would carry the program.
+		{name: "bash called php", filename: "/tmp/php", image: "bash", args: []string{"php", "-r"}, asked: true},
+		// And what follows it is a script for bash to open.
+		{name: "bash called php with a script", filename: "/tmp/php", image: "bash", args: []string{"php", "-r", "x"}},
+		{name: "a script", filename: "/tmp/job", image: "bash", args: []string{"/bin/bash", "/tmp/job"}},
+		{name: "a busybox shell behind a link", filename: "/bin/sh", image: "busybox", args: []string{"sh"}, asked: true},
+		{name: "another busybox applet", filename: "/bin/cat", image: "busybox", args: []string{"cat"}},
+		{name: "a busybox applet given the word sh", filename: "/bin/grep", image: "busybox", args: []string{"grep", "sh"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSensor(Options{})
+			s.none(t, linkedEv(tt.filename, tt.image, tt.args...))
+			var want []domain.Question
+			if tt.asked {
+				want = []domain.Question{aboutPipes()}
+			}
+			s.asks(t, want...)
+		})
+	}
 }

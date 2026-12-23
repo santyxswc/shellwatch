@@ -20,6 +20,7 @@ int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binp
 {
 	struct sw_exec_event *e;
 	const char *filename;
+	const unsigned char *name;
 	unsigned long arg_start;
 	unsigned long arg_end;
 	__u64 len;
@@ -46,6 +47,15 @@ int BPF_PROG(sw_exec, struct task_struct *task, pid_t old_pid, struct linux_binp
 	n = bpf_probe_read_kernel_str(e->filename, sizeof(e->filename), filename);
 	if (n == sizeof(e->filename))
 		e->flags |= SW_EXEC_FILENAME_TRUNCATED;
+
+	/*
+	 * The path above is what the caller wrote, and a link of any name leads to any file. This
+	 * is the name of the file that was reached, the one whose code runs: the interpreter for a
+	 * script, and the target for a symbolic link. A name too long to fit is cut.
+	 */
+	name = BPF_CORE_READ(task, mm, exe_file, f_path.dentry, d_name.name);
+	if (name)
+		bpf_probe_read_kernel_str(e->exe_name, sizeof(e->exe_name), name);
 
 	/*
 	 * The kernel has just written the arguments on the stack of the new image and no

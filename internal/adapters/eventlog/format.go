@@ -127,6 +127,7 @@ type execRec struct {
 	processRec
 	Filename          text   `json:"filename"`
 	FilenameTruncated bool   `json:"filename_truncated,omitempty"`
+	ExeName           text   `json:"exe_name,omitempty"`
 	Args              []text `json:"args,omitempty"`
 	ArgsTruncated     bool   `json:"args_truncated,omitempty"`
 }
@@ -270,6 +271,7 @@ func toRecord(ev domain.Event) (record, error) {
 				processRec:        fromProcess(ev.Exec.Process),
 				Filename:          text(ev.Exec.Filename),
 				FilenameTruncated: ev.Exec.FilenameTruncated,
+				ExeName:           text(ev.Exec.ExeName),
 				Args:              toTexts(ev.Exec.Args),
 				ArgsTruncated:     ev.Exec.ArgsTruncated,
 			}
@@ -413,6 +415,7 @@ func (rec record) toEvent() (domain.Event, error) {
 				Process:           p,
 				Filename:          string(rec.Exec.Filename),
 				FilenameTruncated: rec.Exec.FilenameTruncated,
+				ExeName:           string(rec.Exec.ExeName),
 				Args:              fromTexts(rec.Exec.Args),
 				ArgsTruncated:     rec.Exec.ArgsTruncated,
 			}

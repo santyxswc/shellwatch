@@ -1,8 +1,8 @@
-13:02:16.516223 holdings asked=2 file(s), 0 process(es) found=5 open file(s)
-13:02:16.516442 holdings asked=0 file(s), 2 process(es) found=2 open file(s)
-13:02:16.816455 holdings asked=nothing
-13:02:16.816504 holdings asked=2 file(s), 0 process(es) found=6 open file(s)
-13:02:16.816685 holdings asked=0 file(s), 2 process(es) found=7 open file(s)
-13:02:16.816820 holdings asked=2 file(s), 0 process(es) found=4 open file(s)
-13:02:16.816820 alert incident=1 change=opened severity=high rule=R2 name=relayed-shell pid=81 ppid=77 uid=0 euid=0 comm="sh" file="/usr/bin/sh" args=["sh" "-i"] stdio=[pipe pipe pipe] peer=127.0.0.1:4444 relays=[pid=82 comm="nc" exe="/usr/bin/nc" for=input,output input_via=80 holds=tcp:127.0.0.1:32962->127.0.0.1:4444] lineage=["init" "session.sh" "relay.sh" "sh"] why=["standard input is a pipe and standard output is a pipe" "one process holds the other end of both, and a TCP socket connected to 127.0.0.1 port 4444" "the program is named like a shell or a script interpreter and was started to read what it runs from standard input: sh"]
-13:02:22.880691 holdings asked=nothing
+13:21:43.574910 holdings asked=2 file(s), 0 process(es) found=5 open file(s)
+13:21:43.575083 holdings asked=0 file(s), 2 process(es) found=2 open file(s)
+13:21:43.875084 holdings asked=nothing
+13:21:43.875122 holdings asked=2 file(s), 0 process(es) found=6 open file(s)
+13:21:43.875268 holdings asked=0 file(s), 2 process(es) found=7 open file(s)
+13:21:43.875392 holdings asked=2 file(s), 0 process(es) found=4 open file(s)
+13:21:43.875392 alert incident=1 change=opened severity=high rule=R2 name=relayed-shell pid=81 ppid=77 uid=0 euid=0 comm="sh" file="/usr/bin/sh" image="bash" args=["sh" "-i"] stdio=[pipe pipe pipe] peer=127.0.0.1:4444 relays=[pid=82 comm="nc" exe="/usr/bin/nc" for=input,output input_via=80 holds=tcp:127.0.0.1:39454->127.0.0.1:4444] lineage=["init" "session.sh" "relay.sh" "sh"] why=["standard input is a pipe and standard output is a pipe" "one process holds the other end of both, and a TCP socket connected to 127.0.0.1 port 4444" "the program is named like a shell or a script interpreter and was started to read what it runs from standard input: bash"]
+13:21:49.935744 holdings asked=nothing

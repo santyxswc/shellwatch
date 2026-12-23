@@ -179,7 +179,7 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 		e.spawned(p, ev.BootNs)
 	case ev.Kind == domain.KindExec && ev.Exec != nil:
 		e.reused(ev.Exec.Key)
-		alerts = e.check(ev, &ev.Exec.Process, ev.Exec.Filename, ev.Exec.Args, true)
+		alerts = e.check(ev, &ev.Exec.Process, whatRuns(ev.Exec.ExeName, ev.Exec.Filename), ev.Exec.Args, true)
 	case ev.Kind == domain.KindSnapshot && ev.Snapshot != nil:
 		e.reused(ev.Snapshot.Key)
 		alerts = e.check(ev, &ev.Snapshot.Process, ev.Snapshot.ExePath, ev.Snapshot.Args, true)
@@ -242,14 +242,17 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 	}
 	line := e.procs.Lineage(p.Key)
 	if program == "" && len(line) > 0 {
-		program = line[0].Filename
-	}
-	if program == "" && len(line) > 0 {
-		program = line[0].ExePath
+		// A process that starts no program here still runs the one it was
+		// last seen to start, with the arguments it was given then.
+		if program = whatRuns(line[0].ExeName, line[0].Filename); program == "" {
+			program = line[0].ExePath
+		}
+		args = line[0].Args
 	}
 	if program == "" {
 		program = p.Comm
 	}
+	program, args = applet(program, args)
 	if started {
 		e.consider(p, program, args, ev.BootNs)
 	}
@@ -397,14 +400,14 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		Signals:  inc.signals,
 	}
 	if ev.Exec != nil {
-		a.Filename, a.Args = ev.Exec.Filename, ev.Exec.Args
+		a.Filename, a.Args, a.ExeName = ev.Exec.Filename, ev.Exec.Args, ev.Exec.ExeName
 	}
 	if len(line) == 0 {
 		return a
 	}
 	self := &line[0]
 	if ev.Exec == nil {
-		a.Filename, a.Args = self.Filename, self.Args
+		a.Filename, a.Args, a.ExeName = self.Filename, self.Args, self.ExeName
 	}
 	a.ExePath, a.Cgroup, a.Container = self.ExePath, self.Cgroup, self.ContainerID
 	a.Lineage = make([]Ancestor, len(line))

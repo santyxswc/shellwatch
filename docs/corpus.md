@@ -62,7 +62,7 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`perl-socket-exec`](../test/corpus/shells/perl-socket-exec.sh) | Perl connects, reopens its standard descriptors on the connection and becomes sh. | revshells.com, Perl | connecting out, TCP | alert, critical, by R1 |
 | [`php-exec-fd3`](../test/corpus/shells/php-exec-fd3.sh) | Php connects and runs sh with its descriptors redirected to descriptor 3, where the connection is expected to be. | revshells.com, PHP exec | connecting out, TCP | alert, critical, by R1 |
 | [`php-proc-open`](../test/corpus/shells/php-proc-open.sh) | Php starts sh with the connection given as the three standard descriptors of the child. | revshells.com, PHP proc_open | connecting out, TCP | alert, critical, by R1 |
-| [`proc-self-exe`](../test/corpus/shells/proc-self-exe.sh) | Bash opens the connection and executes itself again through /proc/self/exe with the connection on its descriptors, so the kernel names the process exe and not after a shell. | docs/evasion.md, the name of a process | connecting out, TCP | alert, high, by R1 |
+| [`proc-self-exe`](../test/corpus/shells/proc-self-exe.sh) | Bash opens the connection and executes itself again through /proc/self/exe with the connection on its descriptors, so the kernel names the process exe and not after a shell; the file that runs is still called bash. | docs/evasion.md, the name of a process | connecting out, TCP | alert, critical, by R1 |
 | [`python-bind`](../test/corpus/shells/python-bind.sh) | Python listens, accepts one connection and starts sh on it. | revshells.com, Python3 Bind | listening, TCP | alert, critical, by R1 |
 | [`python-exec`](../test/corpus/shells/python-exec.sh) | Python copies the connection over its own descriptors and becomes sh, with no new process. | GTFOBins, python, reverse shell | connecting out, TCP | alert, critical, by R1 |
 | [`python-fcntl-dupfd`](../test/corpus/shells/python-fcntl-dupfd.sh) | Python puts the connection on its standard descriptors with fcntl and F_DUPFD, never calling dup2 or dup3, and becomes sh. | a way around sensors that watch dup2 and dup3, applied to the python shell | connecting out, TCP | alert, critical, by R1 |
@@ -85,6 +85,8 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`socat-pty`](../test/corpus/shells/socat-pty.sh) | Socat starts sh in a pseudo-terminal and carries the bytes itself. | revshells.com, socat #2 (TTY) | connecting out, TCP | alert, high, by R2 |
 | [`socat-renamed-shell`](../test/corpus/shells/socat-renamed-shell.sh) | Socat starts a copy of sh that has another name, on a pair of local sockets, and carries the bytes itself. | socat-exec with the shell copied under another name first, written for this corpus | connecting out, TCP | none (a shell under another name) |
 | [`socat-sh-loop`](../test/corpus/shells/socat-sh-loop.sh) | Socat starts sh with a loop on its command line that reads each line from the connection and runs it. | socat-exec with the commands read by a loop given with -c, written for this corpus | connecting out, TCP | none (a program on the command line) |
+| [`socat-symlinked-shell`](../test/corpus/shells/socat-symlinked-shell.sh) | Socat starts sh through a symbolic link that has another name, on a pair of local sockets, and carries the bytes itself. | socat-exec with the shell reached through a link of another name, written for this corpus | connecting out, TCP | alert, high, by R2 |
+| [`symlinked-shell`](../test/corpus/shells/symlinked-shell.sh) | A symbolic link to sh under a name that says nothing, started on a connection: the path that was executed hides the shell, and the name of the file that runs does not. | masquerading (ATT&CK T1036.005) with a link in place of a copy, written for this corpus | connecting out, TCP | alert, critical, by R1 |
 | [`systemd-socket-activate`](../test/corpus/shells/systemd-socket-activate.sh) | A tool of systemd listens and starts sh on each connection, the way inetd does. | living off the land: systemd-socket-activate --inetd | listening, TCP | alert, critical, by R1 |
 | [`telnet-fifo`](../test/corpus/shells/telnet-fifo.sh) | Sh reads from telnet and writes to a named pipe that feeds telnet. | revshells.com, telnet | connecting out, TCP | alert, high, by R2 |
 | [`zsh-ztcp`](../test/corpus/shells/zsh-ztcp.sh) | Zsh connects with its own TCP module and starts another zsh on the connection. | revshells.com, zsh | connecting out, TCP | alert, critical, by R1 |
@@ -104,18 +106,18 @@ The last three were written for this corpus to get past the second detection, an
 
 ## What was measured
 
-The 54 techniques: 48 expect an alert, 40 from the first detection and 8 from the second, and 6 expect nothing. An alert counts when it has the expected severity and comes from the expected detection. These are the results of the Lab workflow on 23 December 2026:
+The 56 techniques: 50 expect an alert, 41 from the first detection and 9 from the second, and 6 expect nothing. An alert counts when it has the expected severity and comes from the expected detection. These are the results of the Lab workflow on 23 December 2026:
 
 | Where | Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict | Not run |
 | --- | --- | --- | --- | --- | --- |
-| Virtual machine | 5.15.221 | 47 | 6 | 0 | 1 |
-| Virtual machine | 6.1.196 | 46 | 6 | 0 | 2 |
-| Virtual machine | 6.6.166 | 46 | 6 | 0 | 2 |
-| Virtual machine | 6.12.123 | 46 | 6 | 0 | 2 |
-| Virtual machine | 6.18.70 | 46 | 6 | 0 | 2 |
-| Virtual machine | 7.3.10 | 46 | 6 | 0 | 2 |
-| The CI runner | 7.0.0-1021-aws | 47 | 6 | 0 | 1 |
-| Containers on the CI runner | 7.0.0-1024-azure | 48 | 6 | 0 | 0 |
+| Virtual machine | 5.15.221 | 49 | 6 | 0 | 1 |
+| Virtual machine | 6.1.196 | 48 | 6 | 0 | 2 |
+| Virtual machine | 6.6.166 | 48 | 6 | 0 | 2 |
+| Virtual machine | 6.12.123 | 48 | 6 | 0 | 2 |
+| Virtual machine | 6.18.70 | 48 | 6 | 0 | 2 |
+| Virtual machine | 7.3.10 | 48 | 6 | 0 | 2 |
+| The CI runner | 7.0.0-1021-aws | 49 | 6 | 0 | 1 |
+| Containers on the CI runner | 7.0.0-1024-azure | 50 | 6 | 0 | 0 |
 
 The two that were not run everywhere are techniques that are not possible everywhere, and say so:
 

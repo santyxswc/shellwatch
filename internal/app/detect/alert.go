@@ -175,9 +175,11 @@ type Alert struct {
 	// descriptors included.
 	Process domain.Process
 	// Filename, Args and ExePath are those of the program the subject runs.
-	// They are chosen by the watched system.
+	// They are chosen by the watched system. ExeName is the name of the file
+	// that runs, which is another one when Filename is a link or a script.
 	Filename string
 	Args     []string
+	ExeName  string
 	ExePath  string
 	// Lineage is the subject and then the processes it descends from, as far
 	// as they are known. Complete says whether it reaches the first process of
