@@ -1,0 +1,24 @@
+# Formatting of the BPF C sources, close to the Linux kernel style.
+---
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 8
+TabWidth: 8
+ContinuationIndentWidth: 8
+UseTab: Always
+ColumnLimit: 100
+BreakBeforeBraces: Linux
+IndentCaseLabels: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AlignConsecutiveMacros: Consecutive
+AlignTrailingComments: true
+SpaceBeforeParens: ControlStatementsExceptForEachMacros
+ForEachMacros:
+  - bpf_for
+  - bpf_for_each
+  - bpf_repeat
+# The order of the BPF headers matters: vmlinux.h comes first.
+SortIncludes: Never

@@ -1,0 +1,7 @@
+08:14:19.415870 exec pid=69 ppid=60 uid=0 euid=0 comm="ls" file="/bin/ls"
+08:14:19.424514 exec pid=70 ppid=60 uid=0 euid=0 comm="sh" file="/bin/sh"
+08:14:19.441280 exec pid=71 ppid=70 uid=0 euid=0 comm="uname" file="/usr/bin/uname"
+08:14:19.448390 exec pid=70 ppid=60 uid=0 euid=0 comm="id" file="/usr/bin/id"
+08:14:19.452050 exec pid=72 ppid=60 uid=0 euid=0 comm="env" file="/usr/bin/env"
+08:14:19.454473 exec pid=72 ppid=60 uid=0 euid=0 comm="true" file="/usr/bin/true"
+08:14:19.456423 exec pid=73 ppid=60 uid=0 euid=0 comm="sleep" file="/usr/bin/sleep"

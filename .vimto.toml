@@ -1,0 +1,7 @@
+# Guest settings for the kernel integration tests (`make test-vm`). The kernel is chosen per run with -kernel.
+
+# Loading BPF programs needs root; this only affects the throwaway guest.
+user = "root"
+memory = "size=512M"
+# More than one CPU, so records from different CPUs meet in the same ring.
+smp = "cpus=2"
