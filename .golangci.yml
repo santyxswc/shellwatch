@@ -1,0 +1,61 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - revive
+    - unconvert
+    - unparam
+  settings:
+    errcheck:
+      # Text written through a bufio.Writer keeps the first error and returns
+      # it from Flush; Flush is always checked.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    depguard:
+      rules:
+        # Hexagonal layering: the domain and the use cases do not know the
+        # adapters, nor how events are read from the kernel.
+        core:
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/app/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/santyxswc/shellwatch/internal/adapters
+              desc: domain and app must not depend on adapters
+            - pkg: github.com/cilium/ebpf
+              desc: access to the kernel belongs in adapters
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+    paths:
+      # Written by bpf2go.
+      - _bpfel\.go$
+      - _bpfeb\.go$
+      - _x86_bpfel\.go$
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/santyxswc/shellwatch
+  exclusions:
+    paths:
+      - _bpfel\.go$
+      - _bpfeb\.go$
+      - _x86_bpfel\.go$
