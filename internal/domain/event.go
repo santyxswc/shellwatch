@@ -64,6 +64,8 @@ const (
 	// KindLoss says the kernel had to drop records: the stream has a hole
 	// somewhere before this event.
 	KindLoss
+	// KindHoldings is the answer to a Question: who held what at one instant.
+	KindHoldings
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -75,6 +77,7 @@ var kindNames = map[Kind]string{
 	KindCgroup:     "cgroup",
 	KindCgroupGone: "cgroup_gone",
 	KindLoss:       "loss",
+	KindHoldings:   "holdings",
 }
 
 // String returns the name used in logs and recordings.
@@ -112,6 +115,7 @@ type Event struct {
 	Cgroup     *Cgroup
 	CgroupGone *CgroupGone
 	Loss       *Loss
+	Holdings   *Holdings
 }
 
 // Process is what the kernel knows about a process at the instant of an

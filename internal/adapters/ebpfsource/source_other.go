@@ -33,6 +33,14 @@ func (*Source) Next(context.Context) (domain.Event, error) {
 	return domain.Event{}, ErrUnsupported
 }
 
+// Ask does nothing on this platform.
+func (*Source) Ask(domain.Question) {}
+
+// Unasked is always zero on this platform.
+func (*Source) Unasked() uint64 {
+	return 0
+}
+
 // Lost always fails with ErrUnsupported on this platform.
 func (*Source) Lost() (map[domain.Kind]uint64, error) {
 	return nil, ErrUnsupported

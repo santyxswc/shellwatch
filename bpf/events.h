@@ -149,4 +149,21 @@ struct sw_snapshot_record {
 	struct sw_task task;
 };
 
+/*
+ * An open file of a process, written by the file iterator when user space asks who holds what. It
+ * travels through the iterator's own file, not through the ring.
+ */
+struct sw_holding {
+	struct sw_proc_key proc;
+	__u32 fd; /* the number the process knows the file by */
+	__u32 _pad;
+	struct sw_fd file;
+	/*
+	 * The file at the other end, when the kernel ties two files together: the socket a UNIX
+	 * socket is connected to, and the terminal side of the master of a pseudo-terminal. Zero
+	 * otherwise. The two ends of a pipe are the same file and need none.
+	 */
+	struct sw_file_id peer;
+};
+
 #endif /* SHELLWATCH_EVENTS_H */

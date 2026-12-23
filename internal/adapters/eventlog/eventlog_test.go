@@ -24,7 +24,7 @@ import (
 const closedStdio = `"stdio":[null,null,null]`
 
 // validLine is a complete recorded event.
-const validLine = `{"v":4,"kind":"exec","boot_ns":1,"time":"2026-01-02T03:04:05Z",` +
+const validLine = `{"v":5,"kind":"exec","boot_ns":1,"time":"2026-01-02T03:04:05Z",` +
 	`"exec":{"proc":{"pid":2,"start_ns":3},"parent":{"pid":4,"start_ns":5},"uid":6,"euid":7,"comm":"ls",` +
 	`"exe":{"dev":8,"ino":9,"owner":0,"mode":33261},"cgroup_id":10,"mnt_ns":11,"pid_ns":12,` + closedStdio + `,` +
 	`"filename":"/bin/ls","args":["ls","-l"]}}`
@@ -395,7 +395,7 @@ func TestReaderRejects(t *testing.T) {
 		return strings.Replace(validLine, old, repl, 1)
 	}
 	line := func(kind, payloads string) string {
-		return `{"v":4,"kind":"` + kind + `","boot_ns":1,"time":"2026-01-02T03:04:05Z"` + payloads + `}`
+		return `{"v":5,"kind":"` + kind + `","boot_ns":1,"time":"2026-01-02T03:04:05Z"` + payloads + `}`
 	}
 	stdio := func(elements string) string {
 		return replace(closedStdio, `"stdio":[`+elements+`]`)
@@ -416,7 +416,7 @@ func TestReaderRejects(t *testing.T) {
 		line string
 		want string
 	}{
-		{name: "unknown field", line: replace(`"v":4`, `"v":4,"extra":true`), want: "unknown field"},
+		{name: "unknown field", line: replace(`"v":5`, `"v":5,"extra":true`), want: "unknown field"},
 		{name: "unknown field in exec", line: replace(`"uid":6`, `"uid":6,"gid":0`), want: "unknown field"},
 		{name: "unknown field in text", line: replace(`"comm":"ls"`, `"comm":{"b64":"","x":1}`), want: "unknown field"},
 		{name: "bad base64", line: replace(`"comm":"ls"`, `"comm":{"b64":"!!"}`), want: "decode b64"},
@@ -431,7 +431,7 @@ func TestReaderRejects(t *testing.T) {
 		},
 		{
 			name: "version 2 line",
-			line: strings.Replace(replace(`"v":4`, `"v":2`), closedStdio+`,`, ``, 1),
+			line: strings.Replace(replace(`"v":5`, `"v":2`), closedStdio+`,`, ``, 1),
 			want: "version 2 is not supported",
 		},
 		{
@@ -441,8 +441,9 @@ func TestReaderRejects(t *testing.T) {
 				`"exe":{"dev":8,"ino":9},"cgroup_id":10,"mnt_ns":11,"pid_ns":12,` + closedStdio + `}}`,
 			want: "version 3 is not supported",
 		},
-		{name: "later version", line: replace(`"v":4`, `"v":5`), want: "version 5 is not supported"},
-		{name: "missing version", line: replace(`"v":4,`, ``), want: "version 0 is not supported"},
+		{name: "later version", line: replace(`"v":5`, `"v":6`), want: "version 6 is not supported"},
+		{name: "version before answers were recorded", line: replace(`"v":5`, `"v":4`), want: "version 4 is not supported"},
+		{name: "missing version", line: replace(`"v":5,`, ``), want: "version 0 is not supported"},
 		{name: "owner where version 3 had it", line: replace(`"-l"]`, `"-l"],"exe_owner":0`), want: `unknown field "exe_owner"`},
 		{name: "mode where version 3 had it", line: replace(`"-l"]`, `"-l"],"exe_mode":33261`), want: `unknown field "exe_mode"`},
 		{name: "unknown field in the executable", line: replace(`"ino":9`, `"ino":9,"gid":0`), want: "unknown field"},
@@ -527,7 +528,23 @@ func TestReaderRejects(t *testing.T) {
 		{name: "half a surrogate pair", line: replace(`"comm":"ls"`, `"comm":"l\ud83d"`), want: "not in canonical form"},
 		{name: "base64 for valid UTF-8", line: replace(`"comm":"ls"`, `"comm":{"b64":"bHM="}`), want: "not in canonical form"},
 		{name: "base64 with stray bits", line: replace(`"comm":"ls"`, `"comm":{"b64":"//5="}`), want: "not in canonical form"},
-		{name: "space between tokens", line: replace(`"v":4`, `"v": 4`), want: "not in canonical form"},
+		{
+			name: "holdings without their object",
+			line: line("holdings", ``),
+			want: `holdings event without its "holdings" object`,
+		},
+		{
+			name: "held file that is closed",
+			line: line("holdings", `,"holdings":{"held":[{"proc":{"pid":2,"start_ns":3},"fd":0,"file":null}]}`),
+			want: "cannot be closed",
+		},
+		{
+			name: "held file with a bad address",
+			line: line("holdings", `,"holdings":{"held":[{"proc":{"pid":2,"start_ns":3},"fd":0,"file":{"dev":9,"ino":1,"mode":49663,`+
+				`"fs":1397703499,"flags":2,"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"nowhere"}}}]}`),
+			want: "socket address",
+		},
+		{name: "space between tokens", line: replace(`"v":5`, `"v": 5`), want: "not in canonical form"},
 		{name: "time with an offset", line: replace(`05Z`, `05+00:00`), want: "not in canonical form"},
 		{name: "time with trailing zeros", line: replace(`05Z`, `05.100Z`), want: "not in canonical form"},
 		{name: "time that cannot be written in UTC", line: replace(`2026-01-02T03:04:05Z`, `0000-01-01T00:00:00+01:00`), want: "not in canonical form"},
@@ -582,6 +599,17 @@ func pinned() []struct {
 	loss := lossEvent(map[domain.Kind]uint64{
 		domain.KindFork: 2, domain.KindExec: 1, domain.KindCgroupGone: 4, domain.KindCgroup: 3, domain.KindExit: 5,
 	})
+	asked := domain.Event{Kind: domain.KindHoldings, BootNs: exec.BootNs, Time: exec.Time, Holdings: &domain.Holdings{
+		Files: []domain.FileID{pipeFD.File},
+		Procs: []domain.ProcKey{{PID: 42, StartNs: 1000}},
+		Held: []domain.Holding{
+			{Proc: domain.ProcKey{PID: 42, StartNs: 1000}, FD: 0, Descriptor: pipeFD},
+			{Proc: domain.ProcKey{PID: 43, StartNs: 2000}, FD: 5, Descriptor: unixFD, Peer: domain.FileID{Dev: 9, Ino: 77}},
+			{Proc: domain.ProcKey{PID: 43, StartNs: 2000}, FD: 7, Descriptor: tcp4FD},
+		},
+		Truncated: true,
+	}}
+	calledBack := domain.Event{Kind: domain.KindHoldings, BootNs: exec.BootNs, Time: exec.Time, Holdings: &domain.Holdings{}}
 
 	return []struct {
 		name string
@@ -591,7 +619,7 @@ func pinned() []struct {
 		{
 			name: "exec",
 			ev:   exec,
-			line: `{"v":4,"kind":"exec",` + head + `"exec":{` + who + `"comm":"a\tb\n\u0000\u007f",` + where + `,` +
+			line: `{"v":5,"kind":"exec",` + head + `"exec":{` + who + `"comm":"a\tb\n\u0000\u007f",` + where + `,` +
 				`"stdio":[` +
 				`{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,` +
 				`"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"10.0.0.5:51000","remote":"192.0.2.1:4444"}},` +
@@ -604,19 +632,19 @@ func pinned() []struct {
 		{
 			name: "fork",
 			ev:   fork,
-			line: `{"v":4,"kind":"fork",` + head + `"fork":{` + who + `"comm":"kworker",` +
+			line: `{"v":5,"kind":"fork",` + head + `"fork":{` + who + `"comm":"kworker",` +
 				exeWithOwner + `,"kernel_thread":true,"cgroup_id":77,"mnt_ns":4026531841,"pid_ns":4026531836,` +
 				closedStdio + `}}`,
 		},
 		{
 			name: "exit",
 			ev:   exitEvent(),
-			line: `{"v":4,"kind":"exit",` + head + `"exit":{"proc":{"pid":42,"start_ns":1000},"code":777}}`,
+			line: `{"v":5,"kind":"exit",` + head + `"exit":{"proc":{"pid":42,"start_ns":1000},"code":777}}`,
 		},
 		{
 			name: "snapshot",
 			ev:   snapshot,
-			line: `{"v":4,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"init",` + where + `,` +
+			line: `{"v":5,"kind":"snapshot",` + head + `"snapshot":{` + who + `"comm":"init",` + where + `,` +
 				`"stdio":[` +
 				`{"dev":24,"ino":6,"mode":8592,"rdev":142606636,"fs":7377,"flags":2},` +
 				`{"dev":13,"ino":70,"mode":4480,"fs":1346981957,"flags":0},` +
@@ -626,18 +654,28 @@ func pinned() []struct {
 		{
 			name: "cgroup",
 			ev:   cgroup,
-			line: `{"v":4,"kind":"cgroup",` + head +
+			line: `{"v":5,"kind":"cgroup",` + head +
 				`"cgroup":{"id":5150,"path":"/a\n","path_truncated":true,"existing":true}}`,
 		},
 		{
 			name: "cgroup_gone",
 			ev:   cgroupGoneEvent(),
-			line: `{"v":4,"kind":"cgroup_gone",` + head + `"cgroup_gone":{"id":5150}}`,
+			line: `{"v":5,"kind":"cgroup_gone",` + head + `"cgroup_gone":{"id":5150}}`,
+		},
+		{
+			name: "holdings",
+			ev:   asked,
+			line: `{"v":5,"kind":"holdings",` + head + `"holdings":{"files":[{"dev":13,"ino":70}],"procs":[{"pid":42,"start_ns":1000}],"held":[{"proc":{"pid":42,"start_ns":1000},"fd":0,"file":{"dev":13,"ino":70,"mode":4480,"fs":1346981957,"flags":0}},{"proc":{"pid":43,"start_ns":2000},"fd":5,"file":{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":1,"type":1,"state":1}},"peer":{"dev":9,"ino":77}},{"proc":{"pid":43,"start_ns":2000},"fd":7,"file":{"dev":9,"ino":5000,"mode":49663,"fs":1397703499,"flags":2,"sock":{"family":2,"type":1,"protocol":6,"state":1,"local":"10.0.0.5:51000","remote":"192.0.2.1:4444"}}}],"truncated":true}}`,
+		},
+		{
+			name: "holdings of a question about nothing",
+			ev:   calledBack,
+			line: `{"v":5,"kind":"holdings",` + head + `"holdings":{}}`,
 		},
 		{
 			name: "loss",
 			ev:   loss,
-			line: `{"v":4,"kind":"loss",` + head + `"loss":{"cgroup":3,"cgroup_gone":4,"exec":1,"exit":5,"fork":2}}`,
+			line: `{"v":5,"kind":"loss",` + head + `"loss":{"cgroup":3,"cgroup_gone":4,"exec":1,"exit":5,"fork":2}}`,
 		},
 	}
 }

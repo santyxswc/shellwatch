@@ -124,6 +124,8 @@ func describe(ev domain.Event) (string, error) {
 		return fmt.Sprintf("id=%d", ev.CgroupGone.ID), nil
 	case ev.Kind == domain.KindLoss && ev.Loss != nil:
 		return losses(ev.Loss), nil
+	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
+		return holdings(ev.Holdings), nil
 	default:
 		return "", fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
@@ -210,6 +212,16 @@ func losses(l *domain.Loss) string {
 	}
 	slices.Sort(parts)
 	return "the kernel dropped records: " + strings.Join(parts, " ")
+}
+
+// holdings sums up the answer to a question about who holds what. The open
+// files themselves are in a recording; a line only says how much was asked and
+// how much was found.
+func holdings(h *domain.Holdings) string {
+	if len(h.Files) == 0 && len(h.Procs) == 0 {
+		return "asked=nothing"
+	}
+	return fmt.Sprintf("asked=%d file(s), %d process(es) found=%d open file(s)%s", len(h.Files), len(h.Procs), len(h.Held), cut(h.Truncated))
 }
 
 // cut returns the marker shown after a value that did not fit in its record.
