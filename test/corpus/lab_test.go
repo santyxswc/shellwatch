@@ -291,6 +291,20 @@ func (a *attempt) refused() error {
 	return nil
 }
 
+// gaveUp waits a moment for the script to end and returns why the technique
+// was not tried, if the script says so. Some scripts cannot tell that the
+// technique is not possible here until they have connected and seen the shell
+// fail.
+func (a *attempt) gaveUp() error {
+	select {
+	case status := <-a.gone:
+		a.gone <- status
+		return a.refused()
+	case <-time.After(answer):
+		return nil
+	}
+}
+
 // end stops everything the technique started and returns what it printed.
 func (a *attempt) end() string {
 	if a.container != "" {
@@ -526,6 +540,9 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 	if errors.Is(err, errNoLoopback) {
 		res.skipped = err.Error()
 		t.Skip(res.skipped)
+	}
+	if err == nil && !answered {
+		err = a.gaveUp()
 	}
 	printed := a.end()
 	l.settle(t)
