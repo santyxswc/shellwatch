@@ -130,7 +130,10 @@ func (l *lab) play(t *testing.T, sc *Scenario) played {
 	case err == nil:
 		p.worked = true
 	case errors.As(err, &status) && status.ExitCode() == notPossible:
-		p.skipped = strings.TrimSpace(errNotPossible.Error() + " " + said)
+		p.skipped = errNotPossible.Error()
+		if said != "" {
+			p.skipped += ": " + said
+		}
 		return p
 	default:
 		t.Errorf("the scenario did not work: %v\nit printed: %q", err, said)
