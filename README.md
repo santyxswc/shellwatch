@@ -121,6 +121,20 @@ The kernel programs are loaded and exercised inside virtual machines, on every p
 
 They are the upstream stable kernels published by [cilium/ci-kernels](https://github.com/cilium/ci-kernels), plus the kernel of the CI runner itself. Only what this matrix tests is claimed as supported; distribution kernels with their own patches are not in it yet. [ADR 0001](docs/adr/0001-supported-kernels.md)
 
+## What it was tried against
+
+The detection is run against an [attack corpus](docs/corpus.md): 48 ways of getting a shell over the network, one per script, taken from revshells.com, GTFOBins and the known ways around a sensor like this one. The lab plays the other end of each shell and asks it a question, so a technique that does not really work fails the run instead of counting as detected.
+
+| | Techniques | What the sensor says |
+| --- | --- | --- |
+| A shell or an interpreter with the connection on its descriptors: bash, zsh, python, perl, ruby, node, php, socat, busybox, compiled C; reverse and bind; TCP, UDP, IPv6 and MPTCP | 31 | alert |
+| The same, made hard to see: renamed, run from memory, run through `ld.so`, a forged name, 32-bit system calls, a descriptor passed from another process, a listening socket connected later | 7 | alert |
+| A relayed shell: pipes, a pseudo-terminal or a local socket, with another process carrying the bytes | 7 | **nothing**, until the second detection |
+| An implant that uses no shell | 2 | **nothing**, out of scope |
+| A shell that is only ever given built-in commands | 1 | **nothing** until its first program |
+
+Every one of the 48 gives the expected verdict on each kernel of the matrix; `make lab` runs them, and so does [a workflow](.github/workflows/lab.yml), in virtual machines, on the runner and with the attacks inside a container. What gets past the sensor, and why, is in [docs/evasion.md](docs/evasion.md).
+
 ## Where it is going
 
 | Detection | What is checked | State |
@@ -131,17 +145,17 @@ They are the upstream stable kernels published by [cilium/ci-kernels](https://gi
 | Credential integrity | Credentials that changed without going through the kernel's own commit path | planned |
 | Foreign code in a setuid process | A setuid-root process mapping or executing a file that does not belong to root | planned |
 
-Alongside the detections: an evasion matrix that records, technique by technique, what gets past the sensor; a comparison with Falco, Tetragon and Tracee on the same set of attacks; and the measured cost per event.
+Alongside the detections: the [evasion matrix](docs/evasion.md), which grows with each of them; a comparison with Falco, Tetragon and Tracee on the same set of attacks; and the measured cost per event.
 
 ## Limitations today
 
 - One detection so far. A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert until an [exception](docs/exceptions.md) is written for it.
 - An exception takes the identity of a program when the sensor starts. After an upgrade replaces the program the sensor has to be restarted, and a program inside a container cannot be named yet.
-- A shell that reaches the network through a pipe, a terminal or a local socket held by another process has no network socket of its own and is not detected yet. That is the next detection.
+- A shell that reaches the network through a pipe, a terminal or a local socket held by another process has no network socket of its own and is not detected yet. That is the next detection. Seven techniques of the corpus measure it.
 - Alerts are printed as text. A machine-readable output for them is not there yet.
 - The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.
 - The arguments of processes that were already running when the sensor started are not known.
-- Descriptors 0, 1 and 2 are read when a process is created, when it executes and when the sensor starts. One that changes in between is not seen until the next of those moments, so a program that puts a socket on its own descriptors and never creates a process is not detected.
+- Descriptors 0, 1 and 2 are read when a process is created, when it executes and when the sensor starts. One that changes in between is not seen until the next of those moments, so a program that puts a socket on its own descriptors and never creates a process is not detected until it runs its first program. [docs/evasion.md](docs/evasion.md)
 - The two ends of a socket are reported for IPv4 and IPv6 only. Any other socket is reported by its family.
 - Container context comes from the unified control group hierarchy (cgroup v2). On a machine that only uses the old hierarchies a process is not tied to its container.
 - A process is tied to its container by the name of its control group, which is chosen by whoever may create groups, and the names in a lineage are chosen by the processes themselves. Both say where to look; neither is proof.
@@ -155,6 +169,7 @@ Alongside the detections: an evasion matrix that records, technique by technique
 ```console
 $ make test                  # unit tests, no privileges needed
 $ make test-vm KERNEL=6.12   # load and exercise the kernel programs in a VM
+$ make lab KERNEL=6.12       # run the attack corpus against the sensor in a VM
 $ make generate              # rebuild the kernel object after touching bpf/
 $ make lint
 ```

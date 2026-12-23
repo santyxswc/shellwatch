@@ -1,0 +1,108 @@
+name: Lab
+
+# The attack corpus against the sensor: in a virtual machine on every kernel of
+# the matrix, on the kernel of the runner, and with every technique inside a
+# container while the sensor watches from the host. It runs every week, when
+# asked, and on changes to what decides the verdicts.
+on:
+  schedule:
+    - cron: "41 4 * * 3"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "test/corpus/**"
+      - "bpf/**"
+      - "internal/app/detect/**"
+      - "internal/app/proctable/**"
+      - "internal/adapters/ebpfsource/**"
+      - "Makefile"
+      - ".github/workflows/lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Programs the techniques use that the runner image does not bring. A
+  # technique whose program is missing is reported as not run.
+  LAB_PACKAGES: gawk gdb inetutils-telnet ncat netcat-openbsd php-cli ruby socat zsh
+
+jobs:
+  vm:
+    name: Corpus (${{ matrix.kernel }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: ["5.15", "6.1", "6.6", "6.12", "6.18", "7.3"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The virtual machine runs on the file system of the runner, so what is
+      # installed here is what the techniques find there.
+      - name: Install the programs the techniques use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${LAB_PACKAGES}
+      # Installs vimto and QEMU, and gives the job access to KVM.
+      - uses: go-vimto/vimto@ba5e860b2dab74788ee9ab69e962d1e892b59f76 # v0.5.0
+      - name: Run the corpus in a virtual machine
+        env:
+          KERNEL: ${{ matrix.kernel }}
+        run: make lab KERNEL="${KERNEL}" VIMTO=vimto
+
+  host:
+    name: Corpus (runner)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install the programs the techniques use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${LAB_PACKAGES}
+      - name: Run the corpus on the kernel of the runner
+        run: make lab-host-root LAB_REPORT="${RUNNER_TEMP}/corpus.md"
+      - name: Show the results
+        if: always()
+        run: |
+          if [ -f "${RUNNER_TEMP}/corpus.md" ]; then
+            cat "${RUNNER_TEMP}/corpus.md" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+  container:
+    name: Corpus (container)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the image with the programs the techniques use
+        run: make lab-image
+      # The sensor runs on the host, as it is deployed, and every technique
+      # runs inside a container of the image.
+      - name: Run the corpus inside containers
+        run: make lab-host-root LAB_IMAGE=shellwatch-corpus LAB_REPORT="${RUNNER_TEMP}/corpus.md"
+      - name: Show the results
+        if: always()
+        run: |
+          if [ -f "${RUNNER_TEMP}/corpus.md" ]; then
+            cat "${RUNNER_TEMP}/corpus.md" >> "${GITHUB_STEP_SUMMARY}"
+          fi

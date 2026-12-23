@@ -13,6 +13,9 @@ KERNEL ?= 6.12
 KERNEL_IMAGE ?= ghcr.io/cilium/ci-kernels:$(KERNEL)
 KERNEL_PKGS := ./internal/adapters/ebpfsource/
 
+# The attack corpus can run inside a container of this image.
+LAB_IMAGE_NAME ?= shellwatch-corpus
+
 # The kernel object is compiled and formatted only with the pinned builder image.
 BUILDER_IMAGE ?= shellwatch-builder
 BPF_SOURCES := $(wildcard bpf/*.c bpf/*.h)
@@ -21,7 +24,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build test test-vm test-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build test test-vm test-host-root lab lab-host-root lab-image builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -45,6 +48,21 @@ test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
 test-host-root:
 	go test -c -o bin/ebpfsource.test $(KERNEL_PKGS)
 	sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_DOCKER_TESTS=$(SHELLWATCH_DOCKER_TESTS) bin/ebpfsource.test -test.v -test.count=1
+
+## lab: the attack corpus against the sensor in a VM, e.g. make lab KERNEL=5.15
+lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m -run '^TestTechniques$$' ./test/corpus/
+
+## lab-image: the container image with the programs the techniques use
+lab-image:
+	docker build -q -t $(LAB_IMAGE_NAME) test/corpus
+
+## lab-host-root: the attack corpus on the running kernel, with sudo (meant for CI runners);
+## LAB_IMAGE=name runs every technique inside a container of that image, LAB_REPORT=file writes the results
+lab-host-root:
+	go test -c -o bin/corpus.test ./test/corpus/
+	sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_LAB_IMAGE=$(LAB_IMAGE) SHELLWATCH_LAB_REPORT=$(LAB_REPORT) \
+		bin/corpus.test -test.v -test.count=1 -test.timeout 30m -test.run '^TestTechniques$$'
 
 builder:
 	docker build -q -t $(BUILDER_IMAGE) build

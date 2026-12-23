@@ -16,10 +16,12 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -358,4 +360,109 @@ func TestProcessAlreadyRunningOnAConnectionIsFoundAtStartup(t *testing.T) {
 	if a.Trigger != domain.KindSnapshot || a.Severity != detect.SeverityHigh || a.Peer != remote {
 		t.Errorf("alert = on %s, %s, peer %s; want on snapshot, high, peer %s", a.Trigger, a.Severity, a.Peer, remote)
 	}
+}
+
+// A listening socket is not a signal, because it carries no commands. But a
+// process that shares the socket can take it out of the listening state and
+// try to connect it, behind the back of the program that was started on it.
+// Kernels differ in what they allow next: 5.15 connects such a socket and 6.1
+// and later refuse. Either way the socket no longer listens, so the shell that
+// sits on it is caught at the first program it runs, the same as a process
+// that puts a connection on its own descriptors. The test checks that on
+// whatever the running kernel does, and says which it was.
+func TestSocketThatListenedAndIsConnectedLaterIsCaughtAtTheFirstProgram(t *testing.T) {
+	requireKernel(t)
+	target, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	port := target.Addr().(*net.TCPAddr).Port
+
+	// A plain TCP socket made here: the listeners of the standard library are
+	// Multipath TCP where the kernel has it.
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, unix.IPPROTO_TCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := os.NewFile(uintptr(fd), "listening socket")
+	defer sock.Close()
+	if err := unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Listen(fd, 1); err != nil {
+		t.Fatal(err)
+	}
+	gate := filepath.Join(t.TempDir(), "gate")
+	if err := unix.Mkfifo(gate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := watch(t)
+
+	// A shell with the listening socket as its standard descriptors. It waits
+	// at the gate, creating and running nothing, and then runs one program.
+	cmd := exec.Command(program(t, "sh"), "-c", `read _ < "$0"; `+program(t, "true")+`; exit 0`, gate)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = sock, sock, sock
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	w.until("the start of the shell", func(ev domain.Event) bool {
+		return ev.Kind == domain.KindExec && ev.Exec.Key.PID == pidOf(pid)
+	})
+	if got := concerning(w, pid); len(got) != 0 {
+		t.Fatalf("a shell on a listening socket raised %d alert(s): %+v", len(got), got)
+	}
+
+	// Stop listening by connecting the socket to no address, then connect it.
+	unspec := unix.RawSockaddr{Family: unix.AF_UNSPEC}
+	if _, _, errno := unix.Syscall(unix.SYS_CONNECT, uintptr(fd), uintptr(unsafe.Pointer(&unspec)), unsafe.Sizeof(unspec)); errno != 0 {
+		t.Logf("the kernel does not let the socket stop listening: %v", errno)
+	}
+	connectErr := unix.Connect(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}, Port: port})
+
+	// Open the gate: the shell goes on and runs its program.
+	if err := os.WriteFile(gate, []byte("go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.untilExit(pid)
+
+	got := concerning(w, pid)
+	if len(got) == 0 {
+		t.Fatalf("the shell ran a program on a socket that no longer listens, and nothing was raised (connect: %v)", connectErr)
+	}
+	first := got[0]
+	if first.Rule != detect.DirectShell {
+		t.Errorf("alert = %+v, want R1", first)
+	}
+	if connectErr != nil {
+		t.Logf("this kernel refuses to connect a socket that listened (%v); the socket is left unconnected: %q", connectErr, first.Reasons)
+		if first.Peer.IsValid() {
+			t.Errorf("peer = %v on a socket that could not be connected", first.Peer)
+		}
+		return
+	}
+	t.Logf("this kernel connects a socket that listened: %q", first.Reasons)
+	if !first.Peer.IsValid() || int(first.Peer.Port()) != port {
+		t.Errorf("peer = %v, want the connection to port %d", first.Peer, port)
+	}
+}
+
+// concerning returns the alerts about pid or about a process that descends
+// from it.
+func concerning(w *watcher, pid int) []detect.Alert {
+	var found []detect.Alert
+	for _, a := range w.alerts {
+		for _, link := range a.Lineage {
+			if link.Key.PID == pidOf(pid) {
+				found = append(found, a)
+				break
+			}
+		}
+	}
+	return found
 }

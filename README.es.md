@@ -121,6 +121,20 @@ Los programas del kernel se cargan y se ejercitan dentro de máquinas virtuales,
 
 Son los kernels estables de kernel.org que publica [cilium/ci-kernels](https://github.com/cilium/ci-kernels), más el kernel del propio runner de CI. Solo se declara soportado lo que esta matriz prueba; los kernels de distribución, con sus propios parches, todavía no están en ella. [ADR 0001](docs/adr/0001-supported-kernels.md)
 
+## Contra qué se probó
+
+La detección se corre contra un [corpus de ataques](docs/corpus.md): 48 formas de conseguir una shell por la red, una por script, tomadas de revshells.com, de GTFOBins y de las formas conocidas de esquivar un sensor como este. El laboratorio hace de otro extremo de cada shell y le hace una pregunta, así que una técnica que en realidad no funciona hace fallar la corrida en vez de contar como detectada.
+
+| | Técnicas | Qué dice el sensor |
+| --- | --- | --- |
+| Una shell o un intérprete con la conexión en sus descriptores: bash, zsh, python, perl, ruby, node, php, socat, busybox, C compilado; reversos y de escucha; TCP, UDP, IPv6 y MPTCP | 31 | alerta |
+| Lo mismo, hecho difícil de ver: renombrado, ejecutado desde memoria, ejecutado a través de `ld.so`, con el nombre falseado, con llamadas al sistema de 32 bits, con el descriptor pasado desde otro proceso, con un socket en escucha que se conecta después | 7 | alerta |
+| Una shell retransmitida: tuberías, un pseudoterminal o un socket local, con otro proceso llevando los bytes | 7 | **nada**, hasta la segunda detección |
+| Un implante que no usa shell | 2 | **nada**, fuera de alcance |
+| Una shell a la que solo se le dan órdenes internas | 1 | **nada** hasta su primer programa |
+
+Las 48 dan el veredicto esperado en cada kernel de la matriz; `make lab` las corre, y también [un flujo de trabajo](.github/workflows/lab.yml), en máquinas virtuales, en el runner y con los ataques dentro de un contenedor. Qué se le escapa al sensor, y por qué, está en [docs/evasion.md](docs/evasion.md).
+
 ## Hacia dónde va
 
 | Detección | Qué se comprueba | Estado |
@@ -131,7 +145,7 @@ Son los kernels estables de kernel.org que publica [cilium/ci-kernels](https://g
 | Integridad de credenciales | Credenciales que cambiaron sin pasar por el camino del propio kernel | planeada |
 | Código ajeno en un proceso setuid | Un proceso setuid de root que mapea o ejecuta un archivo que no pertenece a root | planeada |
 
-Junto a las detecciones: una matriz de evasión que registra, técnica por técnica, qué se le escapa al sensor; una comparación con Falco, Tetragon y Tracee sobre el mismo conjunto de ataques; y el costo medido por evento.
+Junto a las detecciones: la [matriz de evasión](docs/evasion.md), que crece con cada una; una comparación con Falco, Tetragon y Tracee sobre el mismo conjunto de ataques; y el costo medido por evento.
 
 ## Limitaciones hoy
 
@@ -141,7 +155,7 @@ Junto a las detecciones: una matriz de evasión que registra, técnica por técn
 - Las alertas se imprimen como texto. Todavía no hay una salida para máquinas.
 - La ruta de una ejecución es la que se le pasó a `execve`, así que puede ser relativa; el archivo que de verdad se ejecuta se identifica por dispositivo e inodo. Los argumentos se cortan a 512 bytes y las rutas a 255, y el corte queda marcado.
 - No se conocen los argumentos de los procesos que ya estaban corriendo cuando arrancó el sensor.
-- Los descriptores 0, 1 y 2 se leen cuando se crea un proceso, cuando ejecuta y cuando arranca el sensor. Uno que cambia en medio no se ve hasta el siguiente de esos momentos, así que un programa que pone un socket en sus propios descriptores y nunca crea un proceso no se detecta.
+- Los descriptores 0, 1 y 2 se leen cuando se crea un proceso, cuando ejecuta y cuando arranca el sensor. Uno que cambia en medio no se ve hasta el siguiente de esos momentos, así que un programa que pone un socket en sus propios descriptores y nunca crea un proceso no se detecta hasta que ejecuta su primer programa. [docs/evasion.md](docs/evasion.md)
 - Los dos extremos de un socket se reportan solo para IPv4 e IPv6. Cualquier otro socket se reporta por su familia.
 - El contexto de contenedor sale de la jerarquía unificada de grupos de control (cgroup v2). En una máquina que solo usa las jerarquías antiguas un proceso no queda unido a su contenedor.
 - Un proceso se une a su contenedor por el nombre de su grupo de control, que lo elige quien pueda crear grupos, y los nombres de un linaje los eligen los propios procesos. Ambos dicen dónde mirar; ninguno es una prueba.
@@ -155,6 +169,7 @@ Junto a las detecciones: una matriz de evasión que registra, técnica por técn
 ```console
 $ make test                  # pruebas unitarias, sin privilegios
 $ make test-vm KERNEL=6.12   # carga y ejercita los programas del kernel en una VM
+$ make lab KERNEL=6.12       # corre el corpus de ataques contra el sensor en una VM
 $ make generate              # reconstruye el objeto del kernel tras tocar bpf/
 $ make lint
 ```

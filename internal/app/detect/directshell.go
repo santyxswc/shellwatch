@@ -19,6 +19,9 @@ import (
 const (
 	protoTCP = 6
 	protoUDP = 17
+	// protoMPTCP is Multipath TCP. A program asks for it by this number, and
+	// some runtimes ask for it by default.
+	protoMPTCP = 262
 )
 
 // conduit reports whether a descriptor is something commands or their output
@@ -127,6 +130,8 @@ func describe(s domain.Socket) string {
 		name = "a TCP socket"
 	case s.Type == domain.SockDgram && s.Protocol == protoUDP:
 		name = "a UDP socket"
+	case s.Type == domain.SockStream && s.Protocol == protoMPTCP:
+		name = "an MPTCP socket"
 	}
 	switch {
 	case s.Connected():
