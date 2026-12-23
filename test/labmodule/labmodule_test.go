@@ -22,7 +22,7 @@ import (
 const kernelTestsEnv = "SHELLWATCH_KERNEL_TESTS"
 
 func TestTheModuleIsRefusedOutsideAThrowawayMachine(t *testing.T) {
-	if throwaway() == nil {
+	if Throwaway() == nil {
 		t.Skip("this is a throwaway machine")
 	}
 	dir := t.TempDir()
@@ -37,7 +37,7 @@ func TestTheModuleIsRefusedOutsideAThrowawayMachine(t *testing.T) {
 }
 
 func TestEachActGivesWhatItSays(t *testing.T) {
-	if err := throwaway(); err != nil {
+	if err := Throwaway(); err != nil {
 		if os.Getenv(kernelTestsEnv) != "" && os.Geteuid() == 0 {
 			t.Skipf("only in a virtual machine of the tests: %v", err)
 		}

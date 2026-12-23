@@ -213,6 +213,21 @@ int BPF_PROG(sw_exec_check, struct task_struct *task)
 	return 0;
 }
 
+/* sw_inherit notes down that a task was created by one that a program gave privileges to. */
+static __always_inline void sw_inherit(struct task_struct *parent, struct task_struct *child)
+{
+	struct sw_task_note *from = bpf_task_storage_get(&sw_task_notes, parent, NULL, 0);
+	struct sw_task_note *to;
+
+	if (!from || !from->given)
+		return;
+	to = bpf_task_storage_get(&sw_task_notes, child, NULL, 0);
+	if (!to)
+		return;
+	to->giver = from->giver;
+	to->given = 1;
+}
+
 /*
  * sw_on_fork reports a new process. The tracepoint fires once the child is complete and before it
  * runs, so the record describes the copy of the parent it starts as.
@@ -232,6 +247,7 @@ static __always_inline int sw_on_fork(struct task_struct *parent, struct task_st
 	 */
 	sw_look(parent, process);
 	sw_look(child, process);
+	sw_inherit(parent, child);
 
 	/* A new thread shares the identity of its process: nothing new to report. */
 	if (!process)

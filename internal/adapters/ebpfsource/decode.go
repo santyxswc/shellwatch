@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -42,6 +44,9 @@ const (
 	credsProgramUnknown   = 1 << 1
 	credsFound            = 1 << 2
 	credsInPlace          = 1 << 3
+	codePathTruncated     = 1 << 0
+	codeInExec            = 1 << 1
+	codeExecuted          = 1 << 2
 )
 
 // wireKinds maps the kinds of the wire format to the domain ones.
@@ -52,6 +57,7 @@ var wireKinds = map[shellwatchSwEventKind]domain.Kind{
 	shellwatchSwEventKindSW_EVENT_CGROUP_MKDIR: domain.KindCgroup,
 	shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR: domain.KindCgroupGone,
 	shellwatchSwEventKindSW_EVENT_CREDS:        domain.KindCreds,
+	shellwatchSwEventKindSW_EVENT_CODE:         domain.KindCode,
 }
 
 // errShortRecord is returned for a record smaller than its kind requires.
@@ -121,6 +127,8 @@ func decode(raw []byte, clock bootClock) (domain.Event, error) {
 		return decodeCgroup(raw, clock)
 	case shellwatchSwEventKindSW_EVENT_CREDS:
 		return decodeCreds(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_CODE:
+		return decodeCode(raw, clock)
 	default:
 		return domain.Event{}, fmt.Errorf("unknown record kind %d", wire)
 	}
@@ -195,21 +203,61 @@ func decodeCreds(raw []byte, clock bootClock) (domain.Event, error) {
 	}
 	ev := clock.event(domain.KindCreds, rec.Hdr.TsNs)
 	ev.Creds = &domain.Creds{
-		Process: process(&rec.Task),
-		Old:     cred(&rec.Before),
-		New:     cred(&rec.After),
-		InExec:  rec.Flags&credsInExec != 0,
-		Program: domain.Program{
-			File:   domain.FileID{Dev: rec.Program.File.Dev, Ino: rec.Program.File.Ino},
-			Owner:  rec.Program.Owner,
-			Mode:   rec.Program.Mode,
-			RunsAs: rec.Program.RunsAs,
-		},
+		Process:        process(&rec.Task),
+		Old:            cred(&rec.Before),
+		New:            cred(&rec.After),
+		InExec:         rec.Flags&credsInExec != 0,
+		Program:        programOf(&rec.Program),
 		ProgramUnknown: rec.Flags&credsProgramUnknown != 0,
 		Found:          rec.Flags&credsFound != 0,
 		InPlace:        rec.Flags&credsInPlace != 0,
 	}
 	return ev, nil
+}
+
+// decodeCode parses the record of a file whose code a process is going to run.
+func decodeCode(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwCodeEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	names := make([]string, 0, len(rec.Path))
+	for i := range rec.Path {
+		if name := cString(rec.Path[i][:]); name != "" {
+			names = append(names, name)
+		}
+	}
+	// The kernel walks from the file to the root.
+	slices.Reverse(names)
+	path, truncated := strings.Join(names, "/"), rec.Flags&codePathTruncated != 0
+	if !truncated && path != "" {
+		path = "/" + path
+	}
+
+	ev := clock.event(domain.KindCode, rec.Hdr.TsNs)
+	ev.Code = &domain.Code{
+		Process:       process(&rec.Task),
+		File:          domain.FileID{Dev: rec.File.Dev, Ino: rec.File.Ino},
+		Owner:         rec.Owner,
+		Group:         rec.Group,
+		Mode:          rec.Mode,
+		Path:          path,
+		PathTruncated: truncated,
+		Giver:         programOf(&rec.Giver),
+		Executed:      rec.Flags&codeExecuted != 0,
+		InExec:        rec.Flags&codeInExec != 0,
+	}
+	return ev, nil
+}
+
+// programOf converts what was noted down about a program.
+func programOf(p *shellwatchSwProgram) domain.Program {
+	return domain.Program{
+		File:   domain.FileID{Dev: p.File.Dev, Ino: p.File.Ino},
+		Owner:  p.Owner,
+		Mode:   p.Mode,
+		RunsAs: p.RunsAs,
+	}
 }
 
 // cred converts one set of credentials.

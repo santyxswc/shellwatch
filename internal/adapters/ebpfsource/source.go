@@ -135,6 +135,9 @@ func (s *Source) start(opts Options) error {
 		{"security_bprm_creds_from_file", s.objs.SwExecCreds},
 		{"commit_creds", s.objs.SwCreds},
 		{"commit_creds", s.objs.SwCredsSpare},
+		{"security_bprm_creds_for_exec", s.objs.SwCodeExec},
+		{"security_mmap_file", s.objs.SwCode},
+		{"security_mmap_file", s.objs.SwCodeSpare},
 	}
 	for _, h := range hooks {
 		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})

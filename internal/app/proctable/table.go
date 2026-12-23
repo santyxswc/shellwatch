@@ -222,6 +222,8 @@ func (t *Table) Apply(ev domain.Event) {
 		t.creds(ev.Creds)
 	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
 		// An answer about who holds what says nothing about who exists.
+	case ev.Kind == domain.KindCode && ev.Code != nil && !ev.Code.Key.IsZero():
+		// Nor does the code that a process runs change what is known about it.
 	default:
 		t.stats.Malformed++
 	}

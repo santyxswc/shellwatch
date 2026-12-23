@@ -68,7 +68,7 @@ const (
 var source []byte
 
 // ErrNotAThrowawayVM is returned outside the virtual machines of the tests.
-var ErrNotAThrowawayVM = errors.New("this is not a throwaway virtual machine of the tests; the module is never loaded anywhere else")
+var ErrNotAThrowawayVM = errors.New("this is not a throwaway virtual machine of the tests; what the lab uses to give privileges away is never installed anywhere else")
 
 // Module is the module, loaded.
 type Module struct{}
@@ -77,7 +77,7 @@ type Module struct{}
 // Trigger. It fails with ErrNotAThrowawayVM, and touches nothing, on any
 // machine but the ones that vimto boots for a test and discards afterwards.
 func Load(dir string) (*Module, error) {
-	if err := throwaway(); err != nil {
+	if err := Throwaway(); err != nil {
 		return nil, err
 	}
 	object, err := build(dir)
@@ -107,11 +107,11 @@ func (m *Module) Unload() error {
 	return nil
 }
 
-// throwaway returns nil in a virtual machine that vimto booted. Such a
+// Throwaway returns nil in a virtual machine that vimto booted. Such a
 // machine says so in three ways that no other one does together: its root
 // file system is shared by the emulator over 9p, its first process is the one
 // vimto puts there, and its maker is QEMU.
-func throwaway() error {
+func Throwaway() error {
 	cmdline, err := os.ReadFile("/proc/cmdline")
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotAThrowawayVM, err)

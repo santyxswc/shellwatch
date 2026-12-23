@@ -22,7 +22,7 @@ LAB_TESTS ?= ^(TestTechniques|TestEscalations|TestScenarios|TestExceptionForTheS
 
 # The kernel object is compiled and formatted only with the pinned builder image.
 BUILDER_IMAGE ?= shellwatch-builder
-C_SOURCES := $(wildcard bpf/*.c bpf/*.h test/labmodule/src/*.c)
+C_SOURCES := $(wildcard bpf/*.c bpf/*.h test/labmodule/src/*.c test/labsetuid/src/*.c)
 GENERATED_DIR := internal/adapters/ebpfsource
 IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \

@@ -110,10 +110,20 @@ func (d *decoder) creds() *domain.Creds {
 	}
 }
 
-// event returns a fork, exec, exit, snapshot or change of credentials, at times
-// without its payload.
+// code returns a file whose code a process is going to run.
+func (d *decoder) code() *domain.Code {
+	owners := []uint32{0, 1000, 1001}
+	modes := []uint32{trustedMode, 0o100757}
+	return &domain.Code{
+		Process: d.process(), File: d.file(), Owner: owners[d.next(len(owners))], Group: owners[d.next(len(owners))], Mode: modes[d.next(len(modes))],
+		Giver: domain.Program{Owner: owners[d.next(len(owners))]}, InExec: d.next(2) == 1, Executed: d.next(2) == 1,
+	}
+}
+
+// event returns a fork, exec, exit, snapshot, change of credentials or file of
+// code, at times without its payload.
 func (d *decoder) event() domain.Event {
-	kinds := []domain.Kind{domain.KindFork, domain.KindExec, domain.KindExit, domain.KindSnapshot, domain.KindCreds}
+	kinds := []domain.Kind{domain.KindFork, domain.KindExec, domain.KindExit, domain.KindSnapshot, domain.KindCreds, domain.KindCode}
 	ev := domain.Event{Kind: kinds[d.next(len(kinds))]}
 	if d.next(32) == 1 {
 		return ev
@@ -130,6 +140,8 @@ func (d *decoder) event() domain.Event {
 		ev.Snapshot = &domain.Snapshot{Process: d.process(), ExePath: paths[d.next(len(paths))]}
 	case domain.KindCreds:
 		ev.Creds = d.creds()
+	case domain.KindCode:
+		ev.Code = d.code()
 	}
 	return ev
 }

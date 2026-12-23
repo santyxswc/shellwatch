@@ -120,6 +120,22 @@ func asFound(ev domain.Event, found, inPlace bool) domain.Event {
 	return ev
 }
 
+// codeEvent returns a file of code of a user that a process is going to run.
+func codeEvent(path string, truncated bool, mode uint32) domain.Event {
+	ev := event(domain.KindCode)
+	ev.Code = &domain.Code{
+		Process: processNamed("su"), Owner: 1000, Group: 1001, Mode: mode, Path: path, PathTruncated: truncated,
+	}
+	return ev
+}
+
+// during marks a file of code as one of an execution: asked for, or mapped by
+// the kernel.
+func during(ev domain.Event, executed, inExec bool) domain.Event {
+	ev.Code.Executed, ev.Code.InExec = executed, inExec
+	return ev
+}
+
 // oneOfEachKind returns a printable event of every kind.
 func oneOfEachKind() []domain.Event {
 	return []domain.Event{
@@ -132,6 +148,7 @@ func oneOfEachKind() []domain.Event {
 		lossEvent(map[domain.Kind]uint64{domain.KindExec: 1}),
 		holdingsEvent(&domain.Holdings{}),
 		credsEvent(false, func(c *domain.Cred) { c.EUID = 0 }),
+		codeEvent("/tmp/evil.so", false, 0o100755),
 	}
 }
 
@@ -334,6 +351,31 @@ func TestEmitLine(t *testing.T) {
 			name: "nothing that is shown",
 			ev:   credsEvent(false, func(*domain.Cred) {}),
 			want: at + "creds " + who + `comm="su"`,
+		},
+		{
+			name: "code of a file of a user",
+			ev:   codeEvent("/tmp/evil.so", false, 0o100755),
+			want: at + "code " + who + `comm="su" code="/tmp/evil.so" owner=1000 group=1001 mode=0755`,
+		},
+		{
+			name: "code of a path that was cut, with the special bits",
+			ev:   codeEvent("lib/evil.so", true, 0o104757),
+			want: at + "code " + who + `comm="su" code="lib/evil.so" (truncated) owner=1000 group=1001 mode=4757`,
+		},
+		{
+			name: "code of a path with control characters",
+			ev:   codeEvent("/tmp/a\x1b[2J\nb owner=0", false, 0o100007),
+			want: at + "code " + who + `comm="su" code="/tmp/a\x1b[2J\nb owner=0" owner=1000 group=1001 mode=0007`,
+		},
+		{
+			name: "code that is being executed",
+			ev:   during(codeEvent("/tmp/evil.sh", false, 0o100755), true, false),
+			want: at + "code " + who + `comm="su" code="/tmp/evil.sh" owner=1000 group=1001 mode=0755 during=exec`,
+		},
+		{
+			name: "code of an execution that the kernel maps",
+			ev:   during(codeEvent("lib/ld.so", true, 0o100755), false, true),
+			want: at + "code " + who + `comm="su" code="lib/ld.so" (truncated) owner=1000 group=1001 mode=0755 during=exec`,
 		},
 		{name: "answer to a question about nothing", ev: holdingsEvent(&domain.Holdings{}), want: at + "holdings asked=nothing"},
 	}

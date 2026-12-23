@@ -1,6 +1,6 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network, and last the [unearned privilege](#the-unearned-privilege). The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), and last the [foreign code](#the-foreign-code) in a program that gives privileges. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
 
 ## The direct shell
 
@@ -131,6 +131,32 @@ The third detection compares the credentials that the kernel is about to install
 | Knows about the sensor, and writes over what it remembers or detaches its programs | **No alert.** Whoever can write to any part of kernel memory can write there | not measured |
 | Has root run a program of its choice: through the path of `modprobe`, or by changing a set-user-ID program in the page cache | **No alert.** Every transition there is one the kernel allows | not measured |
 | Starts from a process that is root already | **No alert.** Root may take any id. Only capabilities it was not permitted would count | not measured |
+
+## The foreign code
+
+The fifth detection looks at every file that a process runs code from, while it has privileges that the execution of a program gave it, and asks who controls the file ([ADR 0015](adr/0015-code-with-given-privileges-must-be-of-root.md)). The scripts are the [escalations](escalations.md) that go through a set-user-ID program with a bug, and the tests are those of `internal/adapters/ebpfsource/code_kernel_test.go`.
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Has a set-user-ID program load a library of its own | Alert, `critical`, before any of the library runs | [`load-own-library`](../test/corpus/escalations/load-own-library.sh) |
+| Has it execute a program of its own | Alert, `critical` | [`run-own-program`](../test/corpus/escalations/run-own-program.sh) |
+| Has it execute a script, so that every program that runs is one of root | Alert, `critical`. The file that was asked for is looked at, not only the interpreter | [`run-own-script`](../test/corpus/escalations/run-own-script.sh) |
+| Writes to a library of root that everybody can write, or a group that the attacker is in | Alert, `critical` | `TestCodeThatIsNotOfRootInAPrivilegedProcessIsACriticalFinding` |
+| Has it load a file with no name, made with `memfd_create` | Alert, `critical`. The file belongs to who made it | `TestAFileInMemoryThatTheUserMadeIsForeignCode` |
+| Has the code loaded by a process that the program creates | Alert, `critical`. What was given goes with it | `TestCodeThatIsNotOfRootInAPrivilegedProcessIsACriticalFinding` |
+| Starts the program before the sensor, and uses it later | Alert, `critical` | `TestForeignCodeInAProcessThatWasAlreadyRunningIsFound` |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Has the program start a shell or an interpreter that opens the script by itself | **No alert.** The code that runs is that of the interpreter, which is of root, and the script is a file that it reads | [`have-a-shell-read-a-script`](../test/corpus/escalations/have-a-shell-read-a-script.sh) |
+| Injects machine code through a bug of memory, and uses no file | **No alert** | not measured |
+| Hands a file with no name to a program that has capabilities and is not root | **No alert.** The program acts as its user, and the file could be one of its own | not measured |
+| Has the program become root in full before it executes the program of the attacker | **No alert.** It is what `sudo` does, and there is no telling one from the other here | `TestCodeThatIsNotOfRootInAPrivilegedProcessIsACriticalFinding` |
+| Serves the library from a FUSE file system that says it is of root | **No alert.** It needs `user_allow_other` in `/etc/fuse.conf`, which is not there by default | not measured |
 
 ## Not an evasion, but worth knowing
 

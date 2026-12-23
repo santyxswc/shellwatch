@@ -12,6 +12,9 @@
 
 #include "common.h"
 
+/* The set-user-ID bit of a file, from include/uapi/linux/stat.h. */
+#define SW_S_ISUID 0004000
+
 /*
  * sw_read_cap reads one set of capabilities. The kernel kept a set as two 32-bit words until 6.3
  * and as one 64-bit word since. On a little-endian machine the bytes are the same, so the set is
@@ -102,6 +105,26 @@ static __always_inline bool sw_gains(const struct sw_cred *old, const struct sw_
 	return ((new->cap_effective | new->cap_permitted) & ~old->cap_permitted) != 0;
 }
 
+/*
+ * sw_privileged reports whether credentials can do on the machine what an ordinary user cannot: the
+ * effective or the saved user id is root, or there is a capability that can be used.
+ */
+static __always_inline bool sw_privileged(const struct sw_cred *c)
+{
+	return !c->userns_level && (!c->euid || !c->suid || c->cap_permitted);
+}
+
+/*
+ * sw_hands_on reports whether a program that is executed with these credentials gets privileges
+ * from them, and not from its own file. The effective user id goes on, and so do the ambient
+ * capabilities. The saved user id and the rest of the capabilities do not. When the real user is
+ * root it is root who runs a program.
+ */
+static __always_inline bool sw_hands_on(const struct sw_cred *c)
+{
+	return !c->userns_level && c->uid && (!c->euid || c->cap_ambient);
+}
+
 /* What is remembered about a task for as long as it lives. */
 struct sw_task_note {
 	/* The credentials it is known to have, the address of the object they are in, and that of
@@ -113,8 +136,11 @@ struct sw_task_note {
 	 * to be installed, and the program they are for, once that is settled. */
 	__u64 exec_cred;
 	struct sw_program program;
+	/* The program whose execution gave the task the privileges it has, if one did. */
+	struct sw_program giver;
 	__u8 program_known;
-	__u8 _pad[7];
+	__u8 given;
+	__u8 _pad[6];
 };
 
 /*
@@ -170,6 +196,26 @@ static __always_inline void sw_fill_program(struct sw_creds_event *e, struct sw_
 		e->program = note->program;
 	else
 		e->flags |= SW_CREDS_PROGRAM_UNKNOWN;
+}
+
+/*
+ * sw_settle_exec notes down whether the credentials that an execution installed give privileges to
+ * somebody who did not have them. old is what the task had before.
+ *
+ * A program that such a process executes in turn is in the same case, as long as the real user is
+ * still an ordinary one. sudo and su make root the real user first: from then on it is root who
+ * runs programs, and root may run anything.
+ */
+static __always_inline void sw_settle_exec(struct sw_task_note *note, const struct sw_cred *old,
+					   const struct sw_cred *new)
+{
+	if (!new->uid || !sw_privileged(new)) {
+		note->given = 0;
+	} else if (sw_gains(old, new)) {
+		note->given = 1;
+		note->giver = note->program;
+	}
+	note->exec_cred = SW_EXEC_INSTALLED;
 }
 
 /*
@@ -233,6 +279,8 @@ static __noinline int sw_look(struct task_struct *task, bool whole_process)
 	cred = whole_process ? BPF_CORE_READ(task, cred) : BPF_CORE_READ(task, real_cred);
 	sw_fill_cred(&now, cred);
 	sw_check(note, task, cred, &now);
+	if (note->exec_cred == (__u64)cred)
+		sw_settle_exec(note, &note->known, &now);
 	sw_remember(note, cred, &now);
 	return 0;
 }
@@ -246,22 +294,50 @@ static __always_inline void sw_meet(struct task_struct *task)
 {
 	struct sw_task_note *note;
 	const struct cred *cred;
+	struct inode *inode;
 	struct sw_cred now;
+	__u32 mode;
 
 	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (!note || note->cred)
 		return;
 	cred = BPF_CORE_READ(task, real_cred);
 	sw_fill_cred(&now, cred);
-	if (!note->cred)
-		sw_remember(note, cred, &now);
+	if (note->cred)
+		return;
+	sw_remember(note, cred, &now);
+
+	/* Who gave it its privileges is not known, but a set-user-ID program of root says it. */
+	inode = BPF_CORE_READ(task, mm, exe_file, f_inode);
+	mode = BPF_CORE_READ(inode, i_mode);
+	if (!now.uid || !sw_privileged(&now) || !(mode & SW_S_ISUID) ||
+	    BPF_CORE_READ(inode, i_uid.val))
+		return;
+	note->giver.file.ino = BPF_CORE_READ(inode, i_ino);
+	note->giver.file.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+	note->giver.mode = mode;
+	note->given = 1;
+}
+
+/* sw_note_program notes down which file an execution is for, and who it is going to run as. */
+static __always_inline void sw_note_program(struct sw_task_note *note, const struct cred *cred,
+					    const struct file *file)
+{
+	struct inode *inode = BPF_CORE_READ(file, f_inode);
+
+	note->exec_cred = (__u64)cred;
+	note->program.file.ino = BPF_CORE_READ(inode, i_ino);
+	note->program.file.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+	note->program.owner = BPF_CORE_READ(inode, i_uid.val);
+	note->program.mode = BPF_CORE_READ(inode, i_mode);
+	note->program.runs_as = BPF_CORE_READ(cred, euid.val);
 }
 
 /*
  * sw_exec_prepares runs when an execution begins, as soon as it has an object for the credentials
  * it is going to install. It is the same one until then. Which program they are for is settled
- * later, and noted down by the next hook. This one is here so that both have to be skipped for an
- * execution to go unnoticed.
+ * later, and noted down by the next hook: until then it is a guess, right for all but scripts. This
+ * one is here so that both have to be skipped for an execution to go unnoticed.
  */
 SEC("fentry/security_bprm_creds_for_exec")
 int BPF_PROG(sw_exec_prepares, struct linux_binprm *bprm)
@@ -275,7 +351,7 @@ int BPF_PROG(sw_exec_prepares, struct linux_binprm *bprm)
 	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (!note)
 		return 0;
-	note->exec_cred = (__u64)BPF_CORE_READ(bprm, cred);
+	sw_note_program(note, BPF_CORE_READ(bprm, cred), BPF_CORE_READ(bprm, file));
 	note->program_known = 0;
 	return 0;
 }
@@ -289,19 +365,12 @@ SEC("fentry/security_bprm_creds_from_file")
 int BPF_PROG(sw_exec_creds, struct linux_binprm *bprm, const struct file *file)
 {
 	struct task_struct *task = bpf_get_current_task_btf();
-	const struct cred *cred = BPF_CORE_READ(bprm, cred);
-	struct inode *inode = BPF_CORE_READ(file, f_inode);
 	struct sw_task_note *note;
 
 	note = bpf_task_storage_get(&sw_task_notes, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (!note)
 		return 0;
-	note->exec_cred = (__u64)cred;
-	note->program.file.ino = BPF_CORE_READ(inode, i_ino);
-	note->program.file.dev = BPF_CORE_READ(inode, i_sb, s_dev);
-	note->program.owner = BPF_CORE_READ(inode, i_uid.val);
-	note->program.mode = BPF_CORE_READ(inode, i_mode);
-	note->program.runs_as = BPF_CORE_READ(cred, euid.val);
+	sw_note_program(note, BPF_CORE_READ(bprm, cred), file);
 	note->program_known = 1;
 	return 0;
 }
@@ -363,7 +432,7 @@ static __always_inline int sw_on_creds(struct cred *new)
 	bpf_ringbuf_submit(e, 0);
 out:
 	if (note && note->exec_cred == (__u64) new)
-		note->exec_cred = SW_EXEC_INSTALLED;
+		sw_settle_exec(note, &before, &after);
 	return 0;
 }
 

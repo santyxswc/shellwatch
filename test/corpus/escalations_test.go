@@ -26,7 +26,7 @@ const escalationFile = "sample-escalation.sh"
 const (
 	rootedVerdict  = "# expect: alert\n# rule: P1\n# severity: critical\n"
 	writtenVerdict = "# expect: alert\n# rule: P2\n# severity: critical\n"
-	unseenVerdict  = "# expect: none\n# gap: in-place\n"
+	unseenVerdict  = "# expect: none\n# gap: interpreter\n"
 	escalationBody = "\necho root > \"$1\" && cat \"$2\"\n"
 )
 
@@ -74,8 +74,13 @@ func TestEveryFieldOfAnEscalationIsReadAsWritten(t *testing.T) {
 			expected: "alert, critical",
 		},
 		{
+			name: "one through the set-user-ID program", verdict: "# through: program\n# expect: alert\n# rule: P3\n# severity: critical\n",
+			want:     Escalation{Through: ThroughProgram, Alert: true, Rule: RuleForeign, Severity: "critical"},
+			expected: "alert, critical",
+		},
+		{
 			name: "one that raises nothing keeps its gap", verdict: unseenVerdict,
-			want:     Escalation{Gap: GapInPlace},
+			want:     Escalation{Gap: GapInterpreter},
 			expected: "none",
 		},
 	}
@@ -88,6 +93,9 @@ func TestEveryFieldOfAnEscalationIsReadAsWritten(t *testing.T) {
 			}
 			want := tt.want
 			want.Name, want.Script = "sample-escalation", []byte(script)
+			if want.Through == "" {
+				want.Through = ThroughModule
+			}
 			want.Brief, want.Source = "A shell becomes root.", "a made up exploit"
 			want.Needs = []string{"unshare", "cat"}
 			if !reflect.DeepEqual(got, []Escalation{want}) {
@@ -121,19 +129,20 @@ func TestAnEscalationHeaderThatIsWrongIsRefused(t *testing.T) {
 		{"a source with a vertical bar", rootedVerdict, "made up", "made | up", "must not contain a vertical bar"},
 		{"no source", rootedVerdict, source, "", "source is empty"},
 		{"no needs", rootedVerdict, "# needs:  unshare   cat \n", "", "needs is empty"},
+		{"an unknown way in", rootedVerdict + "# through: door\n", "", "", `"door" is not a way in`},
 		{"no verdict", "", "", "", `expect says "", want alert or none`},
 		{"an unknown verdict", "# expect: maybe\n", "", "", `expect says "maybe", want alert or none`},
 		{"a rule of shells", rootedVerdict, "rule: P1", "rule: R1", `"R1" is not a rule that finds escalations`},
 		{"an alert with no rule", rootedVerdict, "# rule: P1\n", "", `"" is not a rule that finds escalations`},
 		{"a severity below critical", rootedVerdict, "critical", "high", `severity says "high": an escalation is critical`},
 		{"an alert with no severity", rootedVerdict, "# severity: critical\n", "", `severity says ""`},
-		{"an alert with a gap", rootedVerdict + "# gap: in-place\n", "", "", "an alert is expected and there is a gap"},
+		{"an alert with a gap", rootedVerdict + "# gap: interpreter\n", "", "", "an alert is expected and there is a gap"},
 		{"nothing expected with a rule", unseenVerdict + "# rule: P1\n", "", "",
 			"nothing is expected and there is a rule or a severity"},
 		{"nothing expected with a severity", unseenVerdict + "# severity: critical\n", "", "",
 			"nothing is expected and there is a rule or a severity"},
 		{"nothing expected and no gap", "# expect: none\n", "", "", `"" is not a reason for raising nothing`},
-		{"a gap of the shells", unseenVerdict, "in-place", "moments", `"moments" is not a reason for raising nothing`},
+		{"a gap of the shells", unseenVerdict, "interpreter", "moments", `"moments" is not a reason for raising nothing`},
 		// The form of the header is checked before its fields.
 		{"another interpreter", rootedVerdict, "#!/bin/sh", "#!/bin/bash", "first line"},
 	}
@@ -204,12 +213,12 @@ func TestTheTableOfEscalationsSaysWhatIsExpectedOfEach(t *testing.T) {
 			name: "one that alerts and one that does not",
 			list: []Escalation{
 				{Name: "one", Brief: "First.", Source: "here", Alert: true, Rule: RuleUnearned, Severity: "critical"},
-				{Name: "two", Brief: "Second.", Source: "there", Gap: GapInPlace},
+				{Name: "two", Brief: "Second.", Source: "there", Gap: GapInterpreter},
 				{Name: "three", Brief: "Third.", Source: "a book", Alert: true, Rule: RuleTampered, Severity: "critical"},
 			},
 			want: header +
 				"| [`one`](../test/corpus/escalations/one.sh) | First. | here | alert, critical, by P1 |\n" +
-				"| [`two`](../test/corpus/escalations/two.sh) | Second. | there | none: written in place |\n" +
+				"| [`two`](../test/corpus/escalations/two.sh) | Second. | there | none: read by an interpreter |\n" +
 				"| [`three`](../test/corpus/escalations/three.sh) | Third. | a book | alert, critical, by P2 |\n",
 		},
 	}
@@ -245,13 +254,13 @@ func TestAtLeastFourEscalationsExpectAnAlert(t *testing.T) {
 	}
 }
 
-func TestTheEscalationsTryBothRulesOfCredentials(t *testing.T) {
+func TestTheEscalationsTryEveryRuleOfPrivileges(t *testing.T) {
 	list := escalationsOfTheProject(t)
 	rules := map[string]int{}
 	for i := range list {
 		rules[list[i].Rule]++
 	}
-	if rules[RuleUnearned] == 0 || rules[RuleTampered] == 0 {
+	if rules[RuleUnearned] == 0 || rules[RuleTampered] == 0 || rules[RuleForeign] == 0 {
 		t.Errorf("escalations by rule = %v, want some for each", rules)
 	}
 }

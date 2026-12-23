@@ -154,7 +154,7 @@ func publicCopy(t *testing.T, name string) string {
 			t.Errorf("unmount %s: %v", dir, err)
 		}
 	})
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, filepath.Base(name))
 	if err := os.WriteFile(path, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -202,21 +202,27 @@ func TestExecutionOfASetUserIDProgramIsReportedWithThatProgram(t *testing.T) {
 	}
 }
 
-func TestExecutionOfAProgramWithFileCapabilitiesIsReported(t *testing.T) {
-	requireKernel(t)
-	path := publicTrue(t)
+// giveCapabilities has a program give capabilities to whoever executes it.
+func giveCapabilities(t *testing.T, path string, set domain.CapSet) {
+	t.Helper()
 	// struct vfs_cap_data, revision 2: the flags, then the permitted and the
 	// inheritable set in two halves.
 	var attr [20]byte
 	binary.LittleEndian.PutUint32(attr[0:], 0x02000000|1)
-	binary.LittleEndian.PutUint32(attr[4:], 1<<unix.CAP_NET_RAW)
-	binary.LittleEndian.PutUint32(attr[12:], 1<<(unix.CAP_BPF-32))
+	binary.LittleEndian.PutUint32(attr[4:], uint32(set&0xffffffff)) //nolint:gosec // the low half
+	binary.LittleEndian.PutUint32(attr[12:], uint32(set>>32))       //nolint:gosec // the high half
 	if err := unix.Setxattr(path, "security.capability", attr[:], 0); err != nil {
 		t.Fatalf("give the program capabilities: %v", err)
 	}
+}
+
+func TestExecutionOfAProgramWithFileCapabilitiesIsReported(t *testing.T) {
+	requireKernel(t)
+	path := publicTrue(t)
+	want := domain.CapSet(1<<unix.CAP_NET_RAW | 1<<unix.CAP_BPF)
+	giveCapabilities(t, path, want)
 
 	got := onlyChange(t, asNobody(exec.Command(path)))
-	want := domain.CapSet(1<<unix.CAP_NET_RAW | 1<<unix.CAP_BPF)
 	if !got.InExec || got.New.Effective != want || got.New.Permitted != want || got.Old.Permitted != 0 {
 		t.Errorf("InExec = %v, Old = %+v, New = %+v; want %v gained in an execution", got.InExec, got.Old, got.New, want.List())
 	}

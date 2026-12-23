@@ -27,6 +27,7 @@ enum sw_event_kind {
 	SW_EVENT_CGROUP_MKDIR = 4,
 	SW_EVENT_CGROUP_RMDIR = 5,
 	SW_EVENT_CREDS = 6,
+	SW_EVENT_CODE = 7,
 	SW_EVENT_KIND_MAX,
 };
 
@@ -48,6 +49,15 @@ enum sw_event_kind {
 #define SW_CREDS_PROGRAM_UNKNOWN (1U << 1) /* of a program that could not be noted down */
 #define SW_CREDS_FOUND		 (1U << 2) /* found changed, not installed */
 #define SW_CREDS_IN_PLACE	 (1U << 3) /* and in the same object as before */
+
+/* Bits of sw_code_event.flags. */
+#define SW_CODE_PATH_TRUNCATED (1U << 0) /* there were more names, or longer ones */
+#define SW_CODE_IN_EXECVE      (1U << 1) /* mapped by the kernel, for the program being executed */
+#define SW_CODE_EXECUTED       (1U << 2) /* not mapped yet: the task asks for its execution */
+
+/* The names of a path that are kept, and the length of each. */
+#define SW_PATH_NAMES	 8
+#define SW_PATH_NAME_LEN 64
 
 /*
  * Identity of a process. The kernel reuses pids, so a pid alone cannot key anything that outlives
@@ -205,6 +215,23 @@ struct sw_creds_event {
 	struct sw_program program; /* all zero outside an execution */
 	__u32 flags;
 	__u32 _pad;
+};
+
+/*
+ * A process that has privileges because the execution of a program gave them to it maps code of a
+ * file that somebody other than root can write.
+ */
+struct sw_code_event {
+	struct sw_event_hdr hdr;
+	struct sw_task task;
+	struct sw_file_id file;
+	__u32 owner;
+	__u32 group;
+	__u32 mode;
+	__u32 flags;
+	struct sw_program giver; /* the program that gave the privileges */
+	/* The names that lead to the file, its own first. The ones that are not used are empty. */
+	char path[SW_PATH_NAMES][SW_PATH_NAME_LEN];
 };
 
 /*
