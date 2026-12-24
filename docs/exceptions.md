@@ -39,6 +39,23 @@ When both `descends_from` and `cgroup` are given, both must hold. A complete exa
 
 The file is read strictly. A field the sensor does not know, a second document in the file or a version it does not support is an error, and the sensor does not start: a misspelt field must not become a setting that silently does nothing.
 
+## Starting from a recording
+
+On a machine that has been running for a while the first exceptions can be proposed from what it does. Record it during ordinary use, and have the recording read:
+
+```console
+$ sudo shellwatch record -o week.jsonl
+$ shellwatch baseline week.jsonl > exceptions.yaml
+```
+
+Every program that tripped `R1` or `R2` gets an entry, with what was seen in comments above it: how often and when, with which arguments, what it descends from and who it was connected to.
+
+**The reasons are empty, and the sensor does not load a file with an exception that has none.** Somebody has to look at each entry, and either write why it is legitimate or delete it. This is on purpose. The recording can hold an attack, and a sensor that learned by itself what is normal would be told by the intruder what to ignore.
+
+Some things are listed at the top and never proposed: a shell or an interpreter that has the connection itself, whatever such a shell started, a program that somebody other than root can change, whatever the rules on privileges found, and what nothing says the place of. Look at those first.
+
+Run it on the machine that was recorded. It compares each path with the file that ran, and says when they are not the same.
+
 ## What an exception matches
 
 A path is only how the operator names a program. When the sensor starts, each path is turned into the identity of the file behind it, its device and inode, and that identity is what the events from the kernel are compared with. The kernel reports the file a process is really running, whatever path was used to start it.

@@ -1048,3 +1048,13 @@ func TestTheMetricsOfARun(t *testing.T) {
 		}
 	}
 }
+
+func TestBaselineNeverProposesAReverseShell(t *testing.T) {
+	code, stdout, stderr := invoke(deps{}, "baseline", shellFile)
+	if code != exitOK || stderr != "" || !strings.Contains(stdout, "LOOK AT THESE FIRST") || !strings.HasSuffix(stdout, "exceptions: []\n") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if code, _, stderr := invoke(deps{}, "baseline", "no-such-file"); code != exitError || stderr == "" {
+		t.Errorf("no file: exit code = %d, stderr = %q", code, stderr)
+	}
+}

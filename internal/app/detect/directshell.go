@@ -225,3 +225,10 @@ func interpreter(program string) (string, bool) {
 	}
 	return "", false
 }
+
+// RunsCommands reports whether a program is named like a shell or a script
+// interpreter. It is the same hint that the rules take.
+func RunsCommands(program string) bool {
+	_, ok := interpreter(program)
+	return ok
+}

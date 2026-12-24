@@ -214,3 +214,9 @@ func inCgroup(path, pattern string) bool {
 	}
 	return path == pattern
 }
+
+// OnlyRootWrites reports whether a file can be changed only by root, which an
+// exception asks of every program it names.
+func OnlyRootWrites(owner, mode uint32) bool {
+	return trusted(owner, mode)
+}

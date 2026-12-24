@@ -35,6 +35,10 @@ type Options struct {
 	MaxSuspects int
 	// Exceptions is what was declared legitimate. It may be nil.
 	Exceptions *Exceptions
+	// OnSignal, when set, is called every time that a rule fires on something
+	// no exception covers, also when that is not news and raises no alert.
+	// Change is zero in those.
+	OnSignal func(Alert)
 }
 
 // Defaults of Options.
@@ -96,6 +100,7 @@ type incident struct {
 type Engine struct {
 	procs        Processes
 	except       *Exceptions
+	onSignal     func(Alert)
 	maxIncidents int
 	maxMembers   int
 
@@ -150,6 +155,7 @@ func New(procs Processes, opts Options) *Engine {
 		nextDue:      never,
 		procs:        procs,
 		except:       opts.Exceptions,
+		onSignal:     opts.OnSignal,
 		maxIncidents: opts.MaxIncidents,
 		maxMembers:   opts.MaxMembers,
 		incidents:    list.New(),
@@ -337,6 +343,9 @@ func (e *Engine) raise(ev domain.Event, p *domain.Process, f finding, line []pro
 	inc.severity = max(inc.severity, f.severity)
 	if !slices.Contains(inc.rules, f.rule) {
 		inc.rules = append(inc.rules, f.rule)
+	}
+	if e.onSignal != nil {
+		e.onSignal(alert(ev, p, f, inc, change, line))
 	}
 	if change == 0 {
 		return nil
