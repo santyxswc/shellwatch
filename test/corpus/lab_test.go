@@ -101,7 +101,10 @@ type lab struct {
 	table  *proctable.Table
 	engine *detect.Engine
 	alerts []detect.Alert
-	exited map[uint32]bool
+	// answers is what the kernel said about who holds what since the current
+	// technique began, to tell why an alert did not come.
+	answers []string
+	exited  map[uint32]bool
 	// programs is the path each program was last executed by, under the name
 	// the kernel gave the process. Only absolute paths are kept.
 	programs map[string]string
@@ -200,6 +203,8 @@ func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 				if filepath.IsAbs(ev.Exec.Filename) {
 					l.programs[ev.Exec.Comm] = ev.Exec.Filename
 				}
+			case domain.KindHoldings:
+				l.answers = append(l.answers, answered(&ev))
 			default:
 			}
 			l.mu.Unlock()
@@ -244,10 +249,39 @@ func (l *lab) settle(t *testing.T) {
 	}
 }
 
-// mark returns how many alerts there are so far.
+// answered puts an answer of the kernel in one line.
+func answered(ev *domain.Event) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d.%03d s: asked about files %v and processes", ev.BootNs/1e9, ev.BootNs/1e6%1000, ev.Holdings.Files)
+	for _, p := range ev.Holdings.Procs {
+		fmt.Fprintf(&b, " %d", p.PID)
+	}
+	b.WriteString(", held:")
+	for i := range ev.Holdings.Held {
+		h := &ev.Holdings.Held[i]
+		fmt.Fprintf(&b, " [pid %d fd %d file %v flags %#x", h.Proc.PID, h.FD, h.File, h.Flags)
+		if h.Sock.Family != 0 {
+			fmt.Fprintf(&b, " socket %s to %s state %d", h.Sock.Local, h.Sock.Remote, h.Sock.State)
+		}
+		b.WriteString("]")
+	}
+	return b.String()
+}
+
+// explain says what the engine asked and was told since the last mark, and
+// what it has counted since it started.
+func (l *lab) explain() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fmt.Sprintf("%d shell(s) watched, %+v\n%s", l.engine.Watched(), l.engine.Stats(), strings.Join(l.answers, "\n"))
+}
+
+// mark returns how many alerts there are so far, and forgets the answers of
+// the kernel that came before.
 func (l *lab) mark() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.answers = nil
 	return len(l.alerts)
 }
 
@@ -625,7 +659,7 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 		res.why = strings.Join(mine[0].Reasons, "; ")
 	}
 	if want := tech.Expected(); res.measured != want {
-		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v\nevery alert since it started: %+v", res.measured, want, mine, l.since(mark))
+		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v\nevery alert since it started: %+v\nthe sensor: %s", res.measured, want, mine, l.since(mark), l.explain())
 	}
 	if tech.Alert && !slices.ContainsFunc(mine, func(alert detect.Alert) bool { return string(alert.Rule) == tech.Rule }) {
 		t.Errorf("no alert of this technique was raised by %s, the detection it names\nalerts: %+v", tech.Rule, mine)
