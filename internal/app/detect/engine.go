@@ -86,6 +86,8 @@ type incident struct {
 	severity Severity
 	rules    []Rule
 	signals  uint64
+	// located says that an alert of the incident named a remote end.
+	located bool
 	// members are the processes tied to the incident that are not known to
 	// have exited.
 	members map[domain.ProcKey]struct{}
@@ -98,7 +100,8 @@ type incident struct {
 // event.
 //
 // An alert is raised when an incident is opened, and again only when it gets
-// worse: a higher severity or a rule it had not tripped. A reverse shell that
+// worse, by a higher severity or a rule it had not tripped, or when the remote
+// end of its connection becomes known. A reverse shell that
 // runs a hundred commands is one alert, and a hundred signals counted in it.
 //
 // An alert that is not urgent and that says exactly what others said is written
@@ -344,7 +347,10 @@ func (e *Engine) raise(ev domain.Event, p *domain.Process, f finding, line []pro
 		inc, change = e.open(p.Key), Opened
 	case f.severity > inc.severity || !slices.Contains(inc.rules, f.rule):
 		change = Escalated
+	case f.rule == RelayedShell && f.peer.IsValid() && !inc.located:
+		change = Located
 	}
+	inc.located = inc.located || f.peer.IsValid()
 	e.join(inc, p.Key, true)
 	e.incidents.MoveToFront(inc.recent)
 	inc.signals++
