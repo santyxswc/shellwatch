@@ -28,7 +28,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build test test-vm test-host-root lab lab-host-root lab-image builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build test test-vm test-host-root test-service lab lab-host-root lab-image builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -44,14 +44,19 @@ bin/vimto:
 	GOBIN="$(CURDIR)/bin" CGO_ENABLED=0 go install github.com/go-vimto/vimto@$(VIMTO_VERSION)
 
 ## test-vm: kernel integration tests in a VM, e.g. make test-vm KERNEL=5.15
+# Without cgo, like the binary of a release: only then can a program give up its privileges in all its threads.
 test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
-	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v $(VM_PKGS)
+	CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v $(VM_PKGS)
 
 ## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners);
 ## SHELLWATCH_DOCKER_TESTS=1 adds the ones that start a container
 test-host-root:
-	go test -c -o bin/ebpfsource.test $(KERNEL_PKGS)
+	CGO_ENABLED=0 go test -c -o bin/ebpfsource.test $(KERNEL_PKGS)
 	sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_DOCKER_TESTS=$(SHELLWATCH_DOCKER_TESTS) bin/ebpfsource.test -test.v -test.count=1
+
+## test-service: install the service on this machine, attack it and remove it, with sudo (only for CI runners)
+test-service: build
+	sudo CI=$(CI) test/service/check.sh
 
 ## lab: the attack corpus and the benign suite against the sensor in a VM, e.g. make lab KERNEL=5.15
 lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)

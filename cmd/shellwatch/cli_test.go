@@ -61,11 +61,26 @@ type fakeLive struct {
 	closed  bool
 	// asked are the questions the command passed on.
 	asked []domain.Question
+	// calls is what the command did with the source and with who started it,
+	// in order. giveUp and ready are what those two answer.
+	calls         []string
+	giveUp, ready error
+	// onGiveUp is run when the privileges are given up.
+	onGiveUp func()
+}
+
+func (f *fakeLive) GiveUpPrivileges() error {
+	f.calls = append(f.calls, "give up")
+	if f.onGiveUp != nil {
+		f.onGiveUp()
+	}
+	return f.giveUp
 }
 
 func (f *fakeLive) Ask(q domain.Question) { f.asked = append(f.asked, q) }
 
 func (f *fakeLive) Next(context.Context) (domain.Event, error) {
+	f.calls = append(f.calls, "next")
 	if len(f.events) == 0 {
 		return domain.Event{}, f.end
 	}
@@ -102,6 +117,10 @@ func testDeps(src *fakeLive) deps {
 		loc:      time.UTC,
 		openLive: func() (liveSource, error) { return src, nil },
 		origin:   testOrigin,
+		ready: func() error {
+			src.calls = append(src.calls, "ready")
+			return src.ready
+		},
 	}
 }
 
@@ -862,6 +881,127 @@ func TestEveryRunOfTheRealCommandHasAnIDOfItsOwn(t *testing.T) {
 	first, second := liveDeps().origin(), liveDeps().origin()
 	if first.Run == "" || first.Run == second.Run || first.Version != version {
 		t.Errorf("origins = %+v and %+v", first, second)
+	}
+}
+
+// liveCommands are the commands that watch the kernel, each with where its
+// events go.
+func liveCommands(t *testing.T) []struct{ args []string } {
+	t.Helper()
+	return []struct{ args []string }{
+		{args: []string{"run"}},
+		{args: []string{"run", "-output", "ecs"}},
+		{args: []string{"run", "-output", "jsonl"}},
+		{args: []string{"record", "-o", "-"}},
+		{args: []string{"record", "-o", filepath.Join(t.TempDir(), "out.jsonl")}},
+	}
+}
+
+func TestPrivilegesAreGivenUpAndReadySaidBeforeTheFirstEvent(t *testing.T) {
+	for _, command := range liveCommands(t) {
+		t.Run(strings.Join(command.args, " "), func(t *testing.T) {
+			src := twoEvents()
+			d := testDeps(src)
+			// The origin is asked for when the sink of run is made.
+			d.origin = func() ecs.Origin {
+				src.calls = append(src.calls, "sink")
+				return testOrigin()
+			}
+			want := []string{"sink", "give up", "ready", "next", "next", "next"}
+			if command.args[0] == "record" {
+				want = want[1:]
+				if out := command.args[2]; out != "-" {
+					src.onGiveUp = func() {
+						if _, err := os.Stat(out); err != nil {
+							t.Errorf("the recording was not open yet: %v", err)
+						}
+					}
+				}
+			}
+			if code, _, stderr := invoke(d, command.args...); code != exitOK {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			if !slices.Equal(src.calls, want) {
+				t.Errorf("calls = %q, want %q", src.calls, want)
+			}
+		})
+	}
+}
+
+func TestARunThatCannotGiveUpOrSayReadyReadsNothing(t *testing.T) {
+	boom := errors.New("boom")
+	for _, tt := range []struct {
+		name          string
+		giveUp, ready error
+		calls         []string
+	}{
+		{name: "the privileges are not given up", giveUp: boom, calls: []string{"give up"}},
+		{name: "nobody can be told", ready: boom, calls: []string{"give up", "ready"}},
+	} {
+		for _, command := range liveCommands(t) {
+			t.Run(tt.name+", "+strings.Join(command.args, " "), func(t *testing.T) {
+				src := twoEvents()
+				src.giveUp, src.ready = tt.giveUp, tt.ready
+				code, stdout, stderr := invoke(testDeps(src), command.args...)
+				if want := "shellwatch " + command.args[0] + ": boom\n"; code != exitError || stderr != want {
+					t.Errorf("exit code = %d, stderr = %q, want %d and %q", code, stderr, exitError, want)
+				}
+				if stdout != "" || len(src.events) != 2 {
+					t.Errorf("stdout = %q, %d events left, want nothing read", stdout, len(src.events))
+				}
+				if !slices.Equal(src.calls, tt.calls) || !src.closed {
+					t.Errorf("calls = %q (closed: %t), want %q", src.calls, src.closed, tt.calls)
+				}
+			})
+		}
+	}
+}
+
+func TestABuildThatCannotGiveUpPrivilegesOnlyWarns(t *testing.T) {
+	for _, command := range liveCommands(t) {
+		t.Run(strings.Join(command.args, " "), func(t *testing.T) {
+			src := twoEvents()
+			src.giveUp = fmt.Errorf("keep: %w", errors.ErrUnsupported)
+			code, _, stderr := invoke(testDeps(src), command.args...)
+			want := "shellwatch " + command.args[0] + ": WARNING: this build cannot give up its privileges"
+			if code != exitOK || !strings.HasPrefix(stderr, want) || !strings.Contains(stderr, "2 event(s)") {
+				t.Errorf("exit code = %d, stderr = %q", code, stderr)
+			}
+			if !slices.Contains(src.calls, "ready") || len(src.events) != 0 {
+				t.Errorf("calls = %q, %d events left", src.calls, len(src.events))
+			}
+		})
+	}
+}
+
+// A service is started again when it fails, and a recording is never written
+// over: what a run that did not start leaves behind stops the next one.
+func TestARunThatDoesNotStartLeavesNoRecording(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out.jsonl")
+	src := twoEvents()
+	src.giveUp = errors.New("boom")
+	invoke(testDeps(src), "record", "-o", out)
+	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an empty recording was left behind (err = %v)", err)
+	}
+}
+
+func TestReplayNeitherGivesUpNorSaysReady(t *testing.T) {
+	d := deps{
+		loc: time.UTC,
+		openLive: func() (liveSource, error) {
+			t.Error("the kernel source was opened")
+			return nil, errors.New("not expected")
+		},
+		ready: func() error {
+			t.Error("ready was said")
+			return nil
+		},
+	}
+	for _, format := range []string{formatText, formatECS, formatJSONL} {
+		if code, _, stderr := invoke(d, "replay", "-output", format, shellFile); code != exitOK || stderr != "" {
+			t.Errorf("%s: exit code = %d, stderr = %q", format, code, stderr)
+		}
 	}
 }
 

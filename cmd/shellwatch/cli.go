@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/ecs"
 	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
 	"github.com/santyxswc/shellwatch/internal/adapters/hostinfo"
+	"github.com/santyxswc/shellwatch/internal/adapters/systemd"
 	"github.com/santyxswc/shellwatch/internal/app"
 	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/app/proctable"
@@ -81,6 +83,9 @@ type liveSource interface {
 	app.EventSource
 	app.Asker
 	Lost() (map[domain.Kind]uint64, error)
+	// GiveUpPrivileges leaves the process with no more than the source needs
+	// from then on.
+	GiveUpPrivileges() error
 }
 
 // lateAsker passes questions on to a source that is opened after the sink
@@ -126,6 +131,8 @@ type deps struct {
 	loadExceptions func(path string) (*config.Exceptions, error)
 	// origin says which machine this is and gives the run an id of its own.
 	origin func() ecs.Origin
+	// ready tells whoever started the sensor that it is watching.
+	ready func() error
 }
 
 // liveDeps returns the dependencies of the real command.
@@ -133,6 +140,7 @@ func liveDeps() deps {
 	return deps{
 		loc:       time.Local,
 		hostFacts: liveDoctorFacts,
+		ready:     systemd.Ready,
 		origin: func() ecs.Origin {
 			hostname, bootID := hostinfo.Identity()
 			return ecs.Origin{Version: version, Run: rand.Text(), Hostname: hostname, BootID: bootID}
@@ -369,17 +377,26 @@ func cmdRecord(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		return exitUsage
 	}
 
+	// A run that does not get to watch leaves no file behind: it would be empty,
+	// and stop the next run, because a recording is never written over.
+	watching, ready := false, d.ready
+	d.ready = func() error {
+		err := ready()
+		watching = err == nil
+		return err
+	}
 	return pumpLive(ctx, "record", stderr, d, func(src app.Asker) (app.EventSink, func(), error) {
 		if *out == "-" {
 			return asking(eventlog.NewWriter(stdout), src), func() {}, nil
 		}
-		f, err := createRecording(*out)
+		f, remove, err := createRecording(*out)
 		if err != nil {
 			return nil, nil, err
 		}
 		return asking(eventlog.NewWriter(f), src), func() {
 			_ = f.Sync()
 			_ = f.Close()
+			remove(!watching)
 		}, nil
 	}, func() string { return "" })
 }
@@ -391,12 +408,30 @@ func cmdRecord(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 // link someone planted there, so recording can neither clobber a file nor be
 // steered into writing somewhere else. Recordings hold what ran on the machine,
 // so the file is private to the user who made it.
-func createRecording(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the path is the operator's own argument
-	if errors.Is(err, os.ErrExist) {
-		return nil, fmt.Errorf("%s already exists; recordings are never overwritten", path)
+//
+// done is called at the end, and removes the file if it is told to. It does it
+// in the directory that was opened to create it: whoever can move that one
+// cannot have a file of the same name removed somewhere else.
+func createRecording(path string) (f *os.File, done func(remove bool), err error) {
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, nil, err
 	}
-	return f, err
+	name := filepath.Base(path)
+	f, err = dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		_ = dir.Close()
+		if errors.Is(err, os.ErrExist) {
+			err = fmt.Errorf("%s already exists; recordings are never overwritten", path)
+		}
+		return nil, nil, err
+	}
+	return f, func(remove bool) {
+		if remove {
+			_ = dir.Remove(name)
+		}
+		_ = dir.Close()
+	}, nil
 }
 
 // pumpLive opens the kernel source, then the sink, and moves events from one
@@ -404,6 +439,9 @@ func createRecording(path string) (*os.File, error) {
 // so that a run that cannot load its programs leaves no output behind. more is
 // asked at the end for what else the closing line should say. The sink is
 // given the source as the one to ask about who holds what.
+//
+// The first event is read when everything is open and the privileges that took
+// are gone.
 func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func(app.Asker) (app.EventSink, func(), error), more func() string) int {
 	src, err := d.openLive()
 	if err != nil {
@@ -418,6 +456,19 @@ func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSi
 		return exitError
 	}
 	defer closeSink()
+
+	switch err := src.GiveUpPrivileges(); {
+	case errors.Is(err, errors.ErrUnsupported):
+		// Not the binary of a release: one built with the C library.
+		fmt.Fprintf(stderr, "shellwatch %s: WARNING: this build cannot give up its privileges and goes on with them; build it with CGO_ENABLED=0\n", name)
+	case err != nil:
+		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
+		return exitError
+	}
+	if err := d.ready(); err != nil {
+		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
+		return exitError
+	}
 
 	n, pumpErr := app.Pump(ctx, src, sink)
 	reportLosses(src, stderr)

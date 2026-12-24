@@ -33,6 +33,11 @@ func (*Source) Next(context.Context) (domain.Event, error) {
 	return domain.Event{}, ErrUnsupported
 }
 
+// GiveUpPrivileges always fails with ErrUnsupported on this platform.
+func (*Source) GiveUpPrivileges() error {
+	return ErrUnsupported
+}
+
 // Ask does nothing on this platform.
 func (*Source) Ask(domain.Question) {}
 

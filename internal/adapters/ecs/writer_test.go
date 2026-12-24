@@ -519,18 +519,36 @@ func TestHostileStringsLeaveALineOfPrintableASCII(t *testing.T) {
 	}
 }
 
+// upTo returns s repeated until it is as long as the kernel programs let such
+// a string be, or as long as it is when it is not repeated.
+func upTo(s string, times uint8, limit int) string {
+	s = strings.Repeat(s, int(times)+1)
+	return s[:min(len(s), limit)]
+}
+
 func FuzzAlert(f *testing.F) {
-	for _, s := range []string{"", "bash", "/usr/bin/bash", hostile, "\ud7ff\xed\xa0\x80"} {
-		f.Add(s, s, s)
+	for _, s := range []string{"", "bash", "/usr/bin/bash", hostile, "\ud7ff\xed\xa0\x80", "\x1b"} {
+		f.Add(s, s, s, uint8(0), uint8(2))
+		f.Add(s, s, s, uint8(255), uint8(64))
 	}
-	f.Fuzz(func(t *testing.T, one, two, three string) {
-		a := filled(one)
-		a.Process.Comm, a.Filename, a.ExeName = two, three, one
-		a.Args = []string{one, two, three}
+	f.Fuzz(func(t *testing.T, one, two, three string, times, ancestors uint8) {
+		// The lengths are those of the records of the kernel programs.
+		comm, name, long, args := upTo(two, times, 15), upTo(one, times, 63), upTo(three, times, 255), upTo(one, times, 511)
+		a := filled(long)
+		a.Process.Comm, a.ExeName = comm, name
+		a.Args = []string{args, two, three}
+		a.Reasons = []string{name}
+		a.Lineage = nil
+		for i := range ancestors % 65 {
+			a.Lineage = append(a.Lineage, detect.Ancestor{Key: key(1000 + uint32(i)), Comm: comm, ExePath: long})
+		}
 		var buf bytes.Buffer
-		if err := NewWriter(&buf, Origin{Hostname: three}).Alert(a); err != nil {
+		if err := NewWriter(&buf, Origin{Hostname: name}).Alert(a); err != nil {
 			t.Fatalf("Alert: %v", err)
 		}
 		printableLine(t, buf.Bytes())
+		if buf.Len() >= journalLine {
+			t.Fatalf("the line has %d bytes", buf.Len())
+		}
 	})
 }

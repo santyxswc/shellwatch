@@ -91,6 +91,8 @@ $ bin/shellwatch replay -output jsonl events.jsonl
 
 A recording is JSON Lines with a format version, written in printable ASCII only, so a hostile file name cannot smuggle a terminal escape or a text-reordering character into it. The reader accepts a line only in the exact form the writer produces, which leaves no room for two tools to read the same line differently. `record` never writes through a path that already exists. Replaying goes through the same code as live events, which is what lets the logic above the kernel be tested in CI with neither a kernel nor root. When the kernel had to drop events because the ring buffer was full, `run` and `record` say so and a `loss` event marks the place in the stream: output with holes must not look complete.
 
+To leave it running, there is a [service for systemd](docs/service.md). It never runs as root. It starts with three capabilities and gives them up once it is watching, so what reads the names and arguments of an attacker is a process with no privileges, no network and no file to write to. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
+
 Requirements to run: Linux on x86-64, kernel 5.15 or newer with BTF (`/sys/kernel/btf/vmlinux` exists), and `CAP_BPF` plus `CAP_PERFMON`, or root. `doctor` checks them, and with privileges it also loads the programs, without attaching them, to prove that this kernel's verifier accepts them:
 
 ```console
