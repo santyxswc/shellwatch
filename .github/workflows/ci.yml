@@ -109,8 +109,10 @@ jobs:
         with:
           go-version-file: go.mod
       # The runner has a systemd, which the virtual machines do not.
+      - name: Install, upgrade and remove the packages in containers
+        run: make test-packages VERSION=v0.0.0
       - name: Run the service under systemd
-        run: make test-service
+        run: make test-service VERSION=v0.0.0
 
   kernel:
     name: Kernel (${{ matrix.kernel }})

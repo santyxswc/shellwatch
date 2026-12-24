@@ -1,0 +1,10 @@
+# Exceptions for shellwatch: programs that are expected to trip a rule.
+#
+# None is set. sshd needs three: see the example in
+# /usr/share/doc/shellwatch/exceptions.example.yaml. "shellwatch baseline"
+# proposes others from a recording of this machine.
+#
+# After a change:  systemctl restart shellwatch
+version: 1
+
+exceptions: []

@@ -3,7 +3,7 @@
 # @brief Installs the service on this machine, attacks it a little, checks what it says and removes it.
 # @author Santiago Caicedo
 #
-# It loads the sensor into the running kernel and writes to /usr/bin and /etc.
+# Usage: check.sh PACKAGE.deb. It loads the sensor into the running kernel.
 # It is meant for a machine that is thrown away afterwards, as a CI runner is.
 set -euo pipefail
 
@@ -12,7 +12,7 @@ if [ "${CI:-}" != true ]; then
   exit 1
 fi
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+package=$1
 unit=shellwatch.service
 
 # fail prints a message and what the service said, and ends the test.
@@ -28,22 +28,17 @@ main_pid() {
   systemctl show "${unit}" -p MainPID --value
 }
 
-# remove takes everything away again.
+# remove takes the package away again.
 remove() {
-  systemctl stop "${unit}" 2> /dev/null || true
-  rm -f /etc/systemd/system/shellwatch.service /usr/bin/shellwatch
-  rm -rf /etc/shellwatch
-  systemctl daemon-reload
+  dpkg --purge shellwatch > /dev/null 2>&1 || true
 }
 trap remove EXIT
 
-install -m 0755 "${root}/bin/shellwatch" /usr/bin/shellwatch
-install -D -m 0644 "${root}/examples/exceptions.yaml" /etc/shellwatch/exceptions.yaml
-install -m 0644 "${root}/packaging/systemd/shellwatch.service" /etc/systemd/system/shellwatch.service
-systemctl daemon-reload
+dpkg --install "${package}"
+systemctl is-active --quiet "${unit}" && fail "the installation started it"
 
 echo "== the unit"
-systemd-analyze verify "/etc/systemd/system/${unit}"
+systemd-analyze verify "/usr/lib/systemd/system/${unit}"
 # In tenths: 1.5 of 10, where 10 is a service with no protection at all.
 systemd-analyze security --no-pager --threshold=15 "${unit}" | tail -1
 
@@ -92,7 +87,16 @@ for _ in $(seq 40); do
 done
 [ "${now}" != 0 ] && [ "${now}" != "${pid}" ] || fail "it did not start again"
 
+echo "== an upgrade"
+pid=$(main_pid)
+dpkg --install "${package}"
+systemctl is-active --quiet "${unit}" || fail "it does not run after an upgrade"
+[ "$(main_pid)" != "${pid}" ] || fail "the old program still runs after an upgrade"
+
 echo "== the end"
 systemctl stop "${unit}"
 [ "$(systemctl show "${unit}" -p Result --value)" = success ] || fail "it did not end well"
+systemctl start "${unit}"
+dpkg --remove shellwatch
+systemctl is-active --quiet "${unit}" && fail "it still runs after the package was removed"
 echo "ok"

@@ -1,6 +1,16 @@
 # Running it as a service
 
-[`packaging/systemd/shellwatch.service`](../packaging/systemd/shellwatch.service) runs the sensor under systemd. The archive of a release has it too.
+A release has a Debian and an RPM package:
+
+```console
+$ sudo apt install ./shellwatch_v0.6.0_linux_amd64.deb    # or: sudo dnf install ./shellwatch_v0.6.0_linux_amd64.rpm
+$ sudoedit /etc/shellwatch/exceptions.yaml
+$ sudo systemctl enable --now shellwatch
+```
+
+The installation does not start the service: the [exceptions](exceptions.md) of the machine come first. The file that is installed has none, and there is an example in `/usr/share/doc/shellwatch`. An upgrade keeps your file, and starts the new version if the old one was running.
+
+Without a package, [`packaging/systemd/shellwatch.service`](../packaging/systemd/shellwatch.service) runs the sensor under systemd. The archive of a release has it too.
 
 ```console
 $ sudo install -m 0755 shellwatch /usr/bin/shellwatch

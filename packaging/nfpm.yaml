@@ -1,0 +1,56 @@
+# @file nfpm.yaml
+# @brief What the Debian and RPM packages hold.
+# @author Santiago Caicedo
+name: shellwatch
+arch: amd64
+platform: linux
+version: ${VERSION}
+section: admin
+priority: optional
+maintainer: Santiago Caicedo <santyxswc@users.noreply.github.com>
+description: |
+  Sensor for reverse shells and privilege escalation, built on eBPF.
+  It checks the state of the kernel at the points that an attacker cannot
+  avoid, and writes its alerts to the journal as lines of JSON. The service is
+  not started by the installation.
+homepage: https://github.com/santyxswc/shellwatch
+license: Apache-2.0 AND (GPL-2.0-only OR BSD-2-Clause)
+contents:
+  - src: bin/shellwatch
+    dst: /usr/bin/shellwatch
+    file_info: {mode: 0755}
+  - src: packaging/systemd/shellwatch.service
+    dst: /usr/lib/systemd/system/shellwatch.service
+    file_info: {mode: 0644}
+  - src: packaging/config/exceptions.yaml
+    dst: /etc/shellwatch/exceptions.yaml
+    type: config|noreplace
+    file_info: {mode: 0644}
+  - src: examples/exceptions.yaml
+    dst: /usr/share/doc/shellwatch/exceptions.example.yaml
+    file_info: {mode: 0644}
+  - src: docs/alerts.md
+    dst: /usr/share/doc/shellwatch/alerts.md
+    file_info: {mode: 0644}
+  - src: docs/exceptions.md
+    dst: /usr/share/doc/shellwatch/exceptions.md
+    file_info: {mode: 0644}
+  - src: docs/service.md
+    dst: /usr/share/doc/shellwatch/service.md
+    file_info: {mode: 0644}
+  - src: LICENSE
+    dst: /usr/share/doc/shellwatch/LICENSE
+    file_info: {mode: 0644}
+  - src: bpf/LICENSE.GPL-2.0
+    dst: /usr/share/doc/shellwatch/LICENSE.GPL-2.0
+    file_info: {mode: 0644}
+  - src: bpf/LICENSE.BSD-2-Clause
+    dst: /usr/share/doc/shellwatch/LICENSE.BSD-2-Clause
+    file_info: {mode: 0644}
+scripts:
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh
+  postremove: packaging/scripts/postremove.sh
+rpm:
+  # The name of the container would make every build another one.
+  buildhost: localhost
