@@ -12,7 +12,7 @@ StartLimitIntervalSec=0
 # It is started when it is watching, and not before.
 Type=notify
 NotifyAccess=main
-ExecStart=/usr/bin/shellwatch run -output ecs -exceptions /etc/shellwatch/exceptions.yaml
+ExecStart=/usr/bin/shellwatch run -output ecs -metrics 5m -exceptions /etc/shellwatch/exceptions.yaml
 
 # Somebody who stops it with a signal does not get rid of it.
 Restart=always

@@ -193,8 +193,9 @@ type ownFields struct {
 	LineageComplete bool       `json:"lineage_complete,omitempty"`
 	// LineageLeftOut is how many ancestors are missing at the end of Lineage
 	// because the line was too long.
-	LineageLeftOut int    `json:"lineage_left_out,omitempty"`
-	Lost           []lost `json:"lost,omitempty"`
+	LineageLeftOut int      `json:"lineage_left_out,omitempty"`
+	Lost           []lost   `json:"lost,omitempty"`
+	Metrics        *metrics `json:"metrics,omitempty"`
 }
 
 type incident struct {
@@ -321,14 +322,8 @@ func (w *Writer) loss(ev domain.Event) *document {
 	doc.Event.Severity = severities[detect.SeverityMedium]
 	doc.Event.Dataset = product + ".loss"
 	doc.Event.Action = "events-lost"
-	for kind := domain.Kind(0); ; kind++ {
-		if n := ev.Loss.Lost[kind]; n != 0 {
-			doc.Shellwatch.Lost = append(doc.Shellwatch.Lost, lost{Kind: kind.String(), Count: n})
-		}
-		if kind == ^domain.Kind(0) {
-			return doc
-		}
-	}
+	_, doc.Shellwatch.Lost = byKind(ev.Loss.Lost)
+	return doc
 }
 
 // ruleName returns the name of a rule in words, or its id if it has none.

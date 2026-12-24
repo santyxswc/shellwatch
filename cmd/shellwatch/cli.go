@@ -54,7 +54,7 @@ const (
 const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
-  shellwatch run     [-output text|ecs|jsonl] [-show KINDS] [-exceptions FILE]
+  shellwatch run     [-output text|ecs|jsonl] [-show KINDS] [-exceptions FILE] [-metrics TIME]
                                                                 watch the kernel and print alerts as they happen
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
   shellwatch replay  [-output text|ecs|jsonl] [-show KINDS] FILE
@@ -86,6 +86,8 @@ type liveSource interface {
 	// GiveUpPrivileges leaves the process with no more than the source needs
 	// from then on.
 	GiveUpPrivileges() error
+	// Metrics says what the source lost and what its programs cost.
+	Metrics() (app.SourceMetrics, error)
 }
 
 // lateAsker passes questions on to a source that is opened after the sink
@@ -237,15 +239,26 @@ type output struct {
 	origin ecs.Origin
 }
 
-// newSink returns the sink for an output. engine is the detection engine
-// behind it, for the totals of a run. It is nil for a format that carries no
-// alerts.
-func newSink(o output) (sink app.EventSink, engine *detect.Engine, err error) {
+// pipeline is what stands between the events and an output.
+type pipeline struct {
+	sink app.EventSink
+	// engine and table are what is behind the sink, for the totals of a run.
+	// They are nil for a format that carries no alerts.
+	engine *detect.Engine
+	table  *proctable.Table
+	// metrics writes how the sensor is doing. It is nil for a format that has
+	// no place for it.
+	metrics func(app.Metrics) error
+}
+
+// newPipeline returns the pipeline for an output.
+func newPipeline(o output) (pipeline, error) {
 	all := strings.TrimSpace(o.show) == showAll
 	var kinds []domain.Kind
 	if !all {
+		var err error
 		if kinds, err = parseKinds(o.show); err != nil {
-			return nil, nil, err
+			return pipeline{}, err
 		}
 	}
 	switch o.format {
@@ -257,20 +270,23 @@ func newSink(o output) (sink app.EventSink, engine *detect.Engine, err error) {
 		if !all {
 			out.Only(kinds...)
 		}
-		engine = detect.New(table, detect.Options{Exceptions: o.except})
-		return app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine, nil
+		engine := detect.New(table, detect.Options{Exceptions: o.except})
+		return pipeline{sink: app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine: engine, table: table}, nil
 	case formatECS:
 		table := proctable.New(proctable.Options{})
 		out := ecs.NewWriter(o.w, o.origin)
-		engine = detect.New(table, detect.Options{Exceptions: o.except})
-		return app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine, nil
+		engine := detect.New(table, detect.Options{Exceptions: o.except})
+		return pipeline{
+			sink:   app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)),
+			engine: engine, table: table, metrics: out.Metrics,
+		}, nil
 	case formatJSONL:
 		if o.asker == nil {
-			return eventlog.NewWriter(o.w), nil, nil
+			return pipeline{sink: eventlog.NewWriter(o.w)}, nil
 		}
-		return asking(eventlog.NewWriter(o.w), o.asker), nil, nil
+		return pipeline{sink: asking(eventlog.NewWriter(o.w), o.asker)}, nil
 	default:
-		return nil, nil, fmt.Errorf("unknown output format %q (want %s, %s or %s)", o.format, formatText, formatECS, formatJSONL)
+		return pipeline{}, fmt.Errorf("unknown output format %q (want %s, %s or %s)", o.format, formatText, formatECS, formatJSONL)
 	}
 }
 
@@ -331,11 +347,16 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 	format := fs.String("output", formatText, "output format: text, ecs or jsonl")
 	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	exceptions := fs.String("exceptions", "", "YAML file of exceptions")
+	interval := fs.Duration("metrics", 0, "how often ecs output says how the sensor is doing, such as 5m; 0 is never")
 	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
 		return code
 	}
 	if *exceptions != "" && *format == formatJSONL {
 		fmt.Fprintf(stderr, "shellwatch run: -exceptions is about alerts, and %s output carries none\n", *format)
+		return exitUsage
+	}
+	if *interval != 0 && (*format != formatECS || *interval < time.Second) {
+		fmt.Fprintln(stderr, "shellwatch run: -metrics needs -output ecs and at least one second")
 		return exitUsage
 	}
 	// The file is read before anything is loaded into the kernel: a sensor
@@ -350,15 +371,19 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 		except = loaded.Set
 	}
 	asker := &lateAsker{}
-	sink, engine, err := newSink(output{format: *format, show: *show, w: stdout, loc: d.loc, except: except, asker: asker, origin: d.origin()})
+	p, err := newPipeline(output{format: *format, show: *show, w: stdout, loc: d.loc, except: except, asker: asker, origin: d.origin()})
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
 		return exitUsage
 	}
+	pump := pumpFunc(plainPump)
+	if *interval != 0 {
+		pump = withMetrics(*interval, p, except)
+	}
 	code := pumpLive(ctx, "run", stderr, d, func(src app.Asker) (app.EventSink, func(), error) {
 		asker.to = src
-		return sink, func() {}, nil
-	}, func() string { return totals(engine) })
+		return p.sink, func() {}, nil
+	}, pump, func() string { return totals(p.engine) })
 	if code == exitOK {
 		reportExceptions(except, stderr)
 	}
@@ -398,7 +423,7 @@ func cmdRecord(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 			_ = f.Close()
 			remove(!watching)
 		}, nil
-	}, func() string { return "" })
+	}, plainPump, func() string { return "" })
 }
 
 // createRecording creates the file a recording is written to.
@@ -434,6 +459,35 @@ func createRecording(path string) (f *os.File, done func(remove bool), err error
 	}, nil
 }
 
+// pumpFunc moves the events of a live source to a sink until it is over.
+type pumpFunc func(ctx context.Context, src liveSource, sink app.EventSink) (uint64, error)
+
+// plainPump moves the events and does nothing else.
+func plainPump(ctx context.Context, src liveSource, sink app.EventSink) (uint64, error) {
+	return app.Pump(ctx, src, sink)
+}
+
+// withMetrics returns a pump that has the output say how the sensor is doing
+// every interval.
+func withMetrics(interval time.Duration, p pipeline, except *detect.Exceptions) pumpFunc {
+	return func(ctx context.Context, src liveSource, sink app.EventSink) (uint64, error) {
+		start, counter := time.Now(), app.NewCounter(sink)
+		return app.PumpEvery(ctx, src, counter, interval, func() error {
+			source, err := src.Metrics()
+			if err != nil {
+				return err
+			}
+			now := time.Now()
+			m := app.Metrics{
+				Time: now, Uptime: now.Sub(start), Events: counter.Counts(), Source: source,
+				Detect: p.engine.Stats(), Table: p.table.Stats(), Processes: p.table.Alive(), Exceptions: except.Hits(),
+			}
+			m.CPU, m.MaxMemory = hostinfo.Usage()
+			return p.metrics(m)
+		})
+	}
+}
+
 // pumpLive opens the kernel source, then the sink, and moves events from one
 // to the other until the process is asked to stop. The sink is opened second
 // so that a run that cannot load its programs leaves no output behind. more is
@@ -442,7 +496,7 @@ func createRecording(path string) (f *os.File, done func(remove bool), err error
 //
 // The first event is read when everything is open and the privileges that took
 // are gone.
-func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func(app.Asker) (app.EventSink, func(), error), more func() string) int {
+func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func(app.Asker) (app.EventSink, func(), error), pump pumpFunc, more func() string) int {
 	src, err := d.openLive()
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
@@ -470,7 +524,7 @@ func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSi
 		return exitError
 	}
 
-	n, pumpErr := app.Pump(ctx, src, sink)
+	n, pumpErr := pump(ctx, src, sink)
 	reportLosses(src, stderr)
 	if pumpErr != nil {
 		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, pumpErr)
@@ -511,7 +565,7 @@ func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	// A recording is replayed without exceptions: they name files by the
 	// identity they have on one machine, and a recording can come from another.
 	// Nor does it say which machine that was.
-	sink, _, err := newSink(output{format: *format, show: *show, w: stdout, loc: d.loc, origin: ecs.Origin{Version: version}})
+	p, err := newPipeline(output{format: *format, show: *show, w: stdout, loc: d.loc, origin: ecs.Origin{Version: version}})
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
 		return exitUsage
@@ -528,7 +582,7 @@ func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		in = f
 	}
 
-	if _, err := app.Pump(ctx, eventlog.NewReader(in), sink); err != nil {
+	if _, err := app.Pump(ctx, eventlog.NewReader(in), p.sink); err != nil {
 		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
 		return exitError
 	}
