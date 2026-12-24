@@ -1,0 +1,16 @@
+# @file loki.yaml
+# @brief One Loki that keeps everything in its container.
+# @author Santiago Caicedo
+auth_enabled: false
+server: {http_listen_port: 3100, log_level: warn}
+common:
+  path_prefix: /loki
+  replication_factor: 1
+  ring: {kvstore: {store: inmemory}}
+  storage: {filesystem: {chunks_directory: /loki/chunks, rules_directory: /loki/rules}}
+schema_config:
+  configs: [{from: "2024-01-01", store: tsdb, object_store: filesystem, schema: v13, index: {prefix: index_, period: 24h}}]
+limits_config:
+  # The example is older than a week.
+  reject_old_samples: false
+analytics: {reporting_enabled: false}

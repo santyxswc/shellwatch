@@ -1,0 +1,33 @@
+# @file vector.yaml
+# @brief Carries the lines of the sensor to Loki as they are, with the time and three labels taken from them.
+# @author Santiago Caicedo
+data_dir: /tmp
+sources:
+  sensor:
+    type: file
+    include: [/alerts/alerts.json]
+    read_from: beginning
+transforms:
+  parsed:
+    type: remap
+    inputs: [sensor]
+    # What is not JSON is a message for the operator, and stays out.
+    drop_on_error: true
+    source: |
+      line = string!(.message)
+      doc = object!(parse_json!(line))
+      . = {
+        "message": line,
+        "timestamp": parse_timestamp!(doc."@timestamp", "%+"),
+        "dataset": string!(doc.event.dataset),
+        "host": string(doc.host.hostname) ?? "unknown",
+        "severity": string(doc.shellwatch.severity) ?? "none",
+      }
+sinks:
+  loki:
+    type: loki
+    inputs: [parsed]
+    endpoint: http://loki:3100
+    encoding: {codec: text}
+    out_of_order_action: accept
+    labels: {job: shellwatch, dataset: "{{ dataset }}", host: "{{ host }}", severity: "{{ severity }}"}

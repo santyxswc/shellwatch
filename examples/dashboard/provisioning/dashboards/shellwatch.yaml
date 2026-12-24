@@ -1,0 +1,6 @@
+# @file shellwatch.yaml
+# @brief Has Grafana load the dashboard of the sensor.
+# @author Santiago Caicedo
+apiVersion: 1
+providers:
+  - {name: shellwatch, type: file, options: {path: /dashboards}}
