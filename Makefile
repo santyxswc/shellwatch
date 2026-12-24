@@ -28,13 +28,33 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build test test-vm test-host-root test-service lab lab-host-root lab-image builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
 ## build: static binary in bin/shellwatch
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/shellwatch ./cmd/shellwatch
+
+# The tool that makes the packages, pinned.
+NFPM_IMAGE ?= goreleaser/nfpm:v2.49.2@sha256:e99e1949b642d2062086ad5d26e83259ff063ee5e05d7dfec2d031af6d3e9c61
+# The dates inside a package are those of the commit, so that two builds of it are the same.
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+# Every version has a directory of its own, with one package of each format.
+PACKAGES := bin/packages/$(VERSION)
+
+## packages: the program, and with it the Debian and the RPM package, in bin/packages/VERSION
+packages: build
+	mkdir -p "$(PACKAGES)"
+	for format in deb rpm; do \
+		docker run --rm --user "$$(id -u):$$(id -g)" --network none -e VERSION="$(VERSION)" -e SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" \
+			-v "$(CURDIR):/src" -w /src $(NFPM_IMAGE) package -f packaging/nfpm.yaml -p $$format -t "$(PACKAGES)/shellwatch.$$format" || exit 1; \
+	done
+
+## test-packages: install, upgrade and remove both packages in throwaway containers; the sensor is not run
+test-packages: packages
+	docker run --rm -v "$(CURDIR)/$(PACKAGES):/p:ro" -v "$(CURDIR)/test/service:/t:ro" debian:13 sh /t/packages.sh /p/shellwatch.deb
+	docker run --rm -v "$(CURDIR)/$(PACKAGES):/p:ro" -v "$(CURDIR)/test/service:/t:ro" fedora:43 sh /t/packages.sh /p/shellwatch.rpm
 
 ## test: unit tests; needs neither root nor a kernel
 test:
@@ -55,8 +75,8 @@ test-host-root:
 	sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_DOCKER_TESTS=$(SHELLWATCH_DOCKER_TESTS) bin/ebpfsource.test -test.v -test.count=1
 
 ## test-service: install the service on this machine, attack it and remove it, with sudo (only for CI runners)
-test-service: build
-	sudo CI=$(CI) test/service/check.sh
+test-service: packages
+	sudo CI=$(CI) test/service/check.sh "$(CURDIR)/$(PACKAGES)/shellwatch.deb"
 
 ## lab: the attack corpus and the benign suite against the sensor in a VM, e.g. make lab KERNEL=5.15
 lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
