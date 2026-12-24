@@ -184,6 +184,9 @@ type Ancestor struct {
 	// ExePath is the path of its image when one is known. Like Comm it is
 	// chosen by the watched system: shown, never used to decide.
 	ExePath string
+	// ExeLayer is the file of the layer that the image comes from, when it is
+	// on an overlay. It is what an exception for a container names.
+	ExeLayer domain.FileID
 }
 
 // Relay is a process that stands between the subject of an alert and the
@@ -195,6 +198,9 @@ type Relay struct {
 	// it. They are chosen by the watched system: shown, never used to decide.
 	Comm    string
 	ExePath string
+	// ExeLayer is the file of the layer that its image comes from, when it is
+	// on an overlay.
+	ExeLayer domain.FileID
 	// Input says the subject reads from it, and Output that the subject
 	// writes to it.
 	Input  bool

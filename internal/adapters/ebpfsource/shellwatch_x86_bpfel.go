@@ -199,6 +199,7 @@ type shellwatchSwTask struct {
 	Proc     shellwatchSwProcKey
 	Parent   shellwatchSwProcKey
 	Exe      shellwatchSwFileId
+	Layer    shellwatchSwFileId
 	ExeOwner uint32
 	ExeMode  uint32
 	CgroupId uint64
@@ -232,6 +233,7 @@ const (
 	shellwatchMapSwEvents               = "sw_events"
 	shellwatchMapSwLost                 = "sw_lost"
 	shellwatchMapSwSeen                 = "sw_seen"
+	shellwatchMapSwSnapshotScratch      = "sw_snapshot_scratch"
 	shellwatchMapSwTaskNotes            = "sw_task_notes"
 	shellwatchMapSwWantedFiles          = "sw_wanted_files"
 	shellwatchMapSwWantedProcs          = "sw_wanted_procs"
@@ -255,6 +257,11 @@ const (
 	shellwatchProgSwForkSpare           = "sw_fork_spare"
 	shellwatchProgSwHolders             = "sw_holders"
 	shellwatchProgSwSnapshot            = "sw_snapshot"
+	shellwatchVarSwOvlCount             = "sw_ovl_count"
+	shellwatchVarSwOvlEntry             = "sw_ovl_entry"
+	shellwatchVarSwOvlFirst             = "sw_ovl_first"
+	shellwatchVarSwOvlLower             = "sw_ovl_lower"
+	shellwatchVarSwOvlUpper             = "sw_ovl_upper"
 	shellwatchVarSwUnusedCgroupEvent    = "sw_unused_cgroup_event"
 	shellwatchVarSwUnusedCodeEvent      = "sw_unused_code_event"
 	shellwatchVarSwUnusedCred           = "sw_unused_cred"
@@ -341,18 +348,24 @@ type shellwatchProgramSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchMapSpecs struct {
-	SwEvents      *ebpf.MapSpec `ebpf:"sw_events"`
-	SwLost        *ebpf.MapSpec `ebpf:"sw_lost"`
-	SwSeen        *ebpf.MapSpec `ebpf:"sw_seen"`
-	SwTaskNotes   *ebpf.MapSpec `ebpf:"sw_task_notes"`
-	SwWantedFiles *ebpf.MapSpec `ebpf:"sw_wanted_files"`
-	SwWantedProcs *ebpf.MapSpec `ebpf:"sw_wanted_procs"`
+	SwEvents          *ebpf.MapSpec `ebpf:"sw_events"`
+	SwLost            *ebpf.MapSpec `ebpf:"sw_lost"`
+	SwSeen            *ebpf.MapSpec `ebpf:"sw_seen"`
+	SwSnapshotScratch *ebpf.MapSpec `ebpf:"sw_snapshot_scratch"`
+	SwTaskNotes       *ebpf.MapSpec `ebpf:"sw_task_notes"`
+	SwWantedFiles     *ebpf.MapSpec `ebpf:"sw_wanted_files"`
+	SwWantedProcs     *ebpf.MapSpec `ebpf:"sw_wanted_procs"`
 }
 
 // shellwatchVariableSpecs contains global variables before they are loaded into the kernel.
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchVariableSpecs struct {
+	SwOvlCount             *ebpf.VariableSpec `ebpf:"sw_ovl_count"`
+	SwOvlEntry             *ebpf.VariableSpec `ebpf:"sw_ovl_entry"`
+	SwOvlFirst             *ebpf.VariableSpec `ebpf:"sw_ovl_first"`
+	SwOvlLower             *ebpf.VariableSpec `ebpf:"sw_ovl_lower"`
+	SwOvlUpper             *ebpf.VariableSpec `ebpf:"sw_ovl_upper"`
 	SwUnusedCgroupEvent    *ebpf.VariableSpec `ebpf:"sw_unused_cgroup_event"`
 	SwUnusedCodeEvent      *ebpf.VariableSpec `ebpf:"sw_unused_code_event"`
 	SwUnusedCred           *ebpf.VariableSpec `ebpf:"sw_unused_cred"`
@@ -391,12 +404,13 @@ func (o *shellwatchObjects) Close() error {
 //
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchMaps struct {
-	SwEvents      *ebpf.Map `ebpf:"sw_events"`
-	SwLost        *ebpf.Map `ebpf:"sw_lost"`
-	SwSeen        *ebpf.Map `ebpf:"sw_seen"`
-	SwTaskNotes   *ebpf.Map `ebpf:"sw_task_notes"`
-	SwWantedFiles *ebpf.Map `ebpf:"sw_wanted_files"`
-	SwWantedProcs *ebpf.Map `ebpf:"sw_wanted_procs"`
+	SwEvents          *ebpf.Map `ebpf:"sw_events"`
+	SwLost            *ebpf.Map `ebpf:"sw_lost"`
+	SwSeen            *ebpf.Map `ebpf:"sw_seen"`
+	SwSnapshotScratch *ebpf.Map `ebpf:"sw_snapshot_scratch"`
+	SwTaskNotes       *ebpf.Map `ebpf:"sw_task_notes"`
+	SwWantedFiles     *ebpf.Map `ebpf:"sw_wanted_files"`
+	SwWantedProcs     *ebpf.Map `ebpf:"sw_wanted_procs"`
 }
 
 func (m *shellwatchMaps) Close() error {
@@ -404,6 +418,7 @@ func (m *shellwatchMaps) Close() error {
 		m.SwEvents,
 		m.SwLost,
 		m.SwSeen,
+		m.SwSnapshotScratch,
 		m.SwTaskNotes,
 		m.SwWantedFiles,
 		m.SwWantedProcs,
@@ -414,6 +429,11 @@ func (m *shellwatchMaps) Close() error {
 //
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchVariables struct {
+	SwOvlCount             *ebpf.Variable `ebpf:"sw_ovl_count"`
+	SwOvlEntry             *ebpf.Variable `ebpf:"sw_ovl_entry"`
+	SwOvlFirst             *ebpf.Variable `ebpf:"sw_ovl_first"`
+	SwOvlLower             *ebpf.Variable `ebpf:"sw_ovl_lower"`
+	SwOvlUpper             *ebpf.Variable `ebpf:"sw_ovl_upper"`
 	SwUnusedCgroupEvent    *ebpf.Variable `ebpf:"sw_unused_cgroup_event"`
 	SwUnusedCodeEvent      *ebpf.Variable `ebpf:"sw_unused_code_event"`
 	SwUnusedCred           *ebpf.Variable `ebpf:"sw_unused_cred"`

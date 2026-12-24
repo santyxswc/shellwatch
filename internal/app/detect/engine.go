@@ -509,11 +509,11 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 	a.ExePath, a.Cgroup, a.Container = self.ExePath, self.Cgroup, self.ContainerID
 	a.Lineage = make([]Ancestor, len(line))
 	for i := range line {
-		a.Lineage[i] = Ancestor{Key: line[i].Key, Comm: line[i].Comm, ExePath: line[i].ExePath}
+		a.Lineage[i] = Ancestor{Key: line[i].Key, Comm: line[i].Comm, ExePath: line[i].ExePath, ExeLayer: line[i].ExeLayer}
 	}
 	if executing {
 		// Nor is the path of the file it ran before that of the one it runs.
-		a.ExePath, a.Lineage[0].ExePath = "", ""
+		a.ExePath, a.Lineage[0].ExePath, a.Lineage[0].ExeLayer = "", "", domain.FileID{}
 	}
 	a.Complete = line[len(line)-1].Parent.IsZero()
 	return a

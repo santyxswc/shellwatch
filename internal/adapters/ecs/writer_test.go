@@ -200,6 +200,18 @@ func TestTheParentIsNamedOnlyWhenTheLineageHasIt(t *testing.T) {
 	expect(t, written(t, Origin{}, a), map[string]string{"process.parent": "null"})
 }
 
+func TestTheFileOfTheLayerIsSaidForWhatIsOnAnOverlay(t *testing.T) {
+	a := subject(detect.RelayedShell)
+	a.Lineage = a.Lineage[:2]
+	a.Lineage[1].ExeLayer = domain.FileID{Dev: 11, Ino: 910}
+	a.Relays = []detect.Relay{{Key: key(7), Comm: "sshd", ExeLayer: domain.FileID{Dev: 11, Ino: 911}, Input: true}}
+	expect(t, written(t, Origin{}, a), map[string]string{
+		"shellwatch.lineage": `[{"entity_id":"42-3540000000000","name":"bash","pid":42},` +
+			`{"entity_id":"7-3540000000000","executable":"/usr/sbin/sshd","layer_inode":"910","name":"sshd","pid":7}]`,
+		"shellwatch.relays": `[{"entity_id":"7-3540000000000","input":true,"layer_inode":"911","name":"sshd","output":false,"pid":7}]`,
+	})
+}
+
 func TestWhichPathIsThatOfTheExecutable(t *testing.T) {
 	tests := []struct {
 		name                     string

@@ -26,6 +26,9 @@ func Check() error {
 	if err != nil {
 		return fmt.Errorf("parse the embedded BPF object: %w", err)
 	}
+	if err := setOverlay(spec); err != nil {
+		return err
+	}
 	var objs shellwatchObjects
 	if err := spec.LoadAndAssign(&objs, nil); err != nil {
 		return wrapLoadError("load the BPF programs", err)

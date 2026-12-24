@@ -43,9 +43,9 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.severity` | `low`, `medium`, `high` or `critical`: the highest of the incident so far |
 | `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated`, `located` (the remote end of its connection was not known when it was opened, and is now) or `repeated`, every rule it has tripped, how many signals it has, and the process it started with. `times` is how many alerts have said exactly the same, this one included |
 | `shellwatch.reasons` | The parts of `event.reason` |
-| `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine |
+| `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine. A program on an overlay, as those of a container are, has `layer_inode`: the inode of the file in the layer, which is how to find the file that an [exception](exceptions.md#programs-inside-containers) names |
 | `shellwatch.lineage_left_out` | How many of the farthest ancestors are not in `shellwatch.lineage`, so that the line stays short. See below |
-| `shellwatch.relays` | The processes that carry the bytes between a shell and the network, with the connection of each |
+| `shellwatch.relays` | The processes that carry the bytes between a shell and the network, with the connection of each, and `layer_inode` as above |
 | `shellwatch.relays_left_out` | How many relays are not in `shellwatch.relays`, for the same reason |
 | `shellwatch.credentials` | The credentials before and after a change, and the capabilities that were gained |
 | `shellwatch.program` | The program whose execution changed the credentials |

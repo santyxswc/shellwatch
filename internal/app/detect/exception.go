@@ -9,6 +9,7 @@ package detect
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/santyxswc/shellwatch/internal/app/proctable"
@@ -162,7 +163,14 @@ func (x *Exceptions) match(rule Rule, p *domain.Process, line []proctable.Entry)
 	if x == nil || p.KernelThread || !trusted(p.ExeOwner, p.ExeMode) {
 		return nil, false
 	}
-	for _, i := range x.byExe[p.Exe] {
+	// A program in a container is one file on the overlay of that container
+	// and another in the layer below, which every container of the image has.
+	// An exception can name either.
+	candidates := x.byExe[p.Exe]
+	if !p.ExeLayer.IsZero() {
+		candidates = slices.Concat(candidates, x.byExe[p.ExeLayer])
+	}
+	for _, i := range candidates {
 		ex := &x.list[i]
 		if ex.Rule != rule {
 			continue
@@ -196,7 +204,7 @@ func trusted(owner, mode uint32) bool {
 func descends(line []proctable.Entry, file domain.FileID) bool {
 	for i := 1; i < len(line); i++ {
 		a := &line[i]
-		if a.Exe == file && !a.KernelThread && trusted(a.ExeOwner, a.ExeMode) {
+		if (a.Exe == file || a.ExeLayer == file) && !a.KernelThread && trusted(a.ExeOwner, a.ExeMode) {
 			return true
 		}
 	}

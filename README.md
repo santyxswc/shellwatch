@@ -93,7 +93,7 @@ A recording is JSON Lines with a format version, written in printable ASCII only
 
 To leave it running, install the Debian or the RPM package of a release: it has a [service for systemd](docs/service.md). `shellwatch baseline` proposes the [exceptions](docs/exceptions.md#starting-from-a-recording) of the machine from a recording, for you to review, and there is an [example dashboard](examples/dashboard/README.md) for the alerts.
 
-The service never runs as root. It starts with three capabilities and gives them up once it is watching, so what reads the names and arguments of an attacker is a process with no privileges, no network and no file to write to. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
+The service never runs as root. It starts with four capabilities and gives them up once it is watching, so what reads the names and arguments of an attacker is a process with no privileges, no network and no file to write to. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
 
 Requirements to run: Linux on x86-64, kernel 5.15 or newer with BTF (`/sys/kernel/btf/vmlinux` exists), and `CAP_BPF` plus `CAP_PERFMON`, or root. `doctor` checks them, and with privileges it also loads the programs, without attaching them, to prove that this kernel's verifier accepts them:
 
@@ -187,7 +187,7 @@ Alongside the detections: a [threat model](docs/threat-model.md); the [evasion m
 ## Limitations today
 
 - A service that is handed a connection as its standard descriptors by design, as inetd does, raises an alert until an [exception](docs/exceptions.md) is written for it, and so does a program that drives a shell from a connection by design. sshd is both, and needs three; [the example file](examples/exceptions.yaml) has them.
-- An exception takes the identity of a program when the sensor starts. After an upgrade replaces the program the sensor has to be restarted, and a program inside a container cannot be named yet.
+- An exception takes the identity of a program when the sensor starts. After an upgrade replaces the program the sensor has to be restarted. A program inside a container is named by [the file of its image layer](docs/exceptions.md#programs-inside-containers), and a new version of the image needs a new entry.
 - A relayed shell is looked for among the programs named like a shell or an interpreter that were started to read commands from standard input. A copy of the shell under another name, a shell given a loop with `-c`, and two relays in a row joined by a local socket get past it; three techniques of the corpus measure that. [docs/evasion.md](docs/evasion.md#the-relayed-shell)
 - A relayed shell is found when the kernel answers who holds its other end, not at the instant it starts: a few milliseconds later when the relay is already connected, up to a minute and a half later when the relay connects long after and the shell creates no process. One that is gone by then is not found.
 - Asking the kernel is a walk of every open file of the machine: 28 ms on one with 100,000 files open, as measured in a virtual machine. The sensor asks at most five times a second, and about thirteen times a minute when no shell is starting.

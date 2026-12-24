@@ -213,6 +213,9 @@ type ancestor struct {
 	EntityID   string `json:"entity_id"`
 	Name       text   `json:"name,omitempty"`
 	Executable text   `json:"executable,omitempty"`
+	// LayerInode is the inode of the file in the layer of a container image
+	// that the program comes from. It is what an exception for it names.
+	LayerInode string `json:"layer_inode,omitempty"`
 }
 
 type relay struct {
@@ -548,7 +551,7 @@ func (w *Writer) own(a *detect.Alert) ownFields {
 		out.Stdio = append(out.Stdio, a.Process.Stdio[i].Type().String())
 	}
 	for i := range a.Lineage {
-		out.Lineage = append(out.Lineage, w.ancestor(a.Lineage[i].Key, a.Lineage[i].Comm, a.Lineage[i].ExePath))
+		out.Lineage = append(out.Lineage, w.ancestor(a.Lineage[i].Key, a.Lineage[i].Comm, a.Lineage[i].ExePath, a.Lineage[i].ExeLayer))
 	}
 	for i := range a.Relays {
 		out.Relays = append(out.Relays, w.relay(&a.Relays[i]))
@@ -563,13 +566,17 @@ func (w *Writer) own(a *detect.Alert) ownFields {
 }
 
 // ancestor returns a process that an alert mentions.
-func (w *Writer) ancestor(key domain.ProcKey, comm, exe string) ancestor {
-	return ancestor{PID: key.PID, EntityID: w.entity(key), Name: text(comm), Executable: image(exe)}
+func (w *Writer) ancestor(key domain.ProcKey, comm, exe string, layer domain.FileID) ancestor {
+	out := ancestor{PID: key.PID, EntityID: w.entity(key), Name: text(comm), Executable: image(exe)}
+	if !layer.IsZero() {
+		out.LayerInode = inode(layer)
+	}
+	return out
 }
 
 // relay returns a process that stands between the subject and the network.
 func (w *Writer) relay(r *detect.Relay) relay {
-	out := relay{ancestor: w.ancestor(r.Key, r.Comm, r.ExePath), Input: r.Input, Output: r.Output}
+	out := relay{ancestor: w.ancestor(r.Key, r.Comm, r.ExePath, r.ExeLayer), Input: r.Input, Output: r.Output}
 	if !r.InputVia.IsZero() {
 		out.InputVia = w.entity(r.InputVia)
 	}

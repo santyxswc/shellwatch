@@ -74,6 +74,33 @@ The ancestor can be a program that anyone may start, and sshd is one: a user can
 
 `cgroup` is compared with the path of the control group in the unified hierarchy. A group is named by whoever may create it. Groups under `/system.slice` are created by systemd as root; a pattern under `/user.slice` names groups that users make for themselves, and deserves the reason it is given.
 
+## Programs inside containers
+
+A container has a file system of its own, and the path of a program in it means nothing outside. The file is on the machine all the same: in the directory where the container engine keeps the layers of the image. That is the file to name.
+
+An alert about a program in a container says its inode in the layer, in `layer_inode` of each process of `shellwatch.lineage` and `shellwatch.relays`. Look for it where the engine keeps its layers:
+
+```console
+$ sudo find /var/lib/containerd /var/lib/docker -xdev -inum 1234567 -path '*sshd-session'
+/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/42/fs/usr/lib/ssh/sshd-session
+```
+
+```yaml
+  - id: test-sshd-connection
+    rule: R1
+    reason: the integration tests start an sshd in a container and log in to it
+    executable: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/42/fs/usr/lib/ssh/sshd-session
+    descends_from: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/42/fs/usr/sbin/sshd
+```
+
+- **It covers every container that has that layer**, those that do not exist yet included, and those of other images built on it.
+- **It stops covering a container that changes the program.** The first write to a file of a layer makes a copy for that container, and the copy is another file. A change of its owner or its mode alone does the same.
+- **A new image needs a new entry.** When the image is pulled again with another version of that layer, or removed, the file is another one or none. An entry with a file that is not there is reported at the start and left out.
+- **Only overlayfs is known**, which is what Docker, containerd and Podman use unless told otherwise. On a machine where it is a module, the module has to be loaded before the sensor starts; the [service](service.md) sees to that.
+- An overlay on top of another, as in Docker inside Docker, is followed one step and no further.
+
+The reasons are in [ADR 0021](adr/0021-a-program-in-a-container-is-named-by-the-file-of-its-layer.md).
+
 ## Exceptions for a relayed shell
 
 The second detection raises its alert about a shell: one that reads its commands from a pipe or a terminal whose other end is held by a process with a connection. The shell is `bash` or `sh` whoever drives it, so its executable says nothing about whether this is legitimate. What says it is who holds the connection. An exception for `R2` therefore names the relay:
@@ -151,4 +178,4 @@ A program named in the file that does not exist on the machine is reported and l
 
 - Identities are taken when the sensor starts. When a package upgrade replaces an excepted program, the new file has a new inode and the exception stops applying until the sensor is restarted. The alerts that follow are the reminder.
 - `replay` takes no exceptions. They name files by the identity they have on one machine, and a recording can come from another.
-- Programs are resolved in the mount namespace of the sensor. An exception cannot yet name a program by its path inside a container.
+- Programs are resolved in the mount namespace of the sensor. A program in a container is named by [the file of its layer](#programs-inside-containers), not by its path inside.

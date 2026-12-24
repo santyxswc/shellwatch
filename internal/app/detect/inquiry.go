@@ -411,7 +411,7 @@ func (e *Engine) judge(s *suspect, seen *sight) (f finding, found bool) {
 	for i := range f.relays {
 		r := &f.relays[i]
 		if line := lines[r.Key]; len(line) > 0 {
-			r.Comm, r.ExePath = line[0].Comm, line[0].ExePath
+			r.Comm, r.ExePath, r.ExeLayer = line[0].Comm, line[0].ExePath, line[0].ExeLayer
 		}
 	}
 	return f, true

@@ -152,6 +152,11 @@ type Process struct {
 	// Exe identifies the file the process is running. It is zero for a kernel
 	// thread. For a script it is the interpreter.
 	Exe FileID
+	// ExeLayer is, when that file is on an overlay as those of a container
+	// are, the file of the layer that the overlay shows. It is the same one
+	// for every container of an image, until the container changes it. It is
+	// zero when there is no overlay or it could not be read.
+	ExeLayer FileID
 	// ExeOwner is the user id that owns that file and ExeMode its mode bits,
 	// set-user-ID and set-group-ID included.
 	ExeOwner uint32

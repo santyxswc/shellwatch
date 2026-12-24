@@ -24,6 +24,9 @@
 /* Magic number of sockfs, the filesystem every socket lives in (include/uapi/linux/magic.h). */
 #define SW_SOCKFS_MAGIC 0x534F434B
 
+/* Magic number of overlayfs, which shows the layers of a container as one (the same header). */
+#define SW_OVERLAYFS_MAGIC 0x794C7630
+
 /* Address families, from include/linux/socket.h. */
 #define SW_AF_UNIX  1
 #define SW_AF_INET  2
@@ -151,6 +154,60 @@ static __always_inline void sw_fill_stdio(struct sw_fd *out, struct task_struct 
 }
 
 /*
+ * Where overlayfs keeps the files behind one of its inodes. It is a module on most distributions,
+ * and its structures are then not in the type information of the kernel but in that of the module,
+ * so user space looks them up there and sets these before loading. They stay at zero where there is
+ * no overlayfs, and then no layer is reported.
+ *
+ * The first three count from the inode. A kernel has either sw_ovl_lower or sw_ovl_entry: until 6.4
+ * the inode held the lower file itself, and it has pointed to a list of them since.
+ */
+volatile const __u32 sw_ovl_upper = 0; /* the file of the upper layer: a pointer to its dentry */
+volatile const __u32 sw_ovl_lower = 0; /* that of the first lower layer: the same */
+volatile const __u32 sw_ovl_entry = 0; /* a pointer to the list of lower files */
+volatile const __u32 sw_ovl_count = 0; /* in that list, how many there are */
+volatile const __u32 sw_ovl_first = 0; /* in that list, the dentry of the first one */
+
+/*
+ * sw_fill_layer identifies the file that an inode of an overlay shows. Every container of an image
+ * has an overlay of its own, and the same program is another file in each. What is below is one
+ * file for all of them, until somebody writes to it: the overlay then makes a copy in the upper
+ * layer of that container, and the copy is what is reported. The caller must have zeroed id.
+ */
+static __always_inline void sw_fill_layer(struct sw_file_id *id, struct inode *inode)
+{
+	struct dentry *dentry = NULL;
+	struct inode *real;
+
+	if (!sw_ovl_upper || BPF_CORE_READ(inode, i_sb, s_magic) != SW_OVERLAYFS_MAGIC)
+		return;
+	if (bpf_probe_read_kernel(&dentry, sizeof(dentry), (void *)inode + sw_ovl_upper))
+		return;
+	if (!dentry && sw_ovl_entry) {
+		void *entry = NULL;
+		__u32 count = 0;
+
+		if (bpf_probe_read_kernel(&entry, sizeof(entry), (void *)inode + sw_ovl_entry) ||
+		    !entry)
+			return;
+		if (bpf_probe_read_kernel(&count, sizeof(count), entry + sw_ovl_count) || !count)
+			return;
+		if (bpf_probe_read_kernel(&dentry, sizeof(dentry), entry + sw_ovl_first))
+			return;
+	} else if (!dentry && sw_ovl_lower) {
+		if (bpf_probe_read_kernel(&dentry, sizeof(dentry), (void *)inode + sw_ovl_lower))
+			return;
+	}
+	if (!dentry)
+		return;
+	real = BPF_CORE_READ(dentry, d_inode);
+	if (!real)
+		return;
+	id->ino = BPF_CORE_READ(real, i_ino);
+	id->dev = BPF_CORE_READ(real, i_sb, s_dev);
+}
+
+/*
  * sw_fill_task writes what is reported about the process task belongs to. The caller must have
  * zeroed t.
  *
@@ -176,6 +233,7 @@ static __always_inline void sw_fill_task(struct sw_task *t, struct task_struct *
 		t->exe.dev = BPF_CORE_READ(exe, i_sb, s_dev);
 		t->exe_owner = BPF_CORE_READ(exe, i_uid.val);
 		t->exe_mode = BPF_CORE_READ(exe, i_mode);
+		sw_fill_layer(&t->layer, exe);
 	}
 
 	t->cgroup_id = BPF_CORE_READ(task, cgroups, dfl_cgrp, kn, id);
