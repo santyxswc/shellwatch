@@ -43,11 +43,13 @@ jobs:
         # The BPF objects are committed and embedded in the binary, so their
         # sources and licenses travel with it in the repository and archive.
         run: |
-          mkdir -p dist stage/bpf
+          mkdir -p dist stage/bpf stage/systemd stage/examples
           go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o stage/shellwatch ./cmd/shellwatch
           cp LICENSE README.md stage/
+          cp packaging/systemd/shellwatch.service stage/systemd/
+          cp examples/exceptions.yaml stage/examples/
           cp bpf/LICENSE.GPL-2.0 bpf/LICENSE.BSD-2-Clause stage/bpf/
-          tar -C stage -czf "dist/shellwatch_${TAG}_linux_amd64.tar.gz" shellwatch LICENSE README.md bpf
+          tar -C stage -czf "dist/shellwatch_${TAG}_linux_amd64.tar.gz" shellwatch LICENSE README.md bpf systemd examples
       - name: Bill of materials
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:

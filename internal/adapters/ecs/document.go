@@ -171,16 +171,19 @@ type container struct {
 
 // ownFields are the ones that the schema has no name for.
 type ownFields struct {
-	Severity      string       `json:"severity,omitempty"`
-	Incident      *incident    `json:"incident,omitempty"`
-	Reasons       []text       `json:"reasons,omitempty"`
-	Trigger       string       `json:"trigger,omitempty"`
-	File          text         `json:"file,omitempty"`
-	Image         text         `json:"image,omitempty"`
-	FileTruncated bool         `json:"file_truncated,omitempty"`
-	ArgsTruncated bool         `json:"args_truncated,omitempty"`
-	Stdio         []string     `json:"stdio,omitempty"`
-	Relays        []relay      `json:"relays,omitempty"`
+	Severity      string    `json:"severity,omitempty"`
+	Incident      *incident `json:"incident,omitempty"`
+	Reasons       []text    `json:"reasons,omitempty"`
+	Trigger       string    `json:"trigger,omitempty"`
+	File          text      `json:"file,omitempty"`
+	Image         text      `json:"image,omitempty"`
+	FileTruncated bool      `json:"file_truncated,omitempty"`
+	ArgsTruncated bool      `json:"args_truncated,omitempty"`
+	Stdio         []string  `json:"stdio,omitempty"`
+	Relays        []relay   `json:"relays,omitempty"`
+	// RelaysLeftOut is how many relays are missing at the end of Relays because
+	// the line was too long.
+	RelaysLeftOut int          `json:"relays_left_out,omitempty"`
 	Credentials   *credentials `json:"credentials,omitempty"`
 	// Program is the one whose execution changed the credentials.
 	Program         text       `json:"program,omitempty"`
@@ -188,7 +191,10 @@ type ownFields struct {
 	Cgroup          text       `json:"cgroup,omitempty"`
 	Lineage         []ancestor `json:"lineage,omitempty"`
 	LineageComplete bool       `json:"lineage_complete,omitempty"`
-	Lost            []lost     `json:"lost,omitempty"`
+	// LineageLeftOut is how many ancestors are missing at the end of Lineage
+	// because the line was too long.
+	LineageLeftOut int    `json:"lineage_left_out,omitempty"`
+	Lost           []lost `json:"lost,omitempty"`
 }
 
 type incident struct {
@@ -389,7 +395,7 @@ func (w *Writer) subject(a *detect.Alert) *process {
 		PID:         p.Key.PID,
 		EntityID:    w.entity(p.Key),
 		Name:        text(p.Comm),
-		Executable:  text(executable(a)),
+		Executable:  image(executable(a)),
 		Args:        texts(a.Args),
 		ArgsCount:   len(a.Args),
 		CommandLine: text(strings.Join(a.Args, " ")),
@@ -410,7 +416,7 @@ func (w *Writer) subject(a *detect.Alert) *process {
 	if !p.Parent.IsZero() {
 		out.Parent = &process{PID: p.Parent.PID, EntityID: w.entity(p.Parent)}
 		if len(a.Lineage) > 1 && a.Lineage[1].Key == p.Parent {
-			out.Parent.Name, out.Parent.Executable = text(a.Lineage[1].Comm), text(a.Lineage[1].ExePath)
+			out.Parent.Name, out.Parent.Executable = text(a.Lineage[1].Comm), image(a.Lineage[1].ExePath)
 		}
 	}
 	return out
@@ -445,6 +451,20 @@ func fileOf(a *detect.Alert) *file {
 	default:
 		return nil
 	}
+}
+
+// maxImage is how much of the path of a program is written. The kernel programs
+// keep less of one. The path of a program that ran before the sensor comes from
+// /proc, and there it can be of 4 KiB.
+const maxImage = 512
+
+// image returns the path of a program. Of one that is too long it is the end,
+// with the mark of a path whose beginning is missing.
+func image(name string) text {
+	if over := len(name) - maxImage; over > 0 {
+		return absolute(name[over:], true)
+	}
+	return text(name)
 }
 
 // absolute returns a path, with a mark at the beginning when the start of it is
@@ -547,7 +567,7 @@ func (w *Writer) own(a *detect.Alert) ownFields {
 
 // ancestor returns a process that an alert mentions.
 func (w *Writer) ancestor(key domain.ProcKey, comm, exe string) ancestor {
-	return ancestor{PID: key.PID, EntityID: w.entity(key), Name: text(comm), Executable: text(exe)}
+	return ancestor{PID: key.PID, EntityID: w.entity(key), Name: text(comm), Executable: image(exe)}
 }
 
 // relay returns a process that stands between the subject and the network.

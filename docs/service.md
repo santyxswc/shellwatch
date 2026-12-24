@@ -1,0 +1,57 @@
+# Running it as a service
+
+[`packaging/systemd/shellwatch.service`](../packaging/systemd/shellwatch.service) runs the sensor under systemd. The archive of a release has it too.
+
+```console
+$ sudo install -m 0755 shellwatch /usr/bin/shellwatch
+$ sudo install -D -m 0644 examples/exceptions.yaml /etc/shellwatch/exceptions.yaml
+$ sudo install -m 0644 systemd/shellwatch.service /etc/systemd/system/shellwatch.service
+$ sudo systemctl daemon-reload
+$ sudo systemctl enable --now shellwatch
+```
+
+Look at the [exceptions](exceptions.md) before you start it. The example has the three that sshd needs, with the paths and the name of the unit of one distribution. An exception for a program that is not on the machine is left out, and the sensor says so when it starts.
+
+The service is started when the sensor is watching: `systemctl start` comes back once every program is attached and what was already running has been read.
+
+## The alerts
+
+Each one is a line of JSON in the journal, in the form that [alerts.md](alerts.md) describes:
+
+```console
+$ journalctl -u shellwatch -o cat -f | grep '^{' | jq '{rule: .rule.name, severity: .shellwatch.severity, process: .process.command_line}'
+```
+
+The other lines of the journal are messages for the operator. To have the alerts in a file, for a program that collects logs, add this with `systemctl edit shellwatch`:
+
+```ini
+[Service]
+LogsDirectory=shellwatch
+StandardOutput=append:/var/log/shellwatch/alerts.json
+```
+
+systemd opens the file and keeps it open, so a program that rotates it has to copy it and empty it (`copytruncate`), or start the service again.
+
+## What it may do
+
+The sensor reads names, paths and arguments that an attacker has chosen. A mistake there should not be one in a process that can do anything. The reasons are in [ADR 0019](adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md).
+
+| | At the start | Once it is watching |
+| --- | --- | --- |
+| User | One that exists only while the service runs | The same |
+| Capabilities | `CAP_BPF`, `CAP_PERFMON`, `CAP_SYS_PTRACE` | None. On a kernel older than 6.1, `CAP_BPF` |
+| New privileges | Refused | Refused |
+| Network | None: a namespace of its own with nothing in it | The same |
+| Files | Read only, and no `/home` | The same |
+| Programs | It can execute none but itself | The same |
+| System calls | Those of an ordinary service, and `bpf` | The same |
+
+`systemd-analyze security shellwatch` gives it 1.1 of 10, where 10 is a service with no protection.
+
+- **The sensor gives up its capabilities by itself**, in the service and outside it. With `sudo shellwatch run` it is still user 0 afterwards, so it can still do what the owner of the files of root can.
+- `CAP_SYS_PTRACE` is there to read the path of the programs that were already running. Without it the sensor works, and an alert about one of those has no path.
+- If the sensor ends for any reason, a signal included, it is started again two seconds later. Only `systemctl stop` ends it.
+
+## What it does not protect from
+
+Whoever is root can stop the service, replace the program or detach what is in the kernel. Send the alerts to another machine as they come. An alert on the end of the alerts, or on the start of the service at an odd time, tells more than the sensor can.

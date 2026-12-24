@@ -48,12 +48,12 @@ func schema(t *testing.T) map[string]field {
 	return fields
 }
 
-// samples returns the lines of an alert of each rule, of one with what did not fit and of a loss.
+// samples returns the lines of an alert of each rule, of one with what did not fit, of the longest one and of a loss.
 func samples(t *testing.T) []map[string]any {
 	t.Helper()
 	var buf bytes.Buffer
 	w := NewWriter(&buf, origin())
-	for _, a := range append(everyRule(), truncated()) {
+	for _, a := range append(everyRule(), truncated(), longest(64)) {
 		if err := w.Alert(a); err != nil {
 			t.Fatalf("Alert: %v", err)
 		}

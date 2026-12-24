@@ -1,0 +1,72 @@
+# @file shellwatch.service
+# @brief Runs the sensor as a service: as a user of its own, with three capabilities that it gives up once it is watching.
+# @author Santiago Caicedo
+
+[Unit]
+Description=shellwatch, a sensor for reverse shells and privilege escalation
+Documentation=https://github.com/santyxswc/shellwatch
+# It is tried again for as long as it takes: a sensor that is off sees nothing.
+StartLimitIntervalSec=0
+
+[Service]
+# It is started when it is watching, and not before.
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/shellwatch run -output ecs -exceptions /etc/shellwatch/exceptions.yaml
+
+# Somebody who stops it with a signal does not get rid of it.
+Restart=always
+RestartSec=2s
+OOMScoreAdjust=-900
+
+# One alert is one line of JSON, and none is dropped for being one too many.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=shellwatch
+LogRateLimitIntervalSec=0
+
+# A user that exists while the service runs, and no root.
+DynamicUser=yes
+# BPF and PERFMON load the programs. SYS_PTRACE reads the path of the programs
+# that were running before. The sensor gives them up when it has started; an old
+# kernel makes it keep BPF.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE
+NoNewPrivileges=yes
+
+# It opens no connection, starts no program and writes no file.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+NoExecPaths=/
+ExecPaths=/usr/bin/shellwatch
+UMask=0077
+
+# It reads what the kernel says and changes nothing of it. ProtectProc is left
+# out: the processes of others are what it looks at.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service bpf
+SystemCallFilter=~@chown @setuid @keyring @memlock process_vm_readv process_vm_writev kcmp userfaultfd
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

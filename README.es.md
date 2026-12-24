@@ -91,6 +91,8 @@ $ bin/shellwatch replay -output jsonl events.jsonl
 
 Una grabación es JSON Lines con versión de formato, escrita solo en ASCII imprimible, de modo que un nombre de archivo hostil no puede colar en ella una secuencia de escape de terminal ni un carácter que reordene el texto. El lector acepta una línea solo en la forma exacta en que el escritor la produce, y así no queda espacio para que dos herramientas lean la misma línea de forma distinta. `record` nunca escribe a través de una ruta que ya existe. La reproducción pasa por el mismo código que los eventos en vivo, y eso permite probar en CI toda la lógica que está por encima del kernel sin kernel y sin root. Cuando el kernel tuvo que descartar eventos porque el ring buffer estaba lleno, `run` y `record` lo dicen y un evento `loss` marca el lugar en el flujo: una salida con huecos no debe parecer completa.
 
+Para dejarlo funcionando hay un [servicio de systemd](docs/service.md). Nunca se ejecuta como root. Arranca con tres capacidades y renuncia a ellas en cuanto está vigilando, así que quien lee los nombres y argumentos de un atacante es un proceso sin privilegios, sin red y sin ningún archivo donde escribir. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
+
 Requisitos para ejecutar: Linux en x86-64, kernel 5.15 o superior con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root. `doctor` los comprueba, y con privilegios además carga los programas, sin engancharlos, para demostrar que el verificador de este kernel los acepta:
 
 ```console

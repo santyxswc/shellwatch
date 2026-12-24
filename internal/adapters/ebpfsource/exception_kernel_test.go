@@ -55,7 +55,7 @@ const launchEnv = "SHELLWATCH_TEST_LAUNCH"
 //
 // It also lets a copy change its own credentials, which no test can do in the
 // process that runs the others, or run the code of a file. See changeCreds and
-// useCode.
+// useCode. And one gives up its privileges: see useWithoutPrivileges.
 func TestMain(m *testing.M) {
 	if target := os.Getenv(launchEnv); target != "" {
 		conn := os.NewFile(3, "connection")
@@ -63,6 +63,9 @@ func TestMain(m *testing.M) {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = conn, conn, conn
 		_ = cmd.Run()
 		os.Exit(0)
+	}
+	if mode := os.Getenv(giveUpEnv); mode != "" {
+		useWithoutPrivileges(mode)
 	}
 	if act := os.Getenv(credsEnv); act != "" {
 		changeCreds(act)

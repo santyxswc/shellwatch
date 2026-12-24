@@ -12,7 +12,7 @@
 package ecs
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,8 +42,7 @@ type Origin struct {
 // a search that finds nothing has to be able to tell that apart from a sensor
 // that could not see. The other events are not written.
 type Writer struct {
-	buf    *bufio.Writer
-	enc    *json.Encoder
+	w      io.Writer
 	origin Origin
 	// lines is how many were written.
 	lines uint64
@@ -51,10 +50,7 @@ type Writer struct {
 
 // NewWriter returns a Writer for the alerts of a run of the sensor.
 func NewWriter(w io.Writer, origin Origin) *Writer {
-	buf := bufio.NewWriter(w)
-	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false)
-	return &Writer{buf: buf, enc: enc, origin: origin}
+	return &Writer{w: w, origin: origin}
 }
 
 // Alert writes an alert.
@@ -71,7 +67,13 @@ func (w *Writer) Emit(ev domain.Event) error {
 	return w.write(w.loss(ev))
 }
 
-// write numbers a document and writes it as one line. It is flushed at once:
+// maxLine is the length that a line does not reach. The journal of systemd
+// breaks one of 48 KiB in two, and neither half is JSON. Whoever is watched
+// could bring that about, with many processes one under the other and names
+// that are written as escapes, and no tool would take the alert.
+const maxLine = 40 << 10
+
+// write numbers a document and writes it as one line. It is written at once:
 // an alert that waits in a buffer is late, and lost if the sensor is killed.
 func (w *Writer) write(doc *document) error {
 	w.lines++
@@ -79,8 +81,55 @@ func (w *Writer) write(doc *document) error {
 	if w.origin.Run != "" {
 		doc.Event.ID = fmt.Sprintf("%s-%d", w.origin.Run, w.lines)
 	}
-	if err := w.enc.Encode(doc); err != nil {
+	line, err := encode(doc)
+	if err == nil && len(line) > maxLine {
+		if err = doc.shorten(len(line) - maxLine); err == nil {
+			line, err = encode(doc)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("encode alert: %w", err)
 	}
-	return w.buf.Flush()
+	_, err = w.w.Write(line)
+	return err
+}
+
+// encode returns a value as one line of JSON.
+func encode(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(v)
+	return buf.Bytes(), err
+}
+
+// shorten takes at least that many bytes out of the document, or as many as it
+// can. It leaves out the farthest ancestors and the last relays, from the
+// longer of the two lists first, and says how many. They are the only parts
+// whose number the watched system chooses. One of each stays.
+func (doc *document) shorten(bytes int) error {
+	own := &doc.Shellwatch
+	for bytes > 0 {
+		var last any
+		ancestors, relays := len(own.Lineage), len(own.Relays)
+		switch {
+		case relays > 1 && relays > ancestors:
+			last = own.Relays[relays-1]
+			own.Relays = own.Relays[:relays-1]
+			own.RelaysLeftOut++
+		case ancestors > 1:
+			last = own.Lineage[ancestors-1]
+			own.Lineage = own.Lineage[:ancestors-1]
+			own.LineageLeftOut++
+		default:
+			return nil
+		}
+		// With the line break, which counts for the comma.
+		out, err := encode(last)
+		if err != nil {
+			return err
+		}
+		bytes -= len(out)
+	}
+	return nil
 }

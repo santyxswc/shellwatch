@@ -3,9 +3,11 @@
 `-output ecs` writes the alerts as JSON Lines: one object per line on standard output, with the field names of the [Elastic Common Schema](https://www.elastic.co/docs/reference/ecs) 9.6.0. It is meant for a program that collects logs. The reasons are in [ADR 0018](adr/0018-alerts-for-other-tools-use-the-elastic-common-schema.md).
 
 ```console
-$ sudo shellwatch run -output ecs -exceptions /etc/shellwatch/exceptions.yaml >> /var/log/shellwatch.json
+$ sudo shellwatch run -output ecs -exceptions /etc/shellwatch/exceptions.yaml
 $ shellwatch replay -output ecs recording.jsonl     # the same alerts from a recording, with no privileges
 ```
+
+The [service](service.md) does the first of these and leaves the lines in the journal.
 
 An alert is written when an incident opens and again when it gets worse, as in the text output. Everything is printable ASCII. What the watched system chose, such as a name or an argument, cannot do anything to the terminal of whoever looks at it.
 
@@ -42,7 +44,9 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.incident.*` | The number of the incident in this run, `opened` or `escalated`, every rule it has tripped, how many signals it has, and the process it started with |
 | `shellwatch.reasons` | The parts of `event.reason` |
 | `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine |
+| `shellwatch.lineage_left_out` | How many of the farthest ancestors are not in `shellwatch.lineage`, so that the line stays short. See below |
 | `shellwatch.relays` | The processes that carry the bytes between a shell and the network, with the connection of each |
+| `shellwatch.relays_left_out` | How many relays are not in `shellwatch.relays`, for the same reason |
 | `shellwatch.credentials` | The credentials before and after a change, and the capabilities that were gained |
 | `shellwatch.program` | The program whose execution changed the credentials |
 | `shellwatch.stdio` | What descriptors 0, 1 and 2 were |
@@ -52,6 +56,10 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.trigger` | The kind of event that the rule was checked on |
 | `shellwatch.cgroup` | The control group of the process |
 | `shellwatch.lost` | How many events of each kind were lost |
+
+## The length of a line
+
+A line has less than 41 KiB. The journal of systemd breaks a line of 48 KiB in two, and neither half is JSON, so nothing that reads the journal would take the alert. Whoever is watched could bring that about with 64 processes one under the other and names full of control characters. When a line would be too long the farthest ancestors and the last relays are left out, and `shellwatch.lineage_left_out` and `shellwatch.relays_left_out` say how many. Of the path of a program only the last 512 bytes are written, after `.../`. A program that carries the lines somewhere else has to accept that length.
 
 ## Losses
 
