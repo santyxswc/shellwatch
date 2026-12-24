@@ -59,6 +59,9 @@ type Stats struct {
 	// Excepted counts the times a rule fired on something an exception
 	// covers. Nothing else is done with those.
 	Excepted uint64
+	// Repeated counts the alerts that were not written because they said
+	// exactly what others had said.
+	Repeated uint64
 	// Opened and Closed count incidents. One is closed when the last of its
 	// processes exits.
 	Opened uint64
@@ -97,10 +100,14 @@ type incident struct {
 // An alert is raised when an incident is opened, and again only when it gets
 // worse: a higher severity or a rule it had not tripped. A reverse shell that
 // runs a hundred commands is one alert, and a hundred signals counted in it.
+//
+// An alert that is not urgent and that says exactly what others said is written
+// a few times and then only counted, see alike.
 type Engine struct {
 	procs        Processes
 	except       *Exceptions
 	onSignal     func(Alert)
+	repeats      *repeats
 	maxIncidents int
 	maxMembers   int
 
@@ -156,6 +163,7 @@ func New(procs Processes, opts Options) *Engine {
 		procs:        procs,
 		except:       opts.Exceptions,
 		onSignal:     opts.OnSignal,
+		repeats:      newRepeats(defaultMaxRoutines),
 		maxIncidents: opts.MaxIncidents,
 		maxMembers:   opts.MaxMembers,
 		incidents:    list.New(),
@@ -350,8 +358,19 @@ func (e *Engine) raise(ev domain.Event, p *domain.Process, f finding, line []pro
 	if change == 0 {
 		return nil
 	}
+	a := alert(ev, p, f, inc, change, line)
+	if like, ok := alike(&a, f, line); ok {
+		a.Times = e.repeats.seen(like)
+		if !worthSaying(a.Times) {
+			e.stats.Repeated++
+			return nil
+		}
+		if a.Times > shownRepeats {
+			a.Change = Repeated
+		}
+	}
 	e.stats.Alerts++
-	return []Alert{alert(ev, p, f, inc, change, line)}
+	return []Alert{a}
 }
 
 // incidentOf returns the incident a process belongs to: its own, or that of

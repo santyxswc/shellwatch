@@ -203,7 +203,9 @@ type incident struct {
 	Change  string   `json:"change"`
 	Rules   []string `json:"rules"`
 	Signals uint64   `json:"signals"`
-	Root    string   `json:"root_entity_id"`
+	// Times is how many alerts have said exactly the same.
+	Times uint64 `json:"times,omitempty"`
+	Root  string `json:"root_entity_id"`
 }
 
 type ancestor struct {
@@ -527,7 +529,7 @@ func endpointOf(at netip.AddrPort) *endpoint {
 func (w *Writer) own(a *detect.Alert) ownFields {
 	out := ownFields{
 		Severity: a.Severity.String(),
-		Incident: &incident{ID: a.Incident, Change: a.Change.String(), Signals: a.Signals, Root: w.entity(a.Root)},
+		Incident: &incident{ID: a.Incident, Change: a.Change.String(), Signals: a.Signals, Times: a.Times, Root: w.entity(a.Root)},
 		Reasons:  texts(a.Reasons),
 		Trigger:  a.Trigger.String(),
 		File:     text(a.Filename),

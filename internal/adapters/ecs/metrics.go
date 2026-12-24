@@ -24,6 +24,7 @@ type metrics struct {
 	Lost       uint64           `json:"events_lost"`
 	Undecoded  uint64           `json:"events_undecodable"`
 	Alerts     uint64           `json:"alerts"`
+	Repeated   uint64           `json:"alerts_repeated"`
 	Incidents  uint64           `json:"incidents"`
 	Signals    uint64           `json:"signals"`
 	Excepted   uint64           `json:"signals_excepted"`
@@ -73,6 +74,7 @@ func (w *Writer) Metrics(m app.Metrics) error {
 		Uptime:    m.Uptime.Seconds(),
 		Undecoded: m.Source.Undecodable,
 		Alerts:    m.Detect.Alerts,
+		Repeated:  m.Detect.Repeated,
 		Incidents: m.Detect.Opened,
 		Signals:   m.Detect.Signals,
 		Excepted:  m.Detect.Excepted,
