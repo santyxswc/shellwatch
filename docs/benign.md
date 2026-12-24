@@ -29,6 +29,7 @@ This table is written from the headers of the scripts; a test fails when the two
 | Scenario | What it does | Handed a connection by design | Drives a shell by design |
 | --- | --- | --- | --- |
 | [`ansible-command`](../test/corpus/benign/ansible-command.sh) | A command run with ansible on another machine, which it reaches over ssh. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
+| [`bash-health-check`](../test/corpus/benign/bash-health-check.sh) | The health check of a container image that has no curl: bash opens the connection, and grep reads the answer straight from it. | `grep`, below `bash` | nothing |
 | [`curl-pipe-sh`](../test/corpus/benign/curl-pipe-sh.sh) | An installer downloaded with curl and piped into sh, with what it prints kept by tee. | nothing | nothing |
 | [`docker-build`](../test/corpus/benign/docker-build.sh) | An image built with docker, with a step that runs a command in a container. | nothing | nothing |
 | [`docker-exec`](../test/corpus/benign/docker-exec.sh) | A container started with docker and commands run inside it, with a pipe and with a terminal, also on a network with names. | nothing | nothing |
@@ -52,7 +53,7 @@ This table is written from the headers of the scripts; a test fails when the two
 
 ## What was measured
 
-The 20 scenarios, as the Lab workflow ran them on 23 December 2026. Each row is one place; the columns count scenarios.
+The 20 scenarios there were on 23 December 2026, as the Lab workflow ran them that day. `bash-health-check` came later. Each row is one place; the columns count scenarios.
 
 | Where | Kernel | Quiet as they are | Alerts by design, none with the exceptions | Any other alert | Not run |
 | --- | --- | --- | --- | --- | --- |
@@ -72,6 +73,7 @@ What was not run somewhere cannot be done there, and the scenario says so: the t
 - **A shell that was sent its script and left alone is seen or not by a matter of milliseconds.** When a script is piped to `ssh host sh -s` and the stream is closed, sshd closes its end of the pipe of the shell as soon as it has passed the script on. From then on nobody holds the other end of what the shell reads, and whether the sensor asks before or after is a race. The scenario of the suite keeps the stream open while the work goes on, which is the case that does not depend on it; the exception covers both.
 - **A terminal that nobody drives from the network raises nothing.** The shells of tmux sit on pseudo-terminals as the shell of a login does. The second detection asks who holds the other side, finds a process with no connection, and says nothing. The same goes for the shell that `curl … | sh | tee` starts: what it reads comes from a process with a connection and what it writes goes to one without.
 - **A service that carries the bytes itself raises nothing.** socat with `fork` and an rsync daemon serve each connection from a process of its own that keeps the socket on another descriptor. Only a program that gets the socket as its standard descriptors is a signal.
+- **A health check written in bash hands its connection to grep.** Images with no curl often check themselves with `/dev/tcp`, and `grep` then reads the answer from the socket. The alert is `medium`, comes again on every check, and is [counted after the third](alerts.md#the-same-alert-again). An exception for `grep` below `bash` silences it. When bash has the connection as its own standard input the alert is `high`, and rightly: that is the shape of a reverse shell.
 - **Becoming root by the rules raises nothing.** A set-user-ID program run by an ordinary user, `su`, a user namespace where that user is root, and every change of user that a login over ssh makes go through the same function of the kernel as an [escalation](escalations.md). None of the detections of privileges says anything about them, and none needs an exception.
 - **Everything else is silent as it is**: a clone over HTTP followed by a build, `make -j`, `npm install` with its script, a client of nc, and building and entering containers with Docker.
 
@@ -85,7 +87,7 @@ Not measured here: a machine where logging in moves the session into a control g
 
 ## What this is not
 
-Twenty scenarios are not a measure of how often the sensor is wrong on a real machine. They are the ordinary things most likely to look like a shell over the network, kept as a test so that a change to the detection that makes one of them loud fails the build. Running the sensor for days on a machine in use is a separate measurement, and it has not been done yet.
+These scenarios are not a measure of how often the sensor is wrong on a real machine. They are the ordinary things most likely to look like a shell over the network, kept as a test so that a change to the detection that makes one of them loud fails the build. Running the sensor for days on a machine in use is a separate measurement, and it has not been done yet.
 
 ## Adding a scenario
 
