@@ -64,18 +64,42 @@ type exeRec struct {
 	Mode  uint32 `json:"mode"`
 }
 
+// layerRec is the recorded form of the file that an overlay shows.
+type layerRec struct {
+	Dev uint32 `json:"dev"`
+	Ino uint64 `json:"ino"`
+}
+
+// fromLayer converts the file that an overlay shows: nil when there is none.
+func fromLayer(f domain.FileID) *layerRec {
+	if f.IsZero() {
+		return nil
+	}
+	return &layerRec{Dev: f.Dev, Ino: f.Ino}
+}
+
+// toLayer is the inverse of fromLayer.
+func (l *layerRec) toLayer() domain.FileID {
+	if l == nil {
+		return domain.FileID{}
+	}
+	return domain.FileID{Dev: l.Dev, Ino: l.Ino}
+}
+
 // processRec is the recorded form of domain.Process.
 type processRec struct {
-	Proc         procRec `json:"proc"`
-	Parent       procRec `json:"parent"`
-	UID          uint32  `json:"uid"`
-	EUID         uint32  `json:"euid"`
-	Comm         text    `json:"comm"`
-	Exe          exeRec  `json:"exe"`
-	KernelThread bool    `json:"kernel_thread,omitempty"`
-	CgroupID     uint64  `json:"cgroup_id"`
-	MntNS        uint32  `json:"mnt_ns"`
-	PidNS        uint32  `json:"pid_ns"`
+	Proc   procRec `json:"proc"`
+	Parent procRec `json:"parent"`
+	UID    uint32  `json:"uid"`
+	EUID   uint32  `json:"euid"`
+	Comm   text    `json:"comm"`
+	Exe    exeRec  `json:"exe"`
+	// Layer is left out for a file that is not on an overlay.
+	Layer        *layerRec `json:"exe_layer,omitempty"`
+	KernelThread bool      `json:"kernel_thread,omitempty"`
+	CgroupID     uint64    `json:"cgroup_id"`
+	MntNS        uint32    `json:"mnt_ns"`
+	PidNS        uint32    `json:"pid_ns"`
 	// Stdio holds descriptors 0, 1 and 2; a closed one is null.
 	Stdio [domain.StdioFDs]*fdRec `json:"stdio"`
 }
@@ -749,6 +773,7 @@ func fromProcess(p domain.Process) processRec {
 		EUID:         p.EUID,
 		Comm:         text(p.Comm),
 		Exe:          exeRec{Dev: p.Exe.Dev, Ino: p.Exe.Ino, Owner: p.ExeOwner, Mode: p.ExeMode},
+		Layer:        fromLayer(p.ExeLayer),
 		KernelThread: p.KernelThread,
 		CgroupID:     p.CgroupID,
 		MntNS:        p.MntNS,
@@ -833,6 +858,7 @@ func (p processRec) toProcess() (domain.Process, error) {
 		EUID:         p.EUID,
 		Comm:         string(p.Comm),
 		Exe:          domain.FileID{Dev: p.Exe.Dev, Ino: p.Exe.Ino},
+		ExeLayer:     p.Layer.toLayer(),
 		ExeOwner:     p.Exe.Owner,
 		ExeMode:      p.Exe.Mode,
 		KernelThread: p.KernelThread,

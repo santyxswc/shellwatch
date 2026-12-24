@@ -166,7 +166,20 @@ func TestWhatAnExceptionCovers(t *testing.T) {
 		{name: "by a cgroup below", ex: byCgroup("/jobs/*"), covered: true},
 		{name: "by a cgroup far below", ex: byCgroup("/jobs/*"), cgroup: "/jobs/a/b/c", covered: true},
 		{name: "by both", ex: byBoth, covered: true},
+		{name: "the file of the layer of a container", ex: byBoth, change: func(s *scene) {
+			s.p.Exe, s.p.ExeLayer = otherFile, toolFile
+		}, covered: true},
+		{name: "an ancestor by the file of its layer", ex: byLineage, change: func(s *scene) {
+			s.line[2].Exe, s.line[2].ExeLayer = otherFile, runnerFile
+		}, covered: true},
 
+		{name: "another file in the layer", ex: byBoth, change: func(s *scene) { s.p.Exe, s.p.ExeLayer = otherFile, runnerFile }},
+		{name: "the file of the layer, shown as not of root", ex: byBoth, change: func(s *scene) {
+			s.p.Exe, s.p.ExeLayer, s.p.ExeOwner = otherFile, toolFile, 1000
+		}},
+		{name: "an ancestor with another file in its layer", ex: byLineage, change: func(s *scene) {
+			s.line[2].Exe, s.line[2].ExeLayer = otherFile, toolFile
+		}},
 		{name: "an exact cgroup does not cover what is below", ex: byCgroup("/jobs"), cgroup: "/jobs/a"},
 		{name: "below does not cover the path itself", ex: byCgroup("/jobs/a/*")},
 		{name: "below does not cover a sibling with the same prefix", ex: byCgroup("/a/b/*"), cgroup: "/a/bc"},

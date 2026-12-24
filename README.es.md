@@ -93,7 +93,7 @@ Una grabación es JSON Lines con versión de formato, escrita solo en ASCII impr
 
 Para dejarlo funcionando, instala el paquete Debian o RPM de una versión: trae un [servicio de systemd](docs/service.md). `shellwatch baseline` propone las [excepciones](docs/exceptions.md#starting-from-a-recording) de la máquina a partir de una grabación, para que las revises, y hay un [panel de ejemplo](examples/dashboard/README.md) para las alertas.
 
-El servicio nunca se ejecuta como root. Arranca con tres capacidades y renuncia a ellas en cuanto está vigilando, así que quien lee los nombres y argumentos de un atacante es un proceso sin privilegios, sin red y sin ningún archivo donde escribir. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
+El servicio nunca se ejecuta como root. Arranca con cuatro capacidades y renuncia a ellas en cuanto está vigilando, así que quien lee los nombres y argumentos de un atacante es un proceso sin privilegios, sin red y sin ningún archivo donde escribir. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
 
 Requisitos para ejecutar: Linux en x86-64, kernel 5.15 o superior con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root. `doctor` los comprueba, y con privilegios además carga los programas, sin engancharlos, para demostrar que el verificador de este kernel los acepta:
 
@@ -187,7 +187,7 @@ Junto a las detecciones: un [modelo de amenazas](docs/threat-model.md); la [matr
 ## Limitaciones hoy
 
 - Un servicio que recibe a propósito una conexión como sus descriptores estándar, como hace inetd, levanta una alerta hasta que se le escribe una [excepción](docs/exceptions.md), y lo mismo un programa que a propósito maneja una shell desde una conexión. sshd es las dos cosas, y necesita tres; [el archivo de ejemplo](examples/exceptions.yaml) las trae.
-- Una excepción toma la identidad de un programa cuando arranca el sensor. Después de que una actualización reemplaza el programa hay que reiniciar el sensor, y todavía no se puede nombrar un programa que está dentro de un contenedor.
+- Una excepción toma la identidad de un programa cuando arranca el sensor. Después de que una actualización reemplaza el programa hay que reiniciar el sensor. Un programa que está dentro de un contenedor se nombra por [el archivo de la capa de su imagen](docs/exceptions.md#programs-inside-containers), y una versión nueva de la imagen necesita una entrada nueva.
 - Una shell retransmitida se busca entre los programas con nombre de shell o de intérprete que se arrancaron para leer órdenes de la entrada estándar. Una copia de la shell con otro nombre, una shell a la que se le da un bucle con `-c`, y dos retransmisores en fila unidos por un socket local la esquivan; tres técnicas del corpus lo miden. [docs/evasion.md](docs/evasion.md#the-relayed-shell)
 - Una shell retransmitida se encuentra cuando el kernel responde quién tiene su otro extremo, no en el instante en que arranca: unos milisegundos después cuando el retransmisor ya está conectado, hasta un minuto y medio después cuando se conecta mucho más tarde y la shell no crea ningún proceso. Una que para entonces ya no está no se encuentra.
 - Preguntarle al kernel es recorrer todos los archivos abiertos de la máquina: 28 ms en una con 100 000 archivos abiertos, medido en una máquina virtual. El sensor pregunta como mucho cinco veces por segundo, y unas trece veces por minuto cuando no está arrancando ninguna shell.

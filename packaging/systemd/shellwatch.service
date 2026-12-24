@@ -1,5 +1,5 @@
 # @file shellwatch.service
-# @brief Runs the sensor as a service: as a user of its own, with three capabilities that it gives up once it is watching.
+# @brief Runs the sensor as a service: as a user of its own, with four capabilities that it gives up once it is watching.
 # @author Santiago Caicedo
 
 [Unit]
@@ -7,6 +7,10 @@ Description=shellwatch, a sensor for reverse shells and privilege escalation
 Documentation=https://github.com/santyxswc/shellwatch
 # It is tried again for as long as it takes: a sensor that is off sees nothing.
 StartLimitIntervalSec=0
+# How overlayfs keeps the layers of a container is read when the sensor starts,
+# and that takes its module. Containers would load it later.
+Wants=modprobe@overlay.service
+After=modprobe@overlay.service
 
 [Service]
 # It is started when it is watching, and not before.
@@ -28,10 +32,11 @@ LogRateLimitIntervalSec=0
 # A user that exists while the service runs, and no root.
 DynamicUser=yes
 # BPF and PERFMON load the programs. SYS_PTRACE reads the path of the programs
-# that were running before. The sensor gives them up when it has started; an old
-# kernel makes it keep BPF.
-CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE
-AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE
+# that were running before. DAC_READ_SEARCH finds the files that the exceptions
+# name in the layers of the containers, which only root can reach. The sensor
+# gives them up when it has started; an old kernel makes it keep BPF.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
 
 # It opens no connection, starts no program and writes no file.

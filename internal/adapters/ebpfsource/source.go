@@ -99,6 +99,10 @@ func Open(opts Options) (*Source, error) {
 		spec.Maps[shellwatchMapSwEvents].MaxEntries = opts.RingBytes
 	}
 
+	if err := setOverlay(spec); err != nil {
+		return nil, err
+	}
+
 	s := &Source{clock: clock, procRoot: "/proc", lost: make(map[shellwatchSwEventKind]uint64)}
 	if err := spec.LoadAndAssign(&s.objs, nil); err != nil {
 		return nil, wrapLoadError("load the BPF programs", err)

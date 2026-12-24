@@ -307,11 +307,15 @@ func TestRoundTrip(t *testing.T) {
 	runsAsOnly.Creds.Program = domain.Program{RunsAs: 1000}
 	runsAsOnly.Creds.ProgramPath, runsAsOnly.Creds.ProgramPathTruncated = "", false
 
+	onOverlay := execEvent("ls", "/bin/ls")
+	onOverlay.Exec.ExeLayer = domain.FileID{Dev: 11, Ino: 910}
+
 	tests := []struct {
 		name     string
 		ev       domain.Event
 		contains []string
 	}{
+		{name: "exec on an overlay", ev: onOverlay, contains: []string{exeWithOwner + `,"exe_layer":{"dev":11,"ino":910},"cgroup_id"`}},
 		{name: "exec", ev: execEvent("ls", "/bin/ls", "ls", "-l"), contains: []string{`"args":["ls","-l"]`}},
 		{name: "truncated exec", ev: truncated, contains: []string{`"filename_truncated":true`, `"args_truncated":true`}},
 		{name: "exec by the kernel itself", ev: helperExecEvent(), contains: []string{`"args":["x"],"helper":true}}`}},

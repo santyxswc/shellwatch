@@ -44,7 +44,7 @@
           "pattern": "\\S"
         },
         "executable": {
-          "description": "Absolute path of the program. It is turned into the identity of the file when the sensor starts; the file must belong to root and be writable by nobody else.",
+          "description": "Absolute path of the program. It is turned into the identity of the file when the sensor starts; the file must belong to root and be writable by nobody else. For a program in a container it is the path of the file in the layer of the image, on the machine.",
           "$ref": "#/$defs/path"
         },
         "descends_from": {

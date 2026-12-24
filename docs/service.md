@@ -49,17 +49,18 @@ The sensor reads names, paths and arguments that an attacker has chosen. A mista
 | | At the start | Once it is watching |
 | --- | --- | --- |
 | User | One that exists only while the service runs | The same |
-| Capabilities | `CAP_BPF`, `CAP_PERFMON`, `CAP_SYS_PTRACE` | None. On a kernel older than 6.1, `CAP_BPF` |
+| Capabilities | `CAP_BPF`, `CAP_PERFMON`, `CAP_SYS_PTRACE`, `CAP_DAC_READ_SEARCH` | None. On a kernel older than 6.1, `CAP_BPF` |
 | New privileges | Refused | Refused |
 | Network | None: a namespace of its own with nothing in it | The same |
 | Files | Read only, and no `/home` | The same |
 | Programs | It can execute none but itself | The same |
 | System calls | Those of an ordinary service, and `bpf` | The same |
 
-`systemd-analyze security shellwatch` gives it 1.1 of 10, where 10 is a service with no protection.
+`systemd-analyze security shellwatch` gives it 1.3 of 10, where 10 is a service with no protection.
 
 - **The sensor gives up its capabilities by itself**, in the service and outside it. With `sudo shellwatch run` it is still user 0 afterwards, so it can still do what the owner of the files of root can.
 - `CAP_SYS_PTRACE` is there to read the path of the programs that were already running. Without it the sensor works, and an alert about one of those has no path.
+- `CAP_DAC_READ_SEARCH` is there to find the files that the [exceptions](exceptions.md#programs-inside-containers) name in the layers of the containers, in directories that only root can enter. Without it those exceptions are left out, and the sensor says so.
 - If the sensor ends for any reason, a signal included, it is started again two seconds later. Only `systemctl stop` ends it.
 
 ## What it does not protect from
