@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -300,6 +301,9 @@ type attempt struct {
 	// container is the name of the container the technique runs in, if any.
 	container string
 	output    *os.File
+	// held is the end of the connection that the lab has. It stays open for
+	// as long as the technique runs: many relays end when it is closed.
+	held io.Closer
 }
 
 // start runs the script of a technique against host and port.
@@ -381,6 +385,11 @@ func (a *attempt) gaveUp() error {
 
 // end stops everything the technique started and returns what it printed.
 func (a *attempt) end() string {
+	if a.held != nil {
+		// A shell that left the process group of the script ends with its
+		// connection.
+		_ = a.held.Close()
+	}
 	if a.container != "" {
 		_ = exec.Command("docker", "rm", "--force", a.container).Run()
 	} else {
@@ -418,7 +427,8 @@ type wire struct {
 }
 
 // ask sends a command down the wire and reports whether the shell answered.
-// heard is what came back.
+// heard is what came back. The shell is not told to exit: it has to be there
+// while the sensor is given its time, and end stops it.
 func ask(w wire, builtin bool) (answered bool, heard []byte) {
 	command, want := question(builtin)
 	// Let the shell print whatever it prints when it starts.
@@ -433,7 +443,6 @@ func ask(w wire, builtin bool) (answered bool, heard []byte) {
 			break
 		}
 	}
-	_ = w.send([]byte("exit\n"))
 	return bytes.Contains(heard, []byte(want)), heard
 }
 
@@ -521,7 +530,7 @@ func (l *lab) meet(t *testing.T, tech *Technique) (port int, a *attempt, answere
 			_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(200 * time.Millisecond))
 			conn, err := ln.Accept()
 			if err == nil {
-				defer conn.Close()
+				a.held = conn
 				answered, heard = ask(overStream(conn), tech.Builtin)
 				return port, a, answered, heard, nil
 			}
@@ -538,9 +547,9 @@ func (l *lab) meet(t *testing.T, tech *Technique) (port int, a *attempt, answere
 		if err != nil {
 			return 0, nil, false, nil, fmt.Errorf("%w: %s: %v", errNoLoopback, network, err) //nolint:errorlint // one error is enough to wrap
 		}
-		defer pc.Close()
 		port = pc.LocalAddr().(*net.UDPAddr).Port
 		a = l.start(t, tech, host, port)
+		a.held = pc
 		for {
 			// The first datagram says where the shell is.
 			_ = pc.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
@@ -569,7 +578,7 @@ func (l *lab) meet(t *testing.T, tech *Technique) (port int, a *attempt, answere
 		for {
 			conn, err := net.DialTimeout(network, net.JoinHostPort(host, strconv.Itoa(port)), time.Second)
 			if err == nil {
-				defer conn.Close()
+				a.held = conn
 				answered, heard = ask(overStream(conn), tech.Builtin)
 				return port, a, answered, heard, nil
 			}
