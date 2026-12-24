@@ -25,6 +25,7 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/config"
 	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
 	"github.com/santyxswc/shellwatch/internal/adapters/ecs"
+	"github.com/santyxswc/shellwatch/internal/app"
 	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
@@ -77,6 +78,9 @@ func (f *fakeLive) GiveUpPrivileges() error {
 	return f.giveUp
 }
 
+func (f *fakeLive) Metrics() (app.SourceMetrics, error) {
+	return app.SourceMetrics{Lost: f.lost}, f.lostErr
+}
 func (f *fakeLive) Ask(q domain.Question) { f.asked = append(f.asked, q) }
 
 func (f *fakeLive) Next(context.Context) (domain.Event, error) {
@@ -1029,5 +1033,18 @@ func TestTheHelpNamesEveryKindOfEvent(t *testing.T) {
 	}
 	if known != len(named) {
 		t.Errorf("the help names %q, and there are %d kinds", named, known)
+	}
+}
+
+func TestTheMetricsOfARun(t *testing.T) {
+	code, stdout, stderr := invoke(testDeps(twoEvents()), "run", "-output", "ecs", "-metrics", "1h")
+	if code != exitOK || strings.Count(stdout, "\n") != 1 || !strings.Contains(stdout, `"events_by_kind":[{"kind":"exec","count":2}]`) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	for _, args := range [][]string{{"-metrics", "1h"}, {"-output", "jsonl", "-metrics", "1h"}, {"-output", "ecs", "-metrics", "1ms"}, {"-output", "ecs", "-metrics", "-1h"}} {
+		src := twoEvents()
+		if code, _, stderr := invoke(testDeps(src), append([]string{"run"}, args...)...); code != exitUsage || !strings.Contains(stderr, "-metrics needs") || len(src.calls) != 0 {
+			t.Errorf("%v: exit code = %d, stderr = %q", args, code, stderr)
+		}
 	}
 }

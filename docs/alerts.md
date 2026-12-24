@@ -57,6 +57,27 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.cgroup` | The control group of the process |
 | `shellwatch.lost` | How many events of each kind were lost |
 
+## How the sensor is doing
+
+With `-metrics 5m` a line comes every five minutes and one more at the end, with `event.kind` set to `metric` and `event.dataset` to `shellwatch.metrics`. It comes on a machine where nothing happens too. When it stops coming the sensor is gone, and that is worth an alert.
+
+Every number is counted from the start of the run, `agent.ephemeral_id`. A line that is lost takes nothing with it: the next one has it all.
+
+| Field of `shellwatch.metrics` | What it holds |
+| --- | --- |
+| `uptime_seconds` | How long it has been watching |
+| `events`, `events_by_kind` | What it has handled |
+| `events_lost`, `events_undecodable` | What did not reach it, and what it could not read. `shellwatch.lost` has the first by kind |
+| `alerts`, `incidents`, `signals` | The alerts written, the incidents they belong to, and the times that a rule fired |
+| `signals_excepted`, `exceptions` | The times that an exception silenced a rule, in all and for each one. One that never applies is worth removing |
+| `questions` | What it asked the kernel about who holds a file, what had no answer, and what did not fit in the queue |
+| `processes` | The processes that it knows and that have not ended |
+| `given_up` | What it stopped following to stay within its bounds. Above zero, it knows less than it should |
+| `cpu_seconds`, `max_memory_bytes` | The cost of the sensor outside the kernel |
+| `programs` | For each program in the kernel, the times that it was skipped, and how often it ran and for how long |
+
+The kernel counts the runs and the time only with `sysctl kernel.bpf_stats_enabled=1`, which has a cost of its own. Without it both are zero.
+
 ## The length of a line
 
 A line has less than 41 KiB. The journal of systemd breaks a line of 48 KiB in two, and neither half is JSON, so nothing that reads the journal would take the alert. Whoever is watched could bring that about with 64 processes one under the other and names full of control characters. When a line would be too long the farthest ancestors and the last relays are left out, and `shellwatch.lineage_left_out` and `shellwatch.relays_left_out` say how many. Of the path of a program only the last 512 bytes are written, after `.../`. A program that carries the lines somewhere else has to accept that length.

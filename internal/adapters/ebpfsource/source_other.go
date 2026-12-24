@@ -11,6 +11,7 @@ package ebpfsource
 import (
 	"context"
 
+	"github.com/santyxswc/shellwatch/internal/app"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -31,6 +32,11 @@ func Open(Options) (*Source, error) {
 // Next always fails with ErrUnsupported on this platform.
 func (*Source) Next(context.Context) (domain.Event, error) {
 	return domain.Event{}, ErrUnsupported
+}
+
+// Metrics always fails with ErrUnsupported on this platform.
+func (*Source) Metrics() (app.SourceMetrics, error) {
+	return app.SourceMetrics{}, ErrUnsupported
 }
 
 // GiveUpPrivileges always fails with ErrUnsupported on this platform.

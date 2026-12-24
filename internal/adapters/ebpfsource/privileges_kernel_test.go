@@ -113,6 +113,9 @@ func useWithoutPrivileges(mode string) {
 	if err := stillSees(src, mode == withPtrace); err != nil {
 		fail("%v", err)
 	}
+	if m, err := src.Metrics(); err != nil || len(m.Programs) != 20 {
+		fail("the metrics have %d programs, err = %v", len(m.Programs), err)
+	}
 	if _, err := src.Lost(); err != nil {
 		fail("Lost: %v", err)
 	}
