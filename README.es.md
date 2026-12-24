@@ -182,7 +182,7 @@ El otro lado también se mide. Una [suite benigna](docs/benign.md) de 21 escenar
 | Programa no confiable | Cuando la ejecución de un programa vuelve root a un proceso, o le da una capacidad que lleva a serlo: si el programa, o su directorio, es de alguien que no es root, o si cualquiera puede escribir ahí | **detecta** (P4) |
 | Auxiliar inesperado | Para cada programa que el kernel arranca por su cuenta: si es uno de los que tenía configurados, y si solo root controla el archivo | **detecta** (P5) |
 
-Junto a las detecciones: la [matriz de evasión](docs/evasion.md), que crece con cada una; una [comparación con Falco, Tetragon y Tracee](docs/comparison.md) sobre el mismo conjunto de ataques; y el costo medido por evento.
+Junto a las detecciones: la [matriz de evasión](docs/evasion.md), que crece con cada una; una [comparación con Falco, Tetragon y Tracee](docs/comparison.md) sobre el mismo conjunto de ataques; y [lo que cuesta](docs/performance.md): unos 50 µs por cada programa que arranca, y alrededor de un 1 % más de tiempo al compilar C.
 
 ## Limitaciones hoy
 

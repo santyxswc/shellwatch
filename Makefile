@@ -28,7 +28,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -87,6 +87,12 @@ TOOL ?= falco
 CONFIG ?= default
 COMPARE_DIR := $(CURDIR)/bin/cmp
 COMPARE_RESULTS := $(COMPARE_DIR)/results
+
+## bench: what the sensor costs, in a VM of KERNEL with BENCH_CPUS processors. Leave the computer alone meanwhile.
+BENCH_CPUS ?= 2
+bench: build $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	CGO_ENABLED=0 go build -o bin/bench ./test/bench
+	$(VIMTO) -sudo -smp cpus=$(BENCH_CPUS) -kernel $(KERNEL_IMAGE) exec -- bin/bench $(BENCH_FLAGS)
 
 ## compare: the corpus and the benign suite next to another tool in a VM, e.g.
 ## make compare TOOL=falco CONFIG=closest KERNEL=6.12; TOOL is falco, tetragon, tracee or shellwatch.

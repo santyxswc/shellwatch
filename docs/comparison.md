@@ -32,6 +32,18 @@ With every shell inside a container, where 55 of the 56 techniques work:
 
 With the shells on the machine itself, where 51 work: shellwatch 45, Falco 1, Falco with all rules 50, Tracee 38. The rule of Falco about shells on a connection is for containers only.
 
+It was run once more on the servers of GitHub, on kernel 7.0.0 of Azure, where one more technique works in a container and four more on the machine. The order is the same, and shellwatch misses the same six:
+
+| | Techniques in a container, of 56 | Ordinary scenarios in a container, of 20 | Techniques on the machine, of 55 | Ordinary scenarios on the machine, of 18 |
+| --- | --- | --- | --- | --- |
+| shellwatch | 50 | 9 | 49 | 9 |
+| Falco | 43 | 1 | 1 | 0 |
+| Falco, all rules | 55 | 18 | 54 | 16 |
+| Tracee | 42 | 9 | 41 | 9 |
+| Tetragon | 0, all recorded | 0, all recorded | 0, all recorded | 0, all recorded |
+
+Tetragon with the example policies is not in that table: both of its runs stopped reporting partway through the ordinary scenarios, and why was not looked into.
+
 What it comes to:
 
 - **Falco as it ships is the quietest.** It gave one alert in ordinary use, and shellwatch gave eight before anybody wrote an exception. Seven of those eight are about ssh.
