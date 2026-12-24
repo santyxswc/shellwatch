@@ -1,0 +1,12 @@
+# @file falco-closest.options
+# @brief Settings the "closest" configuration of the comparison passes to Falco 0.45.2 with -o, one per line.
+# @author Santiago Caicedo
+#
+# Besides these, that configuration loads falco_rules.yaml (5.2.0, as shipped), falco-incubating_rules.yaml and
+# falco-sandbox_rules.yaml of the same commit of https://github.com/falcosecurity/rules, unmodified, and
+# falco-closest.rules.yaml.
+
+# Every rule of those files, also the ones they leave disabled.
+rules[].enable.rule=*
+# An event is reported by every rule it matches and not only by the first, so no rule hides another.
+rule_matching=all

@@ -1,0 +1,58 @@
+# @file compare.yml
+# @brief Runs the corpus and the benign suite next to other sensors on the kernel of the runner. Only on request.
+# @author Santiago Caicedo
+name: Comparison
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Programs the techniques and the scenarios use that the runner image may
+  # not bring. One whose program is missing is reported as not run.
+  LAB_PACKAGES: >-
+    ansible-core gawk gdb inetutils-telnet ncat netcat-openbsd openssh-server
+    php-cli rsync ruby socat tmux zsh
+
+jobs:
+  compare:
+    name: ${{ matrix.tool }} (${{ matrix.config }}, ${{ matrix.image && 'container' || 'host' }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [shellwatch, falco, tetragon, tracee]
+        config: [default, closest]
+        image: ["", shellwatch-corpus]
+        exclude:
+          # These two have one configuration.
+          - {tool: shellwatch, config: closest}
+          - {tool: tracee, config: closest}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install the programs the cases use
+        run: |
+          read -r -a packages <<< "${LAB_PACKAGES}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Build the image with the programs the techniques use
+        run: make lab-image
+      - name: Download the tools
+        run: test/corpus/compare/fetch.sh
+      - name: Run the comparison
+        env:
+          TOOL: ${{ matrix.tool }}
+          CONFIG: ${{ matrix.config }}
+          IMAGE: ${{ matrix.image }}
+        run: make compare-host-root TOOL="${TOOL}" CONFIG="${CONFIG}" LAB_IMAGE="${IMAGE}"
+      - name: Show the results
+        if: always()
+        run: cat bin/cmp/results/*.md >> "${GITHUB_STEP_SUMMARY}"
