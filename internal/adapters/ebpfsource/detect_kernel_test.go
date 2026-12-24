@@ -134,9 +134,9 @@ func listening(t *testing.T) *os.File {
 
 // bound returns a UDP socket with a port and no remote end, as a file, and its
 // port.
-func bound(t *testing.T) (*os.File, uint16) {
+func bound(t *testing.T, ip net.IP) (*os.File, uint16) {
 	t.Helper()
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -320,7 +320,7 @@ func TestSocketsThatCarryNoCommandsRaiseNothing(t *testing.T) {
 
 func TestDatagramSocketWithoutARemoteEndIsStillASignal(t *testing.T) {
 	requireKernel(t)
-	sock, port := bound(t)
+	sock, port := bound(t, net.IPv4zero)
 	w := watch(t)
 
 	cmd := exec.Command(program(t, "true"))
@@ -335,6 +335,21 @@ func TestDatagramSocketWithoutARemoteEndIsStillASignal(t *testing.T) {
 	want := "standard input is a UDP socket bound to port " + strconv.Itoa(int(port)) + " and not connected"
 	if len(a.Reasons) != 1 || a.Reasons[0] != want {
 		t.Errorf("reasons = %q, want %q", a.Reasons, want)
+	}
+}
+
+func TestDatagramSocketThatOnlyReachesThisMachineRaisesNothing(t *testing.T) {
+	requireKernel(t)
+	sock, _ := bound(t, net.IPv4(127, 0, 0, 1))
+	w := watch(t)
+
+	cmd := exec.Command(program(t, "true"))
+	cmd.Stdin = sock
+	pid := run(t, cmd)
+	w.untilExit(pid)
+
+	if got := w.about(pid); len(got) != 0 {
+		t.Errorf("%d alert(s), want none: %+v", len(got), got)
 	}
 }
 

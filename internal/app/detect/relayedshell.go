@@ -101,8 +101,10 @@ var syntaxes = map[string]syntax{
 	"perl": {program: "eE", value: "I", attached: "MmixFCdDV"},
 	"ruby": {program: "e", value: "CEIr", attached: "FiKTWx"},
 	// php -S serves pages and -F and -f name a file: none reads a program
-	// from standard input.
-	"php":    {program: "rBREfFS", value: "cdzt"},
+	// from standard input. With -i, -v, -m and -h it says something about
+	// itself and ends, and with -l, -s and -w it shows the program it is given
+	// and does not run it.
+	"php":    {program: "rBREfFSivmhlsw", value: "cdzt"},
 	"node":   nodeSyntax,
 	"nodejs": nodeSyntax,
 	"lua":    {program: "e", value: "l"},

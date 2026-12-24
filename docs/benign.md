@@ -31,7 +31,7 @@ This table is written from the headers of the scripts; a test fails when the two
 | [`ansible-command`](../test/corpus/benign/ansible-command.sh) | A command run with ansible on another machine, which it reaches over ssh. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
 | [`curl-pipe-sh`](../test/corpus/benign/curl-pipe-sh.sh) | An installer downloaded with curl and piped into sh, with what it prints kept by tee. | nothing | nothing |
 | [`docker-build`](../test/corpus/benign/docker-build.sh) | An image built with docker, with a step that runs a command in a container. | nothing | nothing |
-| [`docker-exec`](../test/corpus/benign/docker-exec.sh) | A container started with docker and commands run inside it, with a pipe and with a terminal. | nothing | nothing |
+| [`docker-exec`](../test/corpus/benign/docker-exec.sh) | A container started with docker and commands run inside it, with a pipe and with a terminal, also on a network with names. | nothing | nothing |
 | [`git-clone-http`](../test/corpus/benign/git-clone-http.sh) | A repository cloned with git over HTTP, then built and tested, as a CI job does. | nothing | nothing |
 | [`git-over-ssh`](../test/corpus/benign/git-over-ssh.sh) | A repository cloned with git over ssh. | `sshd-session`, `sshd-auth`, below `sshd` | nothing |
 | [`inetd-echo`](../test/corpus/benign/inetd-echo.sh) | An echo service started on each accepted connection with the connection as its input and output, the way inetd and systemd socket activation do. | `cat`, below `systemd-socket-activate` | nothing |
