@@ -1,0 +1,12 @@
+# @file tracee.events
+# @brief The events the comparison asks of Tracee 0.24.1, one per line, in both of its configurations.
+# @author Santiago Caicedo
+#
+# These are the arguments the official image runs with when given none:
+# https://github.com/aquasecurity/tracee/blob/v0.24.1/builder/entrypoint.sh
+# "signatures" is every signature Tracee ships, so there is nothing more to switch on: the "closest"
+# configuration is the same as the default one. Left out of those arguments: the metrics server.
+
+signatures
+container_create
+container_remove

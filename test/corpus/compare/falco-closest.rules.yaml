@@ -1,0 +1,18 @@
+# @file falco-closest.rules.yaml
+# @brief The one change the "closest" configuration of the comparison makes to a rule of Falco.
+# @author Santiago Caicedo
+#
+# Rule: "Redirect STDOUT/STDIN to Network Connection in Container", from falco_rules.yaml 5.2.0,
+# https://github.com/falcosecurity/rules/blob/falco-rules-5.2.0/rules/falco_rules.yaml
+#
+# Changed: the term "and container" is taken out of its condition, so that the rule also looks at processes of
+# the machine itself. Nothing else differs. The name stays, so that it can be traced to the rule it is.
+
+- rule: Redirect STDOUT/STDIN to Network Connection in Container
+  condition: >
+    dup
+    and evt.rawres in (0, 1, 2)
+    and fd.type in ("ipv4", "ipv6")
+    and not user_known_stand_streams_redirect_activities
+  override:
+    condition: replace

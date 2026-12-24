@@ -90,6 +90,12 @@ type lab struct {
 	dir string
 	// home is the home directory the techniques are given.
 	home string
+	// host4 and host6, when given, are the addresses the two ends of a
+	// technique use in place of the loopback ones.
+	host4, host6 string
+	// started, when given, is told the process of every technique that is
+	// started.
+	started func(pid int)
 
 	mu     sync.Mutex
 	table  *proctable.Table
@@ -126,17 +132,11 @@ func requireKernel(t *testing.T) {
 	t.Skip("needs root on a kernel with BTF; run `make lab`")
 }
 
-// open starts the sensor, with the given options for its engine, and writes
-// the scripts out, each under its path.
-func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
+// prepare returns a lab with nothing watching yet, and writes the scripts out,
+// each under its path.
+func prepare(t *testing.T, scripts map[string][]byte) *lab {
 	t.Helper()
-	l := &lab{
-		image:    os.Getenv(imageEnv),
-		table:    proctable.New(proctable.Options{}),
-		exited:   make(map[uint32]bool),
-		programs: make(map[string]string),
-	}
-	l.engine = detect.New(l.table, opts)
+	l := &lab{image: os.Getenv(imageEnv)}
 
 	// Not the directory of the test, which only root can enter: a container
 	// runtime mounts this one.
@@ -158,6 +158,17 @@ func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 			t.Fatal(err)
 		}
 	}
+	return l
+}
+
+// open starts the sensor, with the given options for its engine, and writes
+// the scripts out, each under its path.
+func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
+	t.Helper()
+	l := prepare(t, scripts)
+	l.table = proctable.New(proctable.Options{})
+	l.exited, l.programs = make(map[uint32]bool), make(map[string]string)
+	l.engine = detect.New(l.table, opts)
 
 	src, err := ebpfsource.Open(ebpfsource.Options{})
 	if err != nil {
@@ -292,6 +303,9 @@ func (l *lab) start(t *testing.T, tech *Technique, host string, port int) *attem
 	a.cmd.Stdout, a.cmd.Stderr = output, output
 	if err := a.cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", tech.Name, err)
+	}
+	if l.started != nil {
+		l.started(a.cmd.Process.Pid)
 	}
 	go func() {
 		_ = a.cmd.Wait()
@@ -439,12 +453,25 @@ func loopback(m Mode) (network, host string) {
 	}
 }
 
+// address returns the network and the address the two ends of a technique use:
+// the loopback ones, unless the lab was given others.
+func (l *lab) address(m Mode) (network, host string) {
+	network, host = loopback(m)
+	switch {
+	case m == ReverseTCP6 && l.host6 != "":
+		host = l.host6
+	case m != ReverseTCP6 && l.host4 != "":
+		host = l.host4
+	}
+	return network, host
+}
+
 // meet plays the other end of a technique: it waits for the shell, or goes to
 // it, asks it a question and reports whether it answered. port is the one the
 // technique used.
 func (l *lab) meet(t *testing.T, tech *Technique) (port int, a *attempt, answered bool, heard []byte, err error) {
 	t.Helper()
-	network, host := loopback(tech.Mode)
+	network, host := l.address(tech.Mode)
 	deadline := time.Now().Add(arrival)
 
 	switch tech.Mode {

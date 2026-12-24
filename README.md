@@ -182,7 +182,7 @@ The other side is measured too. A [benign suite](docs/benign.md) of 20 scenarios
 | Untrusted program | When the execution of a program makes a process root, or gives it a capability that leads there: does the program, or its directory, belong to somebody other than root, or can anybody write there | **detects** (P4) |
 | Unexpected helper | For every program that the kernel starts by itself: is it one that it was set up to start, and does only root control the file | **detects** (P5) |
 
-Alongside the detections: the [evasion matrix](docs/evasion.md), which grows with each of them; a comparison with Falco, Tetragon and Tracee on the same set of attacks; and the measured cost per event.
+Alongside the detections: the [evasion matrix](docs/evasion.md), which grows with each of them; a [comparison with Falco, Tetragon and Tracee](docs/comparison.md) on the same set of attacks; and the measured cost per event.
 
 ## Limitations today
 

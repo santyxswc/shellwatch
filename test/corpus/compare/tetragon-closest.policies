@@ -1,0 +1,13 @@
+# @file tetragon-closest.policies
+# @brief The policies the "closest" configuration of the comparison loads into Tetragon 1.8.0, one per line.
+# @author Santiago Caicedo
+#
+# Each is an example of the Tetragon repository, unmodified:
+# https://github.com/cilium/tetragon/tree/v1.8.0/examples/tracingpolicy
+# fetch.sh downloads them and checks their SHA-256 sums. Tetragon ships with no policy and has no policy about
+# reverse shells; these are its examples about sockets. Executions are reported without any policy.
+
+tcp-connect
+tcp-accept
+tcp-listen
+security-socket-connect

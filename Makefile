@@ -28,7 +28,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -81,6 +81,43 @@ test-service: packages
 ## lab: the attack corpus and the benign suite against the sensor in a VM, e.g. make lab KERNEL=5.15
 lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
 	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m -run '$(LAB_TESTS)' ./test/corpus/
+
+# The comparison with other tools: which one, in which of its two configurations, and where the results go.
+TOOL ?= falco
+CONFIG ?= default
+COMPARE_DIR := $(CURDIR)/bin/cmp
+COMPARE_RESULTS := $(COMPARE_DIR)/results
+
+## compare: the corpus and the benign suite next to another tool in a VM, e.g.
+## make compare TOOL=falco CONFIG=closest KERNEL=6.12; TOOL is falco, tetragon, tracee or shellwatch.
+## test/corpus/compare/fetch.sh downloads the tools first. Never run these tools outside a throwaway machine.
+compare: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	mkdir -p "$(COMPARE_RESULTS)"
+	CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_COMPARE=$(TOOL) SHELLWATCH_COMPARE_CONFIG=$(CONFIG) \
+		SHELLWATCH_COMPARE_DIR="$(COMPARE_DIR)" SHELLWATCH_COMPARE_REPORT="$(COMPARE_RESULTS)/$(TOOL)-$(CONFIG)-$(KERNEL)" \
+		$(VIMTO) -memory 2G -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 45m -run '^TestCompare$$' ./test/corpus/
+
+## compare-container: the same with every technique inside a container, with an engine started in the VM;
+## the image of `make lab-image` must exist
+compare-container: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	mkdir -p "$(COMPARE_RESULTS)"
+	docker save $(LAB_IMAGE_NAME) -o "$(COMPARE_DIR)/lab-image.tar"
+	CGO_ENABLED=0 go test -c -o bin/corpus.test ./test/corpus/
+	SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_COMPARE=$(TOOL) SHELLWATCH_COMPARE_CONFIG=$(CONFIG) \
+		SHELLWATCH_COMPARE_DIR="$(COMPARE_DIR)" SHELLWATCH_COMPARE_REPORT="$(COMPARE_RESULTS)/$(TOOL)-$(CONFIG)-$(KERNEL)-container" \
+		$(VIMTO) -sudo -memory 5G -kernel $(KERNEL_IMAGE) exec -- sh "$(CURDIR)/test/corpus/compare/container.sh" \
+		"$(COMPARE_DIR)/lab-image.tar" $(LAB_IMAGE_NAME) "$(CURDIR)/bin/corpus.test"
+
+## compare-host-root: the same on the running kernel, with sudo (only for CI runners); LAB_IMAGE=name runs
+## every technique inside a container of that image
+compare-host-root:
+	@[ "$(CI)" = true ] || { echo "this loads other sensors into the running kernel; it runs only in CI" >&2; exit 1; }
+	mkdir -p "$(COMPARE_RESULTS)"
+	CGO_ENABLED=0 go test -c -o bin/corpus.test ./test/corpus/
+	cd test/corpus && sudo SHELLWATCH_KERNEL_TESTS=1 SHELLWATCH_LAB_IMAGE=$(LAB_IMAGE) \
+		SHELLWATCH_COMPARE=$(TOOL) SHELLWATCH_COMPARE_CONFIG=$(CONFIG) SHELLWATCH_COMPARE_DIR="$(COMPARE_DIR)" \
+		SHELLWATCH_COMPARE_REPORT="$(COMPARE_RESULTS)/$(TOOL)-$(CONFIG)-host" \
+		"$(CURDIR)/bin/corpus.test" -test.v -test.count=1 -test.timeout 45m -test.run '^TestCompare$$'
 
 ## lab-image: the container image with the programs the techniques use
 lab-image:
