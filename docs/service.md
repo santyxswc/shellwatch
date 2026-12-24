@@ -3,7 +3,7 @@
 A release has a Debian and an RPM package:
 
 ```console
-$ sudo apt install ./shellwatch_v0.7.0_linux_amd64.deb    # or: sudo dnf install ./shellwatch_v0.7.0_linux_amd64.rpm
+$ sudo apt install ./shellwatch_v0.8.0_linux_amd64.deb    # or: sudo dnf install ./shellwatch_v0.8.0_linux_amd64.rpm
 $ sudoedit /etc/shellwatch/exceptions.yaml
 $ sudo systemctl enable --now shellwatch
 ```
