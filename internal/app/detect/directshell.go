@@ -32,13 +32,18 @@ const (
 // same socket can connect it a moment after this one was looked at, and a
 // datagram socket receives from anyone once it is bound.
 //
+// A datagram socket on a loopback address with no remote end does not count: it
+// cannot reach another machine. Docker has one for every container on a network
+// with names, to answer their DNS queries, and Docker is also who holds the
+// pipes of docker exec.
+//
 // A listening socket does not count. Nothing is read from it, and a server
 // that inherits the socket it accepts on as descriptor 0 is the old and common
 // convention of inetd and FastCGI. A socket of the machine itself (AF_UNIX)
 // does not count either: the standard output of most services is one, to the
 // journal.
 func conduit(d domain.Descriptor) bool {
-	return d.Type() == domain.FileSocket && d.Sock.Internet() && !d.Sock.Listening()
+	return d.Type() == domain.FileSocket && d.Sock.Internet() && !d.Sock.Listening() && !d.Sock.LocalOnly()
 }
 
 // finding is what a rule saw about one process at one instant.

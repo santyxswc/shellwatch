@@ -81,6 +81,7 @@ func TestOnlyInternetSocketsThatDoNotListenAreConduits(t *testing.T) {
 		{"IPv6", sockFD(v6), true},
 		{"unconnected TCP", sockFD(domain.Socket{Family: domain.AFInet, Type: domain.SockStream, Protocol: protoTCP, State: 7}), true},
 		{"bound UDP", sockFD(domain.Socket{Family: domain.AFInet, Type: domain.SockDgram, Protocol: protoUDP, State: 7, Local: localEnd}), true},
+		{"UDP on a loopback address", sockFD(domain.Socket{Family: domain.AFInet, Type: domain.SockDgram, Protocol: protoUDP, State: 7, Local: netip.MustParseAddrPort("127.0.0.11:40299")}), false},
 		{"listening", listenFD(), false},
 		{"AF_UNIX", unixFD(), false},
 		{"netlink", sockFD(domain.Socket{Family: domain.AFNetlink, Type: domain.SockDgram}), false},

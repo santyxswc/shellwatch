@@ -191,3 +191,11 @@ func (s Socket) Listening() bool {
 func (s Socket) Connected() bool {
 	return s.Remote.IsValid() && s.Remote.Port() != 0
 }
+
+// LocalOnly reports whether the socket can only talk to
+// this machine: it receives datagrams on a loopback address and has no remote
+// end. The kernel does not let anything from outside reach such an address, nor
+// send from it to another machine.
+func (s Socket) LocalOnly() bool {
+	return s.Type == SockDgram && !s.Connected() && s.Local.Addr().Unmap().IsLoopback()
+}
