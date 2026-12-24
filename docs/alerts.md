@@ -18,7 +18,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `@timestamp` | When the kernel saw it |
 | `event.kind` | `alert`, or `event` for a loss |
 | `event.dataset` | `shellwatch.alert` or `shellwatch.loss` |
-| `event.action` | `incident-opened`, `incident-escalated` or `events-lost` |
+| `event.action` | `incident-opened`, `incident-escalated`, `incident-repeated` or `events-lost` |
 | `event.category`, `event.type` | `intrusion_detection` and `process`, and `info`. A loss has none |
 | `event.severity` | 21 for low, 47 for medium, 73 for high and 99 for critical: the highest of the incident so far, not only of this rule. A loss has 47 |
 | `event.reason`, `message` | What was seen, in words |
@@ -41,7 +41,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | Field | What it holds |
 | --- | --- |
 | `shellwatch.severity` | `low`, `medium`, `high` or `critical`: the highest of the incident so far |
-| `shellwatch.incident.*` | The number of the incident in this run, `opened` or `escalated`, every rule it has tripped, how many signals it has, and the process it started with |
+| `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated` or `repeated`, every rule it has tripped, how many signals it has, and the process it started with. `times` is how many alerts have said exactly the same, this one included |
 | `shellwatch.reasons` | The parts of `event.reason` |
 | `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine |
 | `shellwatch.lineage_left_out` | How many of the farthest ancestors are not in `shellwatch.lineage`, so that the line stays short. See below |
@@ -57,6 +57,19 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.cgroup` | The control group of the process |
 | `shellwatch.lost` | How many events of each kind were lost |
 
+## The same alert again
+
+A health check that trips a rule does so every few seconds, and hundreds of equal alerts bury the one that matters. So an alert that says exactly what others said is written three times. After that only the tenth, the hundredth, the thousandth and so on are, with `repeated` as the change and the count in `times`.
+
+It is made so that nobody can hide in it:
+
+- **An alert of high or critical severity is always written.**
+- **Equal means equal in everything the sensor knows**: the rule and its reasons, the file that runs, its arguments and its user, every program it descends from, the arguments of the one that started it, the control group, and the address and port it is connected to. Another argument or another address is another alert.
+- An alert with something unknown or cut is always written.
+- What was not written is in `alerts_repeated`. If a held back incident gets worse, that is written.
+
+To silence something for good, write an [exception](exceptions.md).
+
 ## How the sensor is doing
 
 With `-metrics 5m` a line comes every five minutes and one more at the end, with `event.kind` set to `metric` and `event.dataset` to `shellwatch.metrics`. It comes on a machine where nothing happens too. When it stops coming the sensor is gone, and that is worth an alert.
@@ -69,6 +82,7 @@ Every number is counted from the start of the run, `agent.ephemeral_id`. A line 
 | `events`, `events_by_kind` | What it has handled |
 | `events_lost`, `events_undecodable` | What did not reach it, and what it could not read. `shellwatch.lost` has the first by kind |
 | `alerts`, `incidents`, `signals` | The alerts written, the incidents they belong to, and the times that a rule fired |
+| `alerts_repeated` | The alerts that were not written because they repeated one |
 | `signals_excepted`, `exceptions` | The times that an exception silenced a rule, in all and for each one. One that never applies is worth removing |
 | `questions` | What it asked the kernel about who holds a file, what had no answer, and what did not fit in the queue |
 | `processes` | The processes that it knows and that have not ended |

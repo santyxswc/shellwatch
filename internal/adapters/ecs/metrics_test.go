@@ -29,7 +29,7 @@ func sensorState() app.Metrics {
 			Lost: map[domain.Kind]uint64{domain.KindFork: 3}, Undecodable: 21, Unasked: 22,
 			Programs: []app.ProgramCost{{Name: "sw_exec", Runs: 31, Time: 32 * time.Microsecond, Skipped: 33}},
 		},
-		Detect:    detect.Stats{Signals: 41, Alerts: 42, Excepted: 43, Opened: 44, Evicted: 45, Asked: 46, Unanswered: 47, Unwatched: 48},
+		Detect:    detect.Stats{Signals: 41, Alerts: 42, Repeated: 54, Excepted: 43, Opened: 44, Evicted: 45, Asked: 46, Unanswered: 47, Unwatched: 48},
 		Table:     proctable.Stats{Evicted: 51},
 		Processes: 52, Exceptions: []detect.Hit{{ID: "sshd", Count: 53}},
 		CPU: 1500 * time.Millisecond, MaxMemory: 4096,
@@ -44,7 +44,7 @@ func TestTheMetrics(t *testing.T) {
 	expect(t, decode(t, out.Bytes()), map[string]string{
 		"event.kind": `"metric"`, "event.dataset": `"shellwatch.metrics"`, "event.severity": "null", "rule": "null", "process": "null",
 		"shellwatch.lost": `[{"count":3,"kind":"fork"}]`,
-		"shellwatch.metrics": `{"alerts":42,"cpu_seconds":1.5,"events":12,"events_by_kind":[{"count":7,"kind":"exec"},{"count":5,"kind":"exit"}],` +
+		"shellwatch.metrics": `{"alerts":42,"alerts_repeated":54,"cpu_seconds":1.5,"events":12,"events_by_kind":[{"count":7,"kind":"exec"},{"count":5,"kind":"exit"}],` +
 			`"events_lost":3,"events_undecodable":21,"exceptions":[{"count":53,"id":"sshd"}],"given_up":{"incidents":45,"processes":51,"suspects":48},` +
 			`"incidents":44,"max_memory_bytes":4096,"processes":52,"programs":[{"name":"sw_exec","runs":31,"skipped":33,"time_ns":32000}],` +
 			`"questions":{"asked":46,"dropped":22,"unanswered":47},"signals":41,"signals_excepted":43,"uptime_seconds":90}`,

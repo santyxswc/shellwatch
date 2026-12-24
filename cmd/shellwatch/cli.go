@@ -302,6 +302,9 @@ func totals(engine *detect.Engine) string {
 	}
 	s := engine.Stats()
 	out := fmt.Sprintf(", %d alert(s) in %d incident(s)", s.Alerts, s.Opened)
+	if s.Repeated > 0 {
+		out += fmt.Sprintf(", %d more that only repeated one", s.Repeated)
+	}
 	if s.Excepted > 0 {
 		out += fmt.Sprintf(", %d signal(s) covered by an exception", s.Excepted)
 	}

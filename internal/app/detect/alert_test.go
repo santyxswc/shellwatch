@@ -42,7 +42,8 @@ func TestChangesHaveNames(t *testing.T) {
 		{0, "unknown"},
 		{Opened, "opened"},
 		{Escalated, "escalated"},
-		{Escalated + 1, "unknown"},
+		{Repeated, "repeated"},
+		{Repeated + 1, "unknown"},
 		{255, "unknown"},
 	}
 	for _, tt := range tests {

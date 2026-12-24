@@ -153,6 +153,9 @@ const (
 	// Escalated is an incident that became more severe or tripped another
 	// rule.
 	Escalated
+	// Repeated is an incident that says exactly what many before it said. Those
+	// in between were counted and not written.
+	Repeated
 )
 
 // String returns the name of the change.
@@ -162,6 +165,8 @@ func (c Change) String() string {
 		return "opened"
 	case Escalated:
 		return "escalated"
+	case Repeated:
+		return "repeated"
 	default:
 		return "unknown"
 	}
@@ -259,4 +264,7 @@ type Alert struct {
 	// times a rule has fired in the incident, this one included.
 	Root    domain.ProcKey
 	Signals uint64
+	// Times is how many alerts have said exactly this, this one included. It is
+	// zero for an alert that is written every time.
+	Times uint64
 }

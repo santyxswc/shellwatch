@@ -56,6 +56,9 @@ func (c *Writer) Alert(a detect.Alert) error {
 		b.WriteString(ancestry(names, a.Complete))
 	}
 	b.WriteString(container(a.Container))
+	if a.Times > 1 {
+		fmt.Fprintf(&b, " times=%d", a.Times)
+	}
 	fmt.Fprintf(&b, " why=%s\n", quoteAll(a.Reasons))
 	_, err := c.w.Write([]byte(b.String()))
 	return err
