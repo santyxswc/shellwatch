@@ -8,6 +8,7 @@
 package detect
 
 import (
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -155,6 +156,56 @@ func TestAShellRelayedByOneProcessRaisesAnAlert(t *testing.T) {
 	s.check(t, Stats{Signals: 1, Alerts: 1, Opened: 1, Asked: 2}, 1)
 	if _, member := s.engine.members[relayKey]; member || len(s.engine.members) != 1 {
 		t.Errorf("members = %v, want the shell only", s.engine.members)
+	}
+}
+
+// unconnected returns what a relay of both pipes holds before it connects.
+func unconnected(k domain.ProcKey) []domain.Holding {
+	list := relayHeld(k)
+	list[2].Sock.Remote, list[2].Sock.Local = netip.AddrPort{}, netip.AddrPort{}
+	list[2].Sock.State = 7 // TCP_CLOSE
+	return list
+}
+
+func TestARelaySeenBeforeItConnectsIsLookedAtAgainUntilItsRemoteEndIsKnown(t *testing.T) {
+	s := newSensor(Options{})
+	s.none(t, relayEv())
+	look := func(now uint64, held []domain.Holding) []Alert {
+		t.Helper()
+		s.asks(t, aboutPipes())
+		s.none(t, answer(now, aboutPipes(), pipeHolders(relayKey, relayKey)...))
+		s.asks(t, aboutProcs(relayKey))
+		return s.apply(answer(now, aboutProcs(relayKey), held...))
+	}
+	s.none(t, shellEv(start, shKey))
+	got := look(start, unconnected(relayKey))
+	if len(got) != 1 || got[0].Change != Opened || got[0].Peer.IsValid() {
+		t.Fatalf("alerts = %+v, want one that opens an incident without a remote end", got)
+	}
+
+	// Still not connected: nothing new, and one more look is due.
+	now := start + firstGaps[0]
+	s.asks(t, later(now))
+	s.none(t, calledBack(now))
+	if got := look(now, unconnected(relayKey)); len(got) != 0 {
+		t.Fatalf("alerts = %+v, want none", got)
+	}
+
+	now += firstGaps[1]
+	s.asks(t, later(now))
+	s.none(t, calledBack(now))
+	got = look(now, relayHeld(relayKey))
+	if len(got) != 1 || got[0].Change != Located || got[0].Peer != remoteEnd || got[0].Incident != 1 {
+		t.Fatalf("alerts = %+v, want one that locates incident 1", got)
+	}
+
+	// Known now: it goes to the steady pace, and losing the connection is not
+	// news.
+	s.asks(t, later(steady(now)))
+	now = steady(now)
+	s.none(t, calledBack(now))
+	if got := look(now, unconnected(relayKey)); len(got) != 0 {
+		t.Errorf("alerts = %+v, want none", got)
 	}
 }
 

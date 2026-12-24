@@ -156,6 +156,9 @@ const (
 	// Repeated is an incident that says exactly what many before it said. Those
 	// in between were counted and not written.
 	Repeated
+	// Located is an incident that was opened before the connection behind it
+	// had a remote end, and whose remote end is known now.
+	Located
 )
 
 // String returns the name of the change.
@@ -167,6 +170,8 @@ func (c Change) String() string {
 		return "escalated"
 	case Repeated:
 		return "repeated"
+	case Located:
+		return "located"
 	default:
 		return "unknown"
 	}

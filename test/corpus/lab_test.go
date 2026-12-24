@@ -625,7 +625,7 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 		res.why = strings.Join(mine[0].Reasons, "; ")
 	}
 	if want := tech.Expected(); res.measured != want {
-		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v", res.measured, want, mine)
+		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v\nevery alert since it started: %+v", res.measured, want, mine, l.since(mark))
 	}
 	if tech.Alert && !slices.ContainsFunc(mine, func(alert detect.Alert) bool { return string(alert.Rule) == tech.Rule }) {
 		t.Errorf("no alert of this technique was raised by %s, the detection it names\nalerts: %+v", tech.Rule, mine)

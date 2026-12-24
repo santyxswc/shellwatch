@@ -18,7 +18,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `@timestamp` | When the kernel saw it |
 | `event.kind` | `alert`, or `event` for a loss |
 | `event.dataset` | `shellwatch.alert` or `shellwatch.loss` |
-| `event.action` | `incident-opened`, `incident-escalated`, `incident-repeated` or `events-lost` |
+| `event.action` | `incident-opened`, `incident-escalated`, `incident-located`, `incident-repeated` or `events-lost` |
 | `event.category`, `event.type` | `intrusion_detection` and `process`, and `info`. A loss has none |
 | `event.severity` | 21 for low, 47 for medium, 73 for high and 99 for critical: the highest of the incident so far, not only of this rule. A loss has 47 |
 | `event.reason`, `message` | What was seen, in words |
@@ -41,7 +41,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | Field | What it holds |
 | --- | --- |
 | `shellwatch.severity` | `low`, `medium`, `high` or `critical`: the highest of the incident so far |
-| `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated` or `repeated`, every rule it has tripped, how many signals it has, and the process it started with. `times` is how many alerts have said exactly the same, this one included |
+| `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated`, `located` (the remote end of its connection was not known when it was opened, and is now) or `repeated`, every rule it has tripped, how many signals it has, and the process it started with. `times` is how many alerts have said exactly the same, this one included |
 | `shellwatch.reasons` | The parts of `event.reason` |
 | `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine |
 | `shellwatch.lineage_left_out` | How many of the farthest ancestors are not in `shellwatch.lineage`, so that the line stays short. See below |

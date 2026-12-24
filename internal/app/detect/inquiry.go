@@ -93,6 +93,10 @@ type suspect struct {
 	// time.
 	known    []reached
 	excepted bool
+	// located says that a connection with a remote end was among what was
+	// found. A relay may be seen between creating its socket and connecting
+	// it, and an alert that does not say where to is worth completing.
+	located bool
 	// order is the place of the suspect among all of them, the oldest first.
 	order *list.Element
 }
@@ -124,7 +128,7 @@ func (e *Engine) consider(p *domain.Process, program string, args []string, now 
 	}
 	if s := e.suspects[p.Key]; s != nil {
 		// A new program in the same process: it is looked at afresh.
-		s.proc, s.program, s.due, s.looks, s.known, s.excepted = *p, program, now, 0, nil, false
+		s.proc, s.program, s.due, s.looks, s.known, s.excepted, s.located = *p, program, now, 0, nil, false, false
 		e.sooner(now)
 		return
 	}
@@ -321,8 +325,12 @@ func (e *Engine) conclude(ev domain.Event) []Alert {
 		f, found := e.judge(s, inq.sight)
 		s.last = now
 		s.looks++
+		if f.rule != "" && !s.located {
+			// Found before it was connected: the first looks begin again.
+			s.looks = 1
+		}
 		s.due = steady(now)
-		if !found && s.looks <= len(firstGaps) {
+		if (!found || !s.excepted && !s.located) && s.looks <= len(firstGaps) {
 			s.due = now + firstGaps[s.looks-1]
 		}
 		if s.forked >= inq.started {
@@ -345,7 +353,7 @@ func (e *Engine) conclude(ev domain.Event) []Alert {
 func (e *Engine) judge(s *suspect, seen *sight) (f finding, found bool) {
 	in, out := seen.relays(&s.proc, input), seen.relays(&s.proc, output)
 	if len(in) == 0 || len(out) == 0 {
-		s.known = nil
+		s.known, s.located = nil, false
 		return finding{}, false
 	}
 	lines := make(map[domain.ProcKey][]proctable.Entry)
@@ -370,11 +378,15 @@ func (e *Engine) judge(s *suspect, seen *sight) (f finding, found bool) {
 	note(out, output)
 	// What was reported stays reported for as long as the engine remembers
 	// the incident. When it had to give the incident up, the finding is news
-	// again: a bound costs an extra alert, never a missing one.
-	if slices.Equal(now, s.known) && (s.excepted || e.members[s.proc.Key] != nil) {
+	// again: a bound costs an extra alert, never a missing one. It is also
+	// news that what had no remote end has one.
+	connected := func(r relay) bool { return peer(r.sock).IsValid() }
+	located := slices.ContainsFunc(in, connected) || slices.ContainsFunc(out, connected)
+	same := slices.Equal(now, s.known)
+	if same && (s.excepted || e.members[s.proc.Key] != nil && (s.located || !located)) {
 		return finding{}, true
 	}
-	s.known, s.excepted = now, false
+	s.known, s.excepted, s.located = now, false, located || same && s.located
 
 	// An exception names the program that is trusted to hold the connection.
 	// Each relay is asked about once, so that an exception counts once.
