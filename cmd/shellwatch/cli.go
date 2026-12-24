@@ -29,6 +29,7 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/hostinfo"
 	"github.com/santyxswc/shellwatch/internal/adapters/systemd"
 	"github.com/santyxswc/shellwatch/internal/app"
+	"github.com/santyxswc/shellwatch/internal/app/baseline"
 	"github.com/santyxswc/shellwatch/internal/app/detect"
 	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
@@ -59,6 +60,7 @@ Usage:
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
   shellwatch replay  [-output text|ecs|jsonl] [-show KINDS] FILE
                                                                 read a recording ("-" for stdin); needs no privileges
+  shellwatch baseline FILE                                      propose exceptions from a recording, for you to review
   shellwatch doctor  [-output text|json]                        say whether the sensor can run on this machine, and why not
   shellwatch version
 
@@ -177,6 +179,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) i
 		return cmdDoctor(rest, stdout, stderr, d.hostFacts)
 	case "replay":
 		return cmdReplay(ctx, rest, stdout, stderr, d)
+	case "baseline":
+		return cmdBaseline(ctx, rest, stdout, stderr)
 	case "version", "-version", "--version":
 		fmt.Fprintf(stdout, "shellwatch %s\n", version)
 		return exitOK
@@ -571,19 +575,53 @@ func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		return exitUsage
 	}
 
+	if err := pumpRecording(ctx, fs.Arg(0), p.sink); err != nil {
+		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
+		return exitError
+	}
+	return exitOK
+}
+
+// pumpRecording moves the events of a recording to a sink. The path "-" is
+// standard input.
+func pumpRecording(ctx context.Context, path string, sink app.EventSink) error {
 	in := io.Reader(os.Stdin)
-	if path := fs.Arg(0); path != "-" {
+	if path != "-" {
 		f, err := os.Open(path) //nolint:gosec // the path is the operator's own argument
 		if err != nil {
-			fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
-			return exitError
+			return err
 		}
 		defer f.Close() //nolint:errcheck // read-only file
 		in = f
 	}
+	_, err := app.Pump(ctx, eventlog.NewReader(in), sink)
+	return err
+}
 
-	if _, err := app.Pump(ctx, eventlog.NewReader(in), p.sink); err != nil {
-		fmt.Fprintf(stderr, "shellwatch replay: %v\n", err)
+// noEvents is where events go when only what the rules find in them matters.
+type noEvents struct{}
+
+// Emit drops the event.
+func (noEvents) Emit(domain.Event) error {
+	return nil
+}
+
+// cmdBaseline prints the exceptions that a recording of this machine suggests.
+// They are not usable before somebody has written the reason of each.
+func cmdBaseline(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("baseline", stderr)
+	if ok, code := parseFlags(fs, args, 1, stderr); !ok {
+		return code
+	}
+	table := proctable.New(proctable.Options{})
+	found := baseline.New(table)
+	engine := detect.New(table, detect.Options{OnSignal: found.Signal})
+	if err := pumpRecording(ctx, fs.Arg(0), app.NewTracker(table, app.NewDetector(engine, noAlerts{}, noEvents{}))); err != nil {
+		fmt.Fprintf(stderr, "shellwatch baseline: %v\n", err)
+		return exitError
+	}
+	if err := config.WriteBaseline(stdout, found, nil); err != nil {
+		fmt.Fprintf(stderr, "shellwatch baseline: %v\n", err)
 		return exitError
 	}
 	return exitOK
