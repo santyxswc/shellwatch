@@ -28,7 +28,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image cve bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image cve demo bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -93,6 +93,13 @@ cve: build $(if $(filter bin/vimto,$(VIMTO)),bin/vimto) $(CVES:%=bin/cve-%.tar)
 # A vulnerable system goes straight to an archive: no image of it is kept, and it is unpacked only in the VM.
 bin/cve-%.tar: test/cve/%/Dockerfile $(wildcard test/cve/glibc/*)
 	docker build --output type=tar,dest=$@ test/cve/$*
+
+## demo: record an attack next to the sensor in a VM, and make the picture of the README from it
+demo: build $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	$(VIMTO) -sudo -kernel $(KERNEL_IMAGE) exec -- \
+		sh -c 'python3 test/demo/record.py bin/shellwatch /tmp/recording.json >&2 && cat /tmp/recording.json' > bin/recording.json
+	cp bin/recording.json test/demo/recording.json
+	python3 -I test/demo/render.py test/demo/recording.json docs/images/demo.svg
 
 # The comparison with other tools: which one, in which of its two configurations, and where the results go.
 TOOL ?= falco

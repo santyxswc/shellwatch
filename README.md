@@ -8,6 +8,10 @@ The goal is to detect reverse shells and privilege escalation by checking invari
 
 > **Status: early (v0.8).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, every execution is placed in its lineage and its container, and the kernel side is tested on six kernel series. Seven detections raise alerts: two find a shell that is connected to the network, and five find the ways to root that the rules of the system do not give. They are measured against [an attack corpus, a set of escalations and a benign suite](#what-it-was-tried-against), with [what gets past them](docs/evasion.md) written down. It installs from a package, runs as a service without privileges, and writes its alerts in the Elastic Common Schema. It is [compared with other sensors](docs/comparison.md). It detects the public exploits of [two real vulnerabilities](docs/cve.md). What comes next is days of ordinary use, see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
 
+![On the left an attacker gets a shell through a web service. On the right shellwatch raises a critical alert at that moment, with where the shell came from.](docs/images/demo.svg)
+
+*A web service with a command injection, attacked in a virtual machine. The text and the times are [those of the recording](test/demo/recording.json); `make demo` makes another.*
+
 ## Try it
 
 Building needs only Go. The kernel object is committed, so no C compiler is involved.
