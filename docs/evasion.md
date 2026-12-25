@@ -141,7 +141,7 @@ The fifth detection looks at every file that a process runs code from, while it 
 
 | What the attacker does | Result | Measured by |
 | --- | --- | --- |
-| Has a set-user-ID program load a library of its own | Alert, `critical`, before any of the library runs | [`load-own-library`](../test/corpus/escalations/load-own-library.sh) |
+| Has a set-user-ID program load a library of its own | Alert, `critical`, before any of the library runs | [`load-own-library`](../test/corpus/escalations/load-own-library.sh), and the exploits of [two real vulnerabilities](cve.md) |
 | Has it execute a program of its own | Alert, `critical` | [`run-own-program`](../test/corpus/escalations/run-own-program.sh) |
 | Has it execute a script, so that every program that runs is one of root | Alert, `critical`. The file that was asked for is looked at, not only the interpreter | [`run-own-script`](../test/corpus/escalations/run-own-script.sh) |
 | Writes to a library of root that everybody can write, or a group that the attacker is in | Alert, `critical` | `TestCodeThatIsNotOfRootInAPrivilegedProcessIsACriticalFinding` |
