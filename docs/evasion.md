@@ -108,7 +108,7 @@ The first three rows are the price of not walking the tables of open files for e
 
 ## The unearned privilege
 
-The third detection compares the credentials that the kernel is about to install on a process with the ones it has, and asks whether the kernel's own rules allow the change ([ADR 0012](adr/0012-a-privilege-is-judged-by-the-credentials-it-came-from.md)). The fourth remembers the last credentials that were installed on each task, and compares them with what it has when it creates a process, when it is given others and when it ends ([ADR 0013](adr/0013-credentials-are-compared-with-the-last-ones-installed.md)). The scripts are the [escalations](escalations.md), where a kernel module stands for the exploit.
+The third detection compares the credentials that the kernel is about to install on a process with the ones it has, and asks whether the kernel's own rules allow the change ([ADR 0012](adr/0012-a-privilege-is-judged-by-the-credentials-it-came-from.md)). The fourth remembers the last credentials that were installed on each task, and compares them with what it has when it creates a process, when it begins an execution, when it is given others and when it ends ([ADR 0013](adr/0013-credentials-are-compared-with-the-last-ones-installed.md)). The scripts are the [escalations](escalations.md), where a kernel module stands for the exploit.
 
 ### Caught
 
