@@ -200,6 +200,7 @@ type shellwatchSwTask struct {
 	Parent   shellwatchSwProcKey
 	Exe      shellwatchSwFileId
 	Layer    shellwatchSwFileId
+	ExeSize  uint64
 	ExeOwner uint32
 	ExeMode  uint32
 	CgroupId uint64

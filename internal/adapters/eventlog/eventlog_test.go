@@ -309,6 +309,8 @@ func TestRoundTrip(t *testing.T) {
 
 	onOverlay := execEvent("ls", "/bin/ls")
 	onOverlay.Exec.ExeLayer = domain.FileID{Dev: 11, Ino: 910}
+	sized := execEvent("ls", "/bin/ls")
+	sized.Exec.ExeSize = 125_000
 
 	tests := []struct {
 		name     string
@@ -316,6 +318,7 @@ func TestRoundTrip(t *testing.T) {
 		contains []string
 	}{
 		{name: "exec on an overlay", ev: onOverlay, contains: []string{exeWithOwner + `,"exe_layer":{"dev":11,"ino":910},"cgroup_id"`}},
+		{name: "exec with the size of the file", ev: sized, contains: []string{exeWithOwner + `,"exe_size":125000,"cgroup_id"`}},
 		{name: "exec", ev: execEvent("ls", "/bin/ls", "ls", "-l"), contains: []string{`"args":["ls","-l"]`}},
 		{name: "truncated exec", ev: truncated, contains: []string{`"filename_truncated":true`, `"args_truncated":true`}},
 		{name: "exec by the kernel itself", ev: helperExecEvent(), contains: []string{`"args":["x"],"helper":true}}`}},

@@ -96,6 +96,7 @@ type processRec struct {
 	Exe    exeRec  `json:"exe"`
 	// Layer is left out for a file that is not on an overlay.
 	Layer        *layerRec `json:"exe_layer,omitempty"`
+	ExeSize      uint64    `json:"exe_size,omitempty"`
 	KernelThread bool      `json:"kernel_thread,omitempty"`
 	CgroupID     uint64    `json:"cgroup_id"`
 	MntNS        uint32    `json:"mnt_ns"`
@@ -774,6 +775,7 @@ func fromProcess(p domain.Process) processRec {
 		Comm:         text(p.Comm),
 		Exe:          exeRec{Dev: p.Exe.Dev, Ino: p.Exe.Ino, Owner: p.ExeOwner, Mode: p.ExeMode},
 		Layer:        fromLayer(p.ExeLayer),
+		ExeSize:      p.ExeSize,
 		KernelThread: p.KernelThread,
 		CgroupID:     p.CgroupID,
 		MntNS:        p.MntNS,
@@ -859,6 +861,7 @@ func (p processRec) toProcess() (domain.Process, error) {
 		Comm:         string(p.Comm),
 		Exe:          domain.FileID{Dev: p.Exe.Dev, Ino: p.Exe.Ino},
 		ExeLayer:     p.Layer.toLayer(),
+		ExeSize:      p.ExeSize,
 		ExeOwner:     p.Exe.Owner,
 		ExeMode:      p.Exe.Mode,
 		KernelThread: p.KernelThread,

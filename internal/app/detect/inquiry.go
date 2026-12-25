@@ -80,6 +80,9 @@ const (
 type suspect struct {
 	proc    domain.Process
 	program string
+	// copied says that it does not have the name of a shell, and that program
+	// is the one whose size it has.
+	copied bool
 	// due is the time from which the suspect is to be looked at, last the
 	// time it was looked at, and looks how many times it was.
 	due   uint64
@@ -120,15 +123,16 @@ type inquiry struct {
 
 // consider decides whether a process that was just described, by an execution
 // or at startup, is a suspect. A process that was one and no longer is, since
-// it runs something else now, is let go.
-func (e *Engine) consider(p *domain.Process, program string, args []string, now uint64) {
+// it runs something else now, is let go. copied says that the process has
+// another name, and that program is the shell whose size it has.
+func (e *Engine) consider(p *domain.Process, program string, args []string, copied bool, now uint64) {
 	if !reader(p, program, args) {
 		e.unwatch(p.Key)
 		return
 	}
 	if s := e.suspects[p.Key]; s != nil {
 		// A new program in the same process: it is looked at afresh.
-		s.proc, s.program, s.due, s.looks, s.known, s.excepted, s.located = *p, program, now, 0, nil, false, false
+		s.proc, s.program, s.copied, s.due, s.looks, s.known, s.excepted, s.located = *p, program, copied, now, 0, nil, false, false
 		e.sooner(now)
 		return
 	}
@@ -136,7 +140,7 @@ func (e *Engine) consider(p *domain.Process, program string, args []string, now 
 		e.unwatch(e.watch.Front().Value.(domain.ProcKey))
 		e.stats.Unwatched++
 	}
-	s := &suspect{proc: *p, program: program, due: now}
+	s := &suspect{proc: *p, program: program, copied: copied, due: now}
 	s.order = e.watch.PushBack(p.Key)
 	e.suspects[p.Key] = s
 	e.watchedPIDs[p.Key.PID] = p.Key
@@ -402,7 +406,7 @@ func (e *Engine) judge(s *suspect, seen *sight) (f finding, found bool) {
 		return is
 	}
 	in, out = slices.DeleteFunc(in, covered), slices.DeleteFunc(out, covered)
-	f, ok := relayedShell(&s.proc, s.program, in, out)
+	f, ok := relayedShell(&s.proc, s.program, s.copied, in, out)
 	if !ok {
 		s.excepted = true
 		e.stats.Excepted++

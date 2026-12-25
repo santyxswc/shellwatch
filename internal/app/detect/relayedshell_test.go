@@ -561,7 +561,7 @@ func TestBothSidesMustLeadToTheNetwork(t *testing.T) {
 	p := shellOn(pipeAt(100, forReading), pipeAt(101, forWriting), pipeAt(101, forWriting))
 	one := []relay{{proc: relayKey, sock: tcpFD().Sock}}
 	for name, sides := range map[string][2][]relay{"neither": {}, "input only": {one, nil}, "output only": {nil, one}} {
-		if f, ok := relayedShell(&p, "bash", sides[0], sides[1]); ok {
+		if f, ok := relayedShell(&p, "bash", false, sides[0], sides[1]); ok {
 			t.Errorf("%s: finding = %+v, want none", name, f)
 		}
 	}
@@ -669,7 +669,7 @@ func TestHowARelayedShellIsJudged(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f, ok := relayedShell(&tt.shell, tt.program, tt.in, tt.out)
+			f, ok := relayedShell(&tt.shell, tt.program, false, tt.in, tt.out)
 			if !ok {
 				t.Fatal("no finding")
 			}

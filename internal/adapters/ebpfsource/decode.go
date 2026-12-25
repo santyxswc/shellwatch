@@ -318,6 +318,7 @@ func process(t *shellwatchSwTask) domain.Process {
 		Comm:         cString(t.Comm[:]),
 		Exe:          domain.FileID{Dev: t.Exe.Dev, Ino: t.Exe.Ino},
 		ExeLayer:     domain.FileID{Dev: t.Layer.Dev, Ino: t.Layer.Ino},
+		ExeSize:      t.ExeSize,
 		ExeOwner:     t.ExeOwner,
 		ExeMode:      t.ExeMode,
 		KernelThread: t.Flags&taskKernelThread != 0,

@@ -422,14 +422,15 @@ func (s *sight) wants(p *domain.Process) (files []domain.FileID, procs []domain.
 
 // relayedShell checks R2 on a suspect, given where its two sides lead once
 // what an exception covers was taken out. program is the path or the name of
-// what the process runs.
+// what the process runs, or when copied is set that of the shell whose size it
+// has.
 //
 // A relay on one side only is not the shape of a remote shell: curl piped
 // into sh reads from the network and answers to a terminal. Both sides have to
 // lead to the network. When one process is the relay of both, it is the whole
 // shape, and that is high. When they are two, as in a download piped to a
 // shell whose output a job runner collects, it is medium.
-func relayedShell(p *domain.Process, program string, in, out []relay) (finding, bool) {
+func relayedShell(p *domain.Process, program string, copied bool, in, out []relay) (finding, bool) {
 	if len(in) == 0 || len(out) == 0 {
 		return finding{}, false
 	}
@@ -477,7 +478,10 @@ func relayedShell(p *domain.Process, program string, in, out []relay) (finding, 
 	} else {
 		f.reasons = append(f.reasons, "the process its input comes from holds "+describe(in[0].sock)+", and the one its output goes to holds "+describe(out[0].sock))
 	}
-	if name, ok := interpreter(program); ok {
+	if name, ok := interpreter(program); ok && copied {
+		f.reasons = append(f.reasons, "the program is not named like a shell or a script interpreter but has the size of one, "+
+			"and was started to read what it runs from standard input: "+name)
+	} else if ok {
 		f.reasons = append(f.reasons, "the program is named like a shell or a script interpreter and was started to read what it runs from standard input: "+name)
 	}
 	f.peer = relayPeer(f.relays)

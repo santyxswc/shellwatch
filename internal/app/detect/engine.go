@@ -125,6 +125,8 @@ type Engine struct {
 	// helpers are the paths that the kernel may start a program from by
 	// itself. It is nil until it is known.
 	helpers map[string]bool
+	// sizes are those of the shells and interpreters that were seen to run.
+	sizes shellSizes
 
 	// suspects are the processes worth asking about, watch their keys from
 	// the oldest to the newest, and watchedPIDs the suspect that has a pid.
@@ -167,6 +169,7 @@ func New(procs Processes, opts Options) *Engine {
 		except:       opts.Exceptions,
 		onSignal:     opts.OnSignal,
 		repeats:      newRepeats(defaultMaxRoutines),
+		sizes:        make(shellSizes),
 		maxIncidents: opts.MaxIncidents,
 		maxMembers:   opts.MaxMembers,
 		incidents:    list.New(),
@@ -289,10 +292,17 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 	if program == "" {
 		program = p.Comm
 	}
-	program, args = applet(program, args)
 	if started {
-		e.consider(p, program, args, ev.BootNs)
+		e.sizes.learn(p, program)
+		if like, ok := e.sizes.like(p, program); ok {
+			like, given := applet(like, args)
+			e.consider(p, like, given, true, ev.BootNs)
+		} else {
+			named, given := applet(program, args)
+			e.consider(p, named, given, false, ev.BootNs)
+		}
 	}
+	program, _ = applet(program, args)
 	f, ok := directShell(p, program)
 	if !ok {
 		return nil
