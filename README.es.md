@@ -8,6 +8,10 @@ El objetivo es detectar reverse shells y escaladas de privilegios comprobando in
 
 > **Estado: inicial (v0.8).** La tubería funciona de punta a punta: la vida de cada proceso, desde que se crea hasta que termina, se captura en el kernel, se entrega en orden, se graba y se reproduce, cada ejecución queda situada en su linaje y en su contenedor, y el lado del kernel se prueba en seis series de kernel. Siete detecciones levantan alertas: dos encuentran una shell conectada a la red, y cinco los caminos a root que las reglas del sistema no dan. Se miden contra [un corpus de ataques, un conjunto de escaladas y una suite benigna](#contra-qué-se-probó), con [lo que se les escapa](docs/evasion.md) por escrito. Se instala con un paquete, funciona como servicio sin privilegios y escribe sus alertas en el Elastic Common Schema. Está [comparado con otros sensores](docs/comparison.md). Detecta los exploits públicos de [dos vulnerabilidades reales](docs/cve.md). Lo siguiente son días de uso cotidiano, mira [hacia dónde va](#hacia-dónde-va). Todavía no se debe confiar en nada de esto para proteger una máquina.
 
+![A la izquierda un atacante consigue una shell a través de un servicio web. A la derecha shellwatch lanza en ese momento una alerta crítica, con el origen de la shell.](docs/images/demo.svg)
+
+*Un servicio web con una inyección de órdenes, atacado en una máquina virtual. El texto y los tiempos son [los de la grabación](test/demo/recording.json); `make demo` hace otra.*
+
 ## Pruébalo
 
 Compilar solo necesita Go. El objeto del kernel está dentro del repositorio, así que no interviene ningún compilador de C.
