@@ -31,7 +31,7 @@ exceptions:
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
 | `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), or `P4`, the [untrusted program](#exceptions-for-an-untrusted-program). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
 | `reason` | yes | Why this is legitimate, in one line |
-| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege |
+| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege, for `P4` the one that gives root |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
 | `cgroup` | one of the two | The control group it must be in: a path, or a path followed by `/*` for every group below it |
 

@@ -26,11 +26,11 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `rule.id`, `rule.name`, `rule.description` | The rule that raised it: `R1`, `direct-shell`. `event.code` is the same as `rule.id` |
 | `threat.technique.id`, `threat.technique.subtechnique.id` | The techniques of MITRE ATT&CK that the rule stands for |
 | `process.*` | The process that the alert is about, as it was at that instant. `entity_id` is unique across machines and boots; in a replay, only within the recording |
-| `process.executable` | The path that was executed. For a link or a script it is that of the link or the script, and `shellwatch.image` is the name of the file it led to. For a process that was there before the sensor it is the path of the image. It is missing when the path was relative or did not fit, and when the alert came in the middle of an execution: `shellwatch.program` is what was being executed then |
+| `process.executable` | The path that was executed. For a link or a script it is that of the link or the script, and `shellwatch.image` is the name of the file it led to. For a process that was there before the sensor it is the path of the image. It is missing when the path was relative or did not fit, and when the alert came in the middle of an execution. In an alert about credentials `shellwatch.program` is what was being executed then, and in one about code `file.path` is the file |
 | `process.user.id`, `process.real_user.id` | Its effective and its real user. In an alert about credentials (P1, P2 and P4) they are the ones it has after the change |
 | `user.id`, `user.effective.id` | The real user of the process, and the one it acts as. In an alert about credentials, the real one is from before the change and the effective one from after it: who it was, and who it became |
 | `process.parent.*` | The process that created it |
-| `file.*` | The code that somebody other than root controls in an alert of P3 or P5, and the program that gave the privileges in one of P4. A path that starts with `.../` has lost its beginning |
+| `file.*` | The code that somebody other than root controls in an alert of P3, and in one of P5 that is about who controls the file. The program that gave the privileges in an alert of P4. A path that starts with `.../` has lost its beginning |
 | `source.*`, `destination.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
 | `network.transport`, `network.type` | `tcp`, `udp`, `mptcp` or `sctp`, and `ipv4` or `ipv6` |
 | `container.id` | The container of the process |
