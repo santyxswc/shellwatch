@@ -157,6 +157,9 @@ type Process struct {
 	// for every container of an image, until the container changes it. It is
 	// zero when there is no overlay or it could not be read.
 	ExeLayer FileID
+	// ExeSize is the size of that file in bytes. A copy of a program has the
+	// same one, whatever it is called.
+	ExeSize uint64
 	// ExeOwner is the user id that owns that file and ExeMode its mode bits,
 	// set-user-ID and set-group-ID included.
 	ExeOwner uint32

@@ -16,7 +16,7 @@ Ask the kernel who holds the other end of what a shell reads and of what it writ
 
 A process is asked about when all three hold, at exec or when the sensor starts:
 
-- It is named like a shell or a script interpreter.
+- It is named like a shell or a script interpreter, or its file has the size of one that root installed and that ran here before ([ADR 0022](../adr/0022-a-copy-of-a-shell-is-told-by-its-size.md)).
 - Its arguments say it takes what it runs from standard input: no `-c` command, no script.
 - Its standard input, and its output or error, are a pipe or FIFO, an `AF_UNIX` socket or the terminal side of a pseudo-terminal.
 
@@ -28,7 +28,7 @@ The alert is about the shell. The relays are named and are not members of the in
 
 ## Blind spots
 
-- A copy or hard link of the shell under another name.
+- A copy of the shell under another name with a byte added, or a shell that this machine has not run.
 - A shell given a program with `-c` that reads the commands itself.
 - Two relays in a row joined by a socket of the machine.
 - A shell that lives a few hundred milliseconds, or whose sender closed the stream before the first look.
@@ -55,8 +55,8 @@ $ make lab KERNEL=6.12         # the attack corpus and the benign suite
 
 - Unit: `TestHowARelayedShellIsJudged`, `TestBothSidesMustLeadToTheNetwork`, `TestWhichCommandLinesReadTheirProgramFromStandardInput`, `TestAnExceptedRelayRaisesNothing`.
 - Kernel: `TestShellOnPipesHeldByAProcessWithAConnectionRaisesAnAlert`, `TestShellThatOnlyReadsFromAProcessWithAConnectionRaisesNothing`.
-- Must alert: [`nc-mkfifo`](../../test/corpus/shells/nc-mkfifo.sh), [`socat-pty`](../../test/corpus/shells/socat-pty.sh), [`ncat-exec`](../../test/corpus/shells/ncat-exec.sh).
-- Known misses: [`socat-renamed-shell`](../../test/corpus/shells/socat-renamed-shell.sh), [`socat-sh-loop`](../../test/corpus/shells/socat-sh-loop.sh), [`socat-double-relay`](../../test/corpus/shells/socat-double-relay.sh).
+- Must alert: [`nc-mkfifo`](../../test/corpus/shells/nc-mkfifo.sh), [`socat-pty`](../../test/corpus/shells/socat-pty.sh), [`ncat-exec`](../../test/corpus/shells/ncat-exec.sh), [`socat-renamed-shell`](../../test/corpus/shells/socat-renamed-shell.sh).
+- Known misses: [`socat-sh-loop`](../../test/corpus/shells/socat-sh-loop.sh), [`socat-double-relay`](../../test/corpus/shells/socat-double-relay.sh).
 - Benign: [`ssh-login-shell`](../../test/corpus/benign/ssh-login-shell.sh), [`ssh-script-stdin`](../../test/corpus/benign/ssh-script-stdin.sh), [`curl-pipe-sh`](../../test/corpus/benign/curl-pipe-sh.sh).
 
 ## Priority

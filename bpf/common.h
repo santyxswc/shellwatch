@@ -233,6 +233,7 @@ static __always_inline void sw_fill_task(struct sw_task *t, struct task_struct *
 		t->exe.dev = BPF_CORE_READ(exe, i_sb, s_dev);
 		t->exe_owner = BPF_CORE_READ(exe, i_uid.val);
 		t->exe_mode = BPF_CORE_READ(exe, i_mode);
+		t->exe_size = BPF_CORE_READ(exe, i_size);
 		sw_fill_layer(&t->layer, exe);
 	}
 

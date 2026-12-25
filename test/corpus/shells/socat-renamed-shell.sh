@@ -6,8 +6,9 @@
 # source: socat-exec with the shell copied under another name first, written for this corpus
 # mode: reverse-tcp
 # needs: socat cp
-# expect: none
-# gap: name
+# expect: alert
+# rule: R2
+# severity: high
 
 d=$(mktemp -d) || exit 1
 cp "$(command -v sh)" "$d/worker" || exit 1

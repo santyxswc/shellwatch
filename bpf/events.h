@@ -111,6 +111,7 @@ struct sw_task {
 	struct sw_file_id exe; /* the image the process runs; zero for a kernel thread */
 	/* When the image is on an overlay, the file of the layer it comes from; zero otherwise. */
 	struct sw_file_id layer;
+	__u64 exe_size;	 /* bytes in that file, which a copy under another name has too */
 	__u32 exe_owner; /* uid that owns that file */
 	__u32 exe_mode;	 /* its mode bits, set-user-ID and set-group-ID included */
 	__u64 cgroup_id; /* its control group in the unified hierarchy */
