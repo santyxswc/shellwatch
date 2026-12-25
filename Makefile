@@ -28,7 +28,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image cve bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -81,6 +81,18 @@ test-service: packages
 ## lab: the attack corpus and the benign suite against the sensor in a VM, e.g. make lab KERNEL=5.15
 lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
 	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m -run '$(LAB_TESTS)' ./test/corpus/
+
+## cve: public exploits of two real vulnerabilities against the sensor, each in a VM; see docs/cve.md
+CVES ?= sudo glibc
+cve: build $(if $(filter bin/vimto,$(VIMTO)),bin/vimto) $(CVES:%=bin/cve-%.tar)
+	for name in $(CVES); do \
+		$(VIMTO) -sudo -memory 3G -kernel $(KERNEL_IMAGE) exec -- \
+			sh test/cve/guest.sh bin/shellwatch "bin/cve-$$name.tar" "$$name" || exit 1; \
+	done
+
+# A vulnerable system goes straight to an archive: no image of it is kept, and it is unpacked only in the VM.
+bin/cve-%.tar: test/cve/%/Dockerfile $(wildcard test/cve/glibc/*)
+	docker build --output type=tar,dest=$@ test/cve/$*
 
 # The comparison with other tools: which one, in which of its two configurations, and where the results go.
 TOOL ?= falco
