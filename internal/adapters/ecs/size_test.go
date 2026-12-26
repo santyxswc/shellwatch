@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -64,6 +65,8 @@ func longest(ancestors uint32) detect.Alert {
 	a.Filename, a.ExePath, a.ExeName, a.Cgroup = hostile(255), hostile(255), hostile(63), hostile(255)
 	a.Process.Comm = hostile(15)
 	a.Args = []string{hostile(512)}
+	// The names of a pod are no longer than this where the kubelet made them.
+	a.Pod = proctable.Pod{UID: hostile(64), Namespace: hostile(63), Name: hostile(253), Container: hostile(63)}
 	for len(a.Relays) < 100 {
 		a.Relays = append(a.Relays, a.Relays[0])
 	}

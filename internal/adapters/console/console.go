@@ -143,6 +143,9 @@ func describe(ev domain.Event) (string, error) {
 		return "paths=" + quoteAll(ev.Helpers.Paths), nil
 	case ev.Kind == domain.KindRefused && ev.Refused != nil:
 		return process(ev.Refused.Process) + refusal(ev.Refused) + " stdio=" + stdio(&ev.Refused.Process), nil
+	case ev.Kind == domain.KindPod && ev.Pod != nil:
+		p := ev.Pod
+		return fmt.Sprintf("cgroup=%d", p.CgroupID) + pod(proctable.Pod{UID: p.UID, Namespace: p.Namespace, Name: p.Name, Container: p.Container}), nil
 	default:
 		return "", fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
@@ -167,7 +170,7 @@ func (c *Writer) origin(key domain.ProcKey) string {
 	for i := range line {
 		names[i] = line[i].Comm
 	}
-	return ancestry(names, line[len(line)-1].Parent.IsZero()) + container(line[0].ContainerID)
+	return ancestry(names, line[len(line)-1].Parent.IsZero()) + container(line[0].ContainerID) + pod(line[0].Pod)
 }
 
 // ancestry writes a lineage. names are those of a process and then of the
@@ -201,6 +204,24 @@ func container(id string) string {
 		return ""
 	}
 	return " container=" + plain(id[:shortIDLen])
+}
+
+// pod writes the pod of Kubernetes that a process runs in, after its
+// container: the namespace, the name of the pod and the name that the pod
+// gives the container. When the node did not say the names, the uid that the
+// control group has is written in their place. It writes nothing for a process
+// that is in no pod. The names come from the watched system and are quoted.
+func pod(p proctable.Pod) string {
+	switch {
+	case p.UID == "":
+		return ""
+	case p.Name == "":
+		return " pod_uid=" + quote(p.UID)
+	case p.Container == "":
+		return " namespace=" + quote(p.Namespace) + " pod=" + quote(p.Name)
+	default:
+		return " namespace=" + quote(p.Namespace) + " pod=" + quote(p.Name) + " container_name=" + quote(p.Container)
+	}
 }
 
 // plain returns a word as it is when it is made of letters and digits only,

@@ -23,6 +23,8 @@ func TestContainerID(t *testing.T) {
 		{"containerd systemd driver", pod + "/cri-containerd-" + id + ".scope", id},
 		{"containerd cgroupfs driver", "/kubepods/besteffort/pod9f0e/" + id, id},
 		{"cri-o", pod + "/crio-" + id + ".scope", id},
+		{"cri-o cgroupfs driver", "/kubepods/besteffort/pod9f0e/crio-" + id, id},
+		{"cri-o monitor, cgroupfs driver", "/kubepods/besteffort/pod9f0e/crio-conmon-" + id, ""},
 		{"cri-o monitor", pod + "/crio-conmon-" + id + ".scope", ""},
 		{"podman rootless with leaf", user + "/libpod-" + id + ".scope/container", id},
 		{"podman monitor", user + "/libpod-conmon-" + id + ".scope", ""},

@@ -1,0 +1,19 @@
+# @file 10-networkpolicy.yaml
+# @brief No connection to or from the pods of the sensor.
+# @author Santiago Caicedo
+#
+# The sensor opens no connection and accepts none. A pod always has a network of its own all the same, so
+# this closes it. It holds where the network of the cluster enforces policies, and does nothing where it
+# does not.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shellwatch-no-network
+  namespace: shellwatch
+  labels:
+    app.kubernetes.io/name: shellwatch
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

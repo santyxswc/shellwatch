@@ -92,6 +92,7 @@ The sensor reads names, paths and arguments that an attacker has chosen. A mista
 - `CAP_SYS_PTRACE` is there to read the path of the programs that were already running. Without it the sensor works, and an alert about one of those has no path.
 - `CAP_DAC_READ_SEARCH` is there to find the files that the [exceptions](exceptions.md#programs-inside-containers) name in the layers of the containers, in directories that only root can enter. Without it those exceptions are left out, and the sensor says so.
 - If the sensor ends for any reason, a signal included, it is started again two seconds later. Only `systemctl stop` ends it.
+- On a machine that is a node of Kubernetes, the service names the pod of a process as the [DaemonSet](kubernetes.md#the-alerts) does. It opens `/var/log/pods` while it starts and keeps it open, because the kubelet makes that directory for root alone. If the directory comes later, the pod is named from `/var/log/containers`, once one of its containers has started.
 
 ## What it does not protect from
 

@@ -211,6 +211,13 @@ func Inode(f domain.FileID) string { return strconv.FormatUint(f.Ino, 10) }
 // Mode writes the permissions of a file as text, in octal.
 func Mode(bits uint32) string { return fmt.Sprintf("%04o", bits&0o7777) }
 
+// Kubernetes is how the orchestrator of a pod is called, and PodResource what
+// a pod is among the things that it runs.
+const (
+	Kubernetes  = "kubernetes"
+	PodResource = "pod"
+)
+
 // Transports are the names of the protocols, by the number they have in IP.
 var Transports = map[uint16]string{6: "tcp", 17: "udp", 132: "sctp", 262: "mptcp"}
 

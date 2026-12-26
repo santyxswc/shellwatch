@@ -38,6 +38,9 @@ contents:
   - src: docs/service.md
     dst: /usr/share/doc/shellwatch/service.md
     file_info: {mode: 0644}
+  - src: docs/kubernetes.md
+    dst: /usr/share/doc/shellwatch/kubernetes.md
+    file_info: {mode: 0644}
   - src: LICENSE
     dst: /usr/share/doc/shellwatch/LICENSE
     file_info: {mode: 0644}

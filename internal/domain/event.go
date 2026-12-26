@@ -78,6 +78,9 @@ const (
 	// KindRefused is a process that asked for the execution of a program and
 	// was told no by the sensor.
 	KindRefused
+	// KindPod is which pod of Kubernetes a control group belongs to, as the
+	// files of the node say. The sensor makes it, not the kernel.
+	KindPod
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -94,6 +97,7 @@ var kindNames = map[Kind]string{
 	KindCode:       "code",
 	KindHelpers:    "helpers",
 	KindRefused:    "refused",
+	KindPod:        "pod",
 }
 
 // String returns the name used in logs and recordings.
@@ -136,6 +140,7 @@ type Event struct {
 	Code       *Code
 	Helpers    *Helpers
 	Refused    *Refused
+	Pod        *Pod
 }
 
 // Process is what the kernel knows about a process at the instant of an

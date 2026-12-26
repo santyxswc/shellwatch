@@ -28,7 +28,7 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build packages test test-packages test-vm test-host-root test-service lab lab-host-root lab-image cve demo bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build packages image scan test test-packages test-vm test-host-root test-service test-kubernetes lab lab-host-root lab-image cve demo bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
@@ -50,6 +50,26 @@ packages: build
 		docker run --rm --user "$$(id -u):$$(id -g)" --network none -e VERSION="$(VERSION)" -e SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" \
 			-v "$(CURDIR):/src" -w /src $(NFPM_IMAGE) package -f packaging/nfpm.yaml -p $$format -t "$(PACKAGES)/shellwatch.$$format" || exit 1; \
 	done
+
+# The container image of the sensor.
+IMAGE ?= shellwatch:$(VERSION)
+
+## image: the container image of the sensor, IMAGE, with the program of `make build` and nothing else
+image: build
+	docker build -q -f packaging/docker/Dockerfile --build-arg VERSION="$(VERSION)" \
+		--build-arg REVISION="$$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+		--build-arg SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" -t "$(IMAGE)" .
+
+# The scanner of the image and of the manifests, pinned.
+TRIVY_IMAGE ?= ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+TRIVY = docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR):/src:ro" -w /src/packaging $(TRIVY_IMAGE)
+
+## scan: look for known vulnerabilities and secrets in the image, and for settings to question in the Dockerfile
+## and the manifests; what is left as it is has its reason in packaging/trivyignore.yaml
+scan: image
+	docker save "$(IMAGE)" -o bin/shellwatch-image.tar
+	$(TRIVY) image --quiet --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret --input /src/bin/shellwatch-image.tar
+	$(TRIVY) config --quiet --exit-code 1 --ignorefile trivyignore.yaml .
 
 ## test-packages: install, upgrade and remove both packages in throwaway containers; the sensor is not run
 test-packages: packages
@@ -77,6 +97,17 @@ test-host-root:
 ## test-service: install the service on this machine, attack it and remove it, with sudo (only for CI runners)
 test-service: packages
 	sudo CI=$(CI) test/service/check.sh "$(CURDIR)/$(PACKAGES)/shellwatch.deb"
+
+# The program of k3s, which the workflow downloads, and the image that the DaemonSet names.
+K3S ?= bin/k3s
+MANIFEST_IMAGE = $(shell sed -n 's/^ *image: *//p' packaging/kubernetes/30-daemonset.yaml)
+
+## test-kubernetes: run the sensor in a Kubernetes of one node on this machine, as the manifests say, and open a
+## shell from a pod, with sudo (only for CI runners)
+test-kubernetes:
+	$(MAKE) image IMAGE="$(MANIFEST_IMAGE)"
+	docker save "$(MANIFEST_IMAGE)" -o bin/shellwatch-image.tar
+	sudo CI=$(CI) test/kubernetes/check.sh "$(K3S)" bin/shellwatch-image.tar
 
 ## lab: the attack corpus and the benign suite against the sensor in a VM, e.g. make lab KERNEL=5.15
 lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)

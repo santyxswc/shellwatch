@@ -62,7 +62,7 @@ $ sudo bin/shellwatch run -show exec
 09:48:01.924471 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] stdio=[pts/0 pts/0 pts/0] lineage=["init" "demo.sh" "script" "uname"]
 ```
 
-`lineage` es de dónde viene el proceso, con el ancestro más antiguo primero. Llega hacia atrás a través de procesos que ya estaban corriendo cuando arrancó el sensor y de ancestros que ya terminaron. Un proceso dentro de un contenedor lleva además `container=` con el id corto del contenedor. Una cadena a la que le falta un ancestro empieza con `...` en lugar de parecer completa.
+`lineage` es de dónde viene el proceso, con el ancestro más antiguo primero. Llega hacia atrás a través de procesos que ya estaban corriendo cuando arrancó el sensor y de ancestros que ya terminaron. Un proceso dentro de un contenedor lleva además `container=` con el id corto del contenedor, y en un nodo de Kubernetes el espacio de nombres, el pod y el nombre que el pod le da al contenedor. Una cadena a la que le falta un ancestro empieza con `...` en lugar de parecer completa.
 
 `stdio` es lo que eran los descriptores 0, 1 y 2 del proceso en ese instante: una terminal (`pts/0`), `null`, un archivo (`file`), una tubería (`pipe`), un socket local (`unix`), una conexión de red con sus dos extremos (`tcp:LOCAL->REMOTO`), o `-` si está cerrado. Los nombres se arman con números que el kernel reportó sobre el archivo abierto (su tipo, su dispositivo, su sistema de archivos, la familia y las direcciones de un socket), nunca con una ruta ni con el nombre del programa.
 
@@ -91,6 +91,7 @@ $ sudo bin/shellwatch run -show fork,exec,exit
 | `helpers` | Una vez, cuando arranca el sensor | Las rutas de los programas que el kernel tiene configurados para arrancar por su cuenta, como `modprobe` y el que recibe los fallos |
 | `cgroup`, `cgroup_gone` | Se crea o se elimina un grupo de control, y una vez por cada grupo que ya existía | Su id y su ruta, que es lo que une un proceso con su contenedor |
 | `refused` | Solo con `run -block`: el kernel no dejó que un proceso ejecutara un archivo, porque habría sido una shell cuya entrada y salida estándar son una conexión | Los mismos datos que `fork` sobre el proceso que lo pidió, el archivo que pidió (dispositivo e inodo, dueño, grupo, modo y tamaño, y el nombre que tiene en su directorio), la ruta que dio, y cuál de las dos razones fue |
+| `pod` | En un nodo de Kubernetes, antes del primer evento de un proceso que está en un pod, y otra vez cuando se conoce el nombre de su contenedor | El grupo de control, el uid del pod y lo que el sensor leyó de los archivos del nodo: su espacio de nombres, su nombre y el nombre del contenedor |
 | `loss` | El kernel tuvo que descartar registros porque el ring buffer estaba lleno | Cuántos, por tipo de evento |
 
 Los ganchos se conectan antes de tomar la instantánea, así que un proceso que nace en medio se ve dos veces en lugar de ninguna.
@@ -108,6 +109,8 @@ Una grabación es JSON Lines con versión de formato, escrita solo en ASCII impr
 Para dejarlo funcionando, instala el paquete Debian o RPM de una versión: trae un [servicio de systemd](docs/service.md), y sus archivos van firmados y [se pueden verificar](docs/service.md). `shellwatch baseline` propone las [excepciones](docs/exceptions.md#starting-from-a-recording) de la máquina a partir de una grabación, para que las revises, y hay un [panel de ejemplo](examples/dashboard/README.md) para las alertas.
 
 El servicio nunca se ejecuta como root. Arranca con cuatro capacidades y renuncia a ellas en cuanto está vigilando, así que quien lee los nombres y argumentos de un atacante es un proceso sin privilegios, sin red y sin ningún archivo donde escribir. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
+
+En Kubernetes corre como un [DaemonSet](docs/kubernetes.md), desde una imagen que trae el programa y nada más, y una alerta dice el espacio de nombres, el pod y el contenedor. El pod no es privilegiado. No tiene token para el servidor de la API ni el socket del motor de contenedores: los nombres salen de archivos del nodo. Arranca como root con cinco capacidades, porque Kubernetes no se las da a nadie más, y pasa a ser un usuario propio sin ninguna en cuanto está vigilando. [ADR 0025](docs/adr/0025-a-pod-is-named-from-the-files-of-its-node.md)
 
 Requisitos para ejecutar: Linux en x86-64, kernel 5.15 o superior con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root. `doctor` los comprueba, y con privilegios además carga los programas, sin engancharlos, para demostrar que el verificador de este kernel los acepta:
 
@@ -219,7 +222,8 @@ Cada detección tiene [una ficha](docs/detections/README.md) con lo que mira, lo
 - `run -block` necesita un kernel con el módulo de seguridad de BPF activo (`bpf` en `/sys/kernel/security/lsm`), que Ubuntu, entre otras, no trae así por defecto. Sin él el sensor no arranca con `-block`, y dice por qué. Mientras el sensor está detenido no se rechaza nada.
 - Los dos extremos de un socket se reportan solo para IPv4 e IPv6. Cualquier otro socket se reporta por su familia.
 - El contexto de contenedor sale de la jerarquía unificada de grupos de control (cgroup v2). En una máquina que solo usa las jerarquías antiguas un proceso no queda unido a su contenedor.
-- Un proceso se une a su contenedor por el nombre de su grupo de control, que lo elige quien pueda crear grupos, y los nombres de un linaje los eligen los propios procesos. Ambos dicen dónde mirar; ninguno es una prueba.
+- Un proceso se une a su contenedor, y a su pod, por el nombre de su grupo de control, que lo elige quien pueda crear grupos, y los nombres de un linaje los eligen los propios procesos. Ambos dicen dónde mirar; ninguno es una prueba.
+- En Kubernetes el espacio de nombres, el nombre de un pod y el nombre de un contenedor se leen de los directorios donde el kubelet guarda los registros. Root en el nodo puede inventarlos, y también un pod que pueda escribir en `/var/log` del nodo. Una shell en el primer instante de un contenedor puede salir con su pod y sin el nombre del contenedor. Se probó con k3s y containerd en un nodo, y con nada más. [docs/kubernetes.md](docs/kubernetes.md#the-alerts)
 - Un proceso al que mueven a otro grupo de control y que después no ejecuta nada conserva su grupo anterior en la tabla.
 - Hay que ejecutarlo en el espacio de nombres de pid del host: los identificadores de proceso son los del espacio inicial, y las rutas de los procesos que ya estaban corriendo se leen de `/proc`.
 - Solo x86-64, y el kernel debe exponer BTF.

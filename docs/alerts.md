@@ -35,7 +35,8 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `file.*` | The code that somebody other than root controls in an alert of P3, and in one of P5 that is about who controls the file. The program that gave the privileges in an alert of P4. The file that was not let run in an alert about a refusal; its path is there only when the process gave a whole one, and `shellwatch.refused.file` has what it gave. A path that starts with `.../` has lost its beginning |
 | `source.*`, `destination.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
 | `network.transport`, `network.type` | `tcp`, `udp`, `mptcp` or `sctp`, and `ipv4` or `ipv6` |
-| `container.id` | The container of the process |
+| `container.id`, `container.name` | The container of the process, and the name that its pod gives it. The name is there only in a pod of Kubernetes, and only once the node has said it |
+| `orchestrator.*` | The pod of Kubernetes that the process runs in. `type` is `kubernetes` and `resource.type` is `pod`. `resource.id` is the uid of the pod, which is in the path of its control group. `namespace` and `resource.name` are its namespace and its name, which the sensor reads from the files of the node, and they are missing when the node does not say them. See [kubernetes.md](kubernetes.md#the-alerts) |
 | `host.hostname`, `host.boot.id`, `agent.*` | The machine, its boot, and the version and the run of the sensor. A replay does not know the machine |
 
 ## Fields of the sensor
@@ -147,7 +148,7 @@ It says what the other format says. Only the lines of `-metrics` are missing: th
 | `evidences[0].file.*` | The file of `file.*` in the other format: `path`, `name`, the inode as `uid` and the owner as `owner.uid`. In a finding about a refusal it is the file that was not let run. The name is empty when the path is not known, or when the process did not give a whole one |
 | `evidences[0].src_endpoint.*`, `evidences[0].dst_endpoint.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
 | `evidences[0].connection_info.*` | `direction_id` is 0, not known. `protocol_ver_id` is 4 or 6. `protocol_name` and `protocol_num` are `tcp` and 6, `udp` and 17, `sctp` and 132, or `mptcp` with no number |
-| `evidences[0].container.uid` | The container of the process |
+| `evidences[0].container.*` | The container of the process: `uid`. In a pod of Kubernetes it also has `name`, the name that the pod gives the container, `pod_uuid`, the uid of the pod, and `orchestrator`, which is `kubernetes` |
 | `evidences[1]` and after | One for each relay, with `relay` as its `name`: its `process`, with `pid`, `uid`, `name` and `path`, and the two ends of its connection |
 
 ### Under `unmapped`
@@ -166,12 +167,13 @@ What the schema has no attribute for. The names are the ones of the [fields of t
 | `unmapped.relays` | For each relay, in the order of the evidence: its `entity_id`, which is the `process.uid` of its evidence, whether the shell reads from it and writes to it, through which processes, and its `layer_inode` |
 | `unmapped.lost` | How many events of each kind were lost |
 
-Three more are fields of the schema in the other format, and have no attribute in this one:
+Five more are fields of the schema in the other format, and have no attribute in this one:
 
 | Attribute | What it holds |
 | --- | --- |
 | `unmapped.args` | `process.args`: the arguments one by one. `cmd_line` has them with a space between them |
 | `unmapped.file_gid`, `unmapped.file_mode` | `file.gid` and `file.mode` of the file that the alert is about |
+| `unmapped.orchestrator.namespace`, `unmapped.orchestrator.resource.name` | `orchestrator.namespace` and `orchestrator.resource.name`: the namespace and the name of the pod. The uid of the pod is in `evidences[0].container.pod_uuid`. A process of a pod that is in no container has no container to say it, and then it is here, in `unmapped.orchestrator.resource.id` |
 
 Some fields of the other format have no place of their own here, because another attribute says the same: `shellwatch.severity` is `severity`, `process.args_count` is the length of `unmapped.args`, `network.type` is `protocol_ver_id`, and `process.real_user.id` is `actor.user.uid`, or `unmapped.credentials.new.uid.real` in an alert about credentials.
 

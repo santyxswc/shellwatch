@@ -48,6 +48,7 @@ type record struct {
 	Code       *codeRec          `json:"code,omitempty"`
 	Helpers    *helpersRec       `json:"helpers,omitempty"`
 	Refused    *refusedRec       `json:"refused,omitempty"`
+	Pod        *podRec           `json:"pod,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -249,6 +250,16 @@ type dirRec struct {
 // helpersRec is the recorded form of domain.Helpers.
 type helpersRec struct {
 	Paths []text `json:"paths"`
+}
+
+// podRec is the recorded form of domain.Pod. The name of the container is left
+// out when it is not known.
+type podRec struct {
+	CgroupID  uint64 `json:"cgroup_id"`
+	UID       text   `json:"uid"`
+	Namespace text   `json:"namespace"`
+	Name      text   `json:"name"`
+	Container text   `json:"container,omitempty"`
 }
 
 // fromProgram converts the program of an execution to its recorded form. One
@@ -530,6 +541,11 @@ func toRecord(ev domain.Event) (record, error) {
 				ByAsker:           r.ByAsker,
 			}
 		}
+	case domain.KindPod:
+		if missing = ev.Pod == nil; !missing {
+			p := ev.Pod
+			rec.Pod = &podRec{CgroupID: p.CgroupID, UID: text(p.UID), Namespace: text(p.Namespace), Name: text(p.Name), Container: text(p.Container)}
+		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
 	}
@@ -752,6 +768,11 @@ func (rec record) toEvent() (domain.Event, error) {
 				ByFile:            r.ByFile,
 				ByAsker:           r.ByAsker,
 			}
+		}
+	case domain.KindPod:
+		if missing = rec.Pod == nil; !missing {
+			p := rec.Pod
+			ev.Pod = &domain.Pod{CgroupID: p.CgroupID, UID: string(p.UID), Namespace: string(p.Namespace), Name: string(p.Name), Container: string(p.Container)}
 		}
 	}
 	if missing {

@@ -2,7 +2,9 @@ name: Release
 
 # Builds the binary of a tagged version and attaches it to the release with
 # its checksum, a signature of the checksums, a bill of materials and a signed
-# statement of where and how it was built.
+# statement of where and how it was built. The same binary goes into a
+# container image, which is pushed to the registry of the repository, signed,
+# and has its own statement.
 on:
   push:
     tags:
@@ -15,6 +17,9 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  IMAGE: ghcr.io/santyxswc/shellwatch
+
 jobs:
   release:
     name: Build and attest
@@ -24,6 +29,7 @@ jobs:
       contents: write # attach the files to the release
       id-token: write # sign the attestations with the identity of this run
       attestations: write # store the attestations
+      packages: write # push the image, its signature and its statement
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +38,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # a release is built from a clean module download
+      # Before anything is published: a manifest that names another version
+      # would run an image that is not the one of this release.
+      - name: Check that the DaemonSet names this version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          named=$(sed -n 's/^ *image: *//p' packaging/kubernetes/30-daemonset.yaml)
+          if [ "${named}" != "${IMAGE}:${TAG}" ]; then
+            echo "::error file=packaging/kubernetes/30-daemonset.yaml::the DaemonSet names ${named}, and this release is ${IMAGE}:${TAG}"
+            exit 1
+          fi
       - name: Test
         run: make test
       - name: Build
@@ -54,6 +71,34 @@ jobs:
           cp examples/exceptions.yaml stage/examples/
           cp bpf/LICENSE.GPL-2.0 bpf/LICENSE.BSD-2-Clause stage/bpf/
           tar -C stage -czf "dist/shellwatch_${TAG}_linux_amd64.tar.gz" shellwatch LICENSE README.md bpf systemd examples
+      # The image holds the binary that was just built, and nothing else that
+      # runs. Its digest is asked from the registry, which is where it counts.
+      - name: Build and push the image
+        id: image
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          make image IMAGE="${IMAGE}:${TAG}" VERSION="${TAG}"
+          docker login ghcr.io --username "${ACTOR}" --password-stdin <<< "${GH_TOKEN}"
+          docker push "${IMAGE}:${TAG}"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for the image: ${digest}"; exit 1; }
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+      # The manifests in one file, with the image named by its digest: what
+      # this file runs cannot be changed by moving a tag.
+      - name: Manifests with the digest of the image
+        env:
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          out="dist/shellwatch_${TAG}_kubernetes.yaml"
+          for file in packaging/kubernetes/*.yaml; do
+            echo "---"
+            sed "s|^\( *image: *${IMAGE}:${TAG}\)\$|\1@${DIGEST}|" "${file}"
+          done > "${out}"
+          grep -q "image: ${IMAGE}:${TAG}@${DIGEST}\$" "${out}"
       - name: Bill of materials
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -72,6 +117,11 @@ jobs:
       - name: Sign the checksums
         working-directory: dist
         run: cosign sign-blob --yes --bundle checksums.txt.sigstore.json checksums.txt
+      # The signature of the image is kept next to it in the registry.
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
       - name: Attest the build
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -79,6 +129,12 @@ jobs:
             dist/*.tar.gz
             dist/*.deb
             dist/*.rpm
+      - name: Attest the build of the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
       - name: Attest the bill of materials
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:

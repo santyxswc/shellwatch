@@ -1,6 +1,7 @@
 /*
  * @file privilege_linux.go
- * @brief Gives up the capabilities that a process does not need any more, in all of its threads.
+ * @brief Gives up the capabilities that a process does not need any more, and the user it started as, in all of
+ *        its threads.
  * @author Santiago Caicedo
  */
 
@@ -46,6 +47,38 @@ func Keep(keep ...int) error {
 	runtime.KeepAlive(&data)
 	if errno != 0 {
 		return fmt.Errorf("give up capabilities: %w", errno)
+	}
+	return nil
+}
+
+// Become makes this process run as another user, with the group of the same
+// number and no other group, in all of its threads. It is for a process that
+// had to start as root to be given capabilities at all, as in a container.
+// The process needs CAP_SETUID and CAP_SETGID, and has to call Keep afterwards:
+// the capabilities that it may use stay as they were, so that Keep can choose
+// among them, and the ones in use are gone.
+//
+// A process that changes its user is treated by the kernel as one that holds
+// secrets, and the files about itself in /proc become those of root. It is
+// told that this one holds none, as a process that started as that user would
+// not.
+func Become(id uint32) error {
+	if _, _, errno := syscall.AllThreadsSyscall(unix.SYS_PRCTL, unix.PR_SET_KEEPCAPS, 1, 0); errno != 0 {
+		return fmt.Errorf("keep the capabilities across the change of user: %w", errno)
+	}
+	// The calls of the syscall package change every thread. Those of
+	// golang.org/x/sys/unix change one.
+	if err := syscall.Setgroups([]int{}); err != nil {
+		return fmt.Errorf("give up the groups: %w", err)
+	}
+	if err := syscall.Setresgid(int(id), int(id), int(id)); err != nil {
+		return fmt.Errorf("become group %d: %w", id, err)
+	}
+	if err := syscall.Setresuid(int(id), int(id), int(id)); err != nil {
+		return fmt.Errorf("become user %d: %w", id, err)
+	}
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("own the files of this process in /proc: %w", err)
 	}
 	return nil
 }

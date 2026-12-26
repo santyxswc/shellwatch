@@ -46,7 +46,9 @@ type document struct {
 	Source      *endpoint  `json:"source,omitempty"`
 	Destination *endpoint  `json:"destination,omitempty"`
 	Container   *container `json:"container,omitempty"`
-	Shellwatch  ownFields  `json:"shellwatch"`
+	// Orchestrator is the pod of Kubernetes that the process runs in.
+	Orchestrator *orchestrator `json:"orchestrator,omitempty"`
+	Shellwatch   ownFields     `json:"shellwatch"`
 }
 
 type ecsFields struct {
@@ -144,6 +146,21 @@ type endpoint struct {
 
 type container struct {
 	ID text `json:"id"`
+	// Name is the one that the pod gives the container.
+	Name text `json:"name,omitempty"`
+}
+
+// orchestrator says which pod a process runs in. The resource is the pod.
+type orchestrator struct {
+	Type      string   `json:"type"`
+	Namespace text     `json:"namespace,omitempty"`
+	Resource  resource `json:"resource"`
+}
+
+type resource struct {
+	Type string `json:"type"`
+	ID   text   `json:"id"`
+	Name text   `json:"name,omitempty"`
 }
 
 // ownFields are the ones that the schema has no name for.
@@ -250,7 +267,13 @@ func (w *Writer) alert(a *detect.Alert) *document {
 	doc.File = fileOf(a)
 	doc.connection(a)
 	if a.Container != "" {
-		doc.Container = &container{ID: text(a.Container)}
+		doc.Container = &container{ID: text(a.Container), Name: text(a.Pod.Container)}
+	}
+	if a.Pod.UID != "" {
+		doc.Orchestrator = &orchestrator{
+			Type: alertline.Kubernetes, Namespace: text(a.Pod.Namespace),
+			Resource: resource{Type: alertline.PodResource, ID: text(a.Pod.UID), Name: text(a.Pod.Name)},
+		}
 	}
 	doc.Shellwatch = w.own(a)
 	return doc

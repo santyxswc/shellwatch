@@ -1,0 +1,8 @@
+# @file Dockerfile.dockerignore
+# @brief What is sent to the builder of the image of the sensor: the three kinds of file that it copies.
+# @author Santiago Caicedo
+*
+!bin/shellwatch
+!LICENSE
+!bpf/LICENSE.GPL-2.0
+!bpf/LICENSE.BSD-2-Clause

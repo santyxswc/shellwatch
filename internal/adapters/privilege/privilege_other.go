@@ -15,3 +15,8 @@ import "errors"
 func Keep(...int) error {
 	return errors.ErrUnsupported
 }
+
+// Become always fails with errors.ErrUnsupported on this platform.
+func Become(uint32) error {
+	return errors.ErrUnsupported
+}

@@ -114,6 +114,49 @@ jobs:
       - name: Run the service under systemd
         run: make test-service VERSION=v0.0.0
 
+  image:
+    name: Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The scanner is pinned in the Makefile. What it reports and is left as
+      # it is has its reason in packaging/trivyignore.yaml.
+      - name: Build the image and scan it, its Dockerfile and the manifests
+        run: make scan VERSION=v0.0.0
+
+  kubernetes:
+    name: Kubernetes (runner)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # A Kubernetes whose node is this machine, so that the kubelet, the
+      # control groups and the process ids are those of a real node. One whose
+      # node is a container would show the sensor another machine than the one
+      # its kernel programs see.
+      - name: Download k3s
+        env:
+          VERSION: v1.37.4+k3s1
+          SHA256: ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107
+        run: |
+          mkdir -p bin
+          curl -sSfL -o bin/k3s "https://github.com/k3s-io/k3s/releases/download/${VERSION/+/%2B}/k3s"
+          echo "${SHA256}  bin/k3s" | sha256sum --check
+          chmod +x bin/k3s
+      - name: Run the sensor as a DaemonSet and open a shell from a pod
+        run: make test-kubernetes VERSION=v0.0.0
+
   kernel:
     name: Kernel (${{ matrix.kernel }})
     runs-on: ubuntu-26.04

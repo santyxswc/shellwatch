@@ -1,0 +1,129 @@
+# @file 30-daemonset.yaml
+# @brief Runs the sensor on every node: as root with five capabilities while it starts, and as a user of its
+#        own with none once it is watching.
+# @author Santiago Caicedo
+#
+# The reasons for every setting are in docs/kubernetes.md and in ADR 0025.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: shellwatch
+  namespace: shellwatch
+  labels:
+    app.kubernetes.io/name: shellwatch
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shellwatch
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shellwatch
+    spec:
+      # The process ids that the kernel programs report are those of the node. With ids of its own the
+      # sensor could not read the path of a program that was already running.
+      hostPID: true
+      # It needs none of the three.
+      hostNetwork: false
+      hostIPC: false
+      # It talks to nobody, the API server included: no token, and no names of services.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Every node, the ones of the control plane included, and before the pods it is there to watch.
+      tolerations:
+        - operator: Exists
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: shellwatch
+          # A version, never "latest". docs/kubernetes.md says how to name it by its digest.
+          image: ghcr.io/santyxswc/shellwatch:v1.1.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - run
+            - -output=ecs
+            - -metrics=5m
+            - -exceptions=/etc/shellwatch/exceptions.yaml
+            # Once its programs are loaded it becomes this user, which nothing else on the node should
+            # be, and gives up every capability.
+            - -user=62871
+            # The pod has a name of its own. The alerts say the node.
+            - -hostname=$(NODE_NAME)
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            # Kubernetes gives capabilities only to a container that starts as root.
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                # Load the kernel programs.
+                - BPF
+                - PERFMON
+                # Read the path of the programs that were already running.
+                - SYS_PTRACE
+                # Become the other user.
+                - SETUID
+                - SETGID
+            seccompProfile:
+              type: RuntimeDefault
+            # The profile of the runtime lets a container look only at its own processes, and the
+            # sensor is there to look at the others.
+            appArmorProfile:
+              type: Unconfined
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: cgroup
+              mountPath: /sys/fs/cgroup
+              readOnly: true
+            - name: pod-logs
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: container-logs
+              mountPath: /var/log/containers
+              readOnly: true
+            - name: exceptions
+              mountPath: /etc/shellwatch/exceptions.yaml
+              subPath: exceptions.yaml
+              readOnly: true
+      volumes:
+        # The control groups of the whole node: a container sees only its own otherwise.
+        - name: cgroup
+          hostPath:
+            path: /sys/fs/cgroup
+            type: Directory
+        # Where the kubelet keeps the logs of each pod. The sensor reads the names of the directories,
+        # which say the namespace, the pod and the container. It does not read the logs.
+        - name: pod-logs
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: container-logs
+          hostPath:
+            path: /var/log/containers
+            type: Directory
+        - name: exceptions
+          configMap:
+            name: shellwatch-exceptions
