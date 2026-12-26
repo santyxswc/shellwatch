@@ -27,6 +27,7 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/ecs"
 	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
 	"github.com/santyxswc/shellwatch/internal/adapters/hostinfo"
+	"github.com/santyxswc/shellwatch/internal/adapters/ocsf"
 	"github.com/santyxswc/shellwatch/internal/adapters/systemd"
 	"github.com/santyxswc/shellwatch/internal/app"
 	"github.com/santyxswc/shellwatch/internal/app/baseline"
@@ -49,16 +50,17 @@ const (
 const (
 	formatText  = "text"
 	formatECS   = "ecs"
+	formatOCSF  = "ocsf"
 	formatJSONL = "jsonl"
 )
 
 const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
-  shellwatch run     [-output text|ecs|jsonl] [-show KINDS] [-exceptions FILE] [-metrics TIME]
+  shellwatch run     [-output text|ecs|ocsf|jsonl] [-show KINDS] [-exceptions FILE] [-metrics TIME]
                                                                 watch the kernel and print alerts as they happen
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
-  shellwatch replay  [-output text|ecs|jsonl] [-show KINDS] FILE
+  shellwatch replay  [-output text|ecs|ocsf|jsonl] [-show KINDS] FILE
                                                                 read a recording ("-" for stdin); needs no privileges
   shellwatch baseline FILE                                      propose exceptions from a recording, for you to review
   shellwatch doctor  [-output text|json]                        say whether the sensor can run on this machine, and why not
@@ -66,9 +68,10 @@ Usage:
 
 Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, holdings,
-creds, code, helpers, loss, or all. Without -show it shows losses only. ecs output
-is for the tools that collect logs: alerts and losses, one JSON object per line,
-with the names of the Elastic Common Schema. See docs/alerts.md. jsonl output and
+creds, code, helpers, loss, or all. Without -show it shows losses only. ecs and
+ocsf output are for the tools that collect logs: alerts and losses, one JSON
+object per line, with the names of the Elastic Common Schema or in the form of
+the Open Cybersecurity Schema Framework. See docs/alerts.md. jsonl output and
 recordings carry every event and no alerts: replaying them gives the alerts again.
 
 -exceptions names a YAML file that says which programs, by the identity of
@@ -239,7 +242,7 @@ type output struct {
 	// asker is who the engine's questions to the kernel go to. It is nil in a
 	// replay: the answers are in the recording already.
 	asker app.Asker
-	// origin is where ecs output says that the alerts come from.
+	// origin is where ecs and ocsf output say that the alerts come from.
 	origin ecs.Origin
 }
 
@@ -284,13 +287,19 @@ func newPipeline(o output) (pipeline, error) {
 			sink:   app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)),
 			engine: engine, table: table, metrics: out.Metrics,
 		}, nil
+	case formatOCSF:
+		// It has no place for how the sensor is doing: see ADR 0024.
+		table := proctable.New(proctable.Options{})
+		out := ocsf.NewWriter(o.w, o.origin)
+		engine := detect.New(table, detect.Options{Exceptions: o.except})
+		return pipeline{sink: app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine: engine, table: table}, nil
 	case formatJSONL:
 		if o.asker == nil {
 			return pipeline{sink: eventlog.NewWriter(o.w)}, nil
 		}
 		return pipeline{sink: asking(eventlog.NewWriter(o.w), o.asker)}, nil
 	default:
-		return pipeline{}, fmt.Errorf("unknown output format %q (want %s, %s or %s)", o.format, formatText, formatECS, formatJSONL)
+		return pipeline{}, fmt.Errorf("unknown output format %q (want %s, %s, %s or %s)", o.format, formatText, formatECS, formatOCSF, formatJSONL)
 	}
 }
 
@@ -351,7 +360,7 @@ func parseKinds(list string) ([]domain.Kind, error) {
 // cmdRun prints live kernel events.
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("run", stderr)
-	format := fs.String("output", formatText, "output format: text, ecs or jsonl")
+	format := fs.String("output", formatText, "output format: text, ecs, ocsf or jsonl")
 	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	exceptions := fs.String("exceptions", "", "YAML file of exceptions")
 	interval := fs.Duration("metrics", 0, "how often ecs output says how the sensor is doing, such as 5m; 0 is never")
@@ -564,7 +573,7 @@ func reportLosses(src liveSource, stderr io.Writer) {
 // cmdReplay prints the events of a recording.
 func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	fs := newFlagSet("replay", stderr)
-	format := fs.String("output", formatText, "output format: text, ecs or jsonl")
+	format := fs.String("output", formatText, "output format: text, ecs, ocsf or jsonl")
 	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	if ok, code := parseFlags(fs, args, 1, stderr); !ok {
 		return code

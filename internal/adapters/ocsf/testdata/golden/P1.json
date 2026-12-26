@@ -1,0 +1,194 @@
+{
+  "activity_id": 1,
+  "activity_name": "Create",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "class_uid": 2004,
+  "class_name": "Detection Finding",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create",
+  "time": 1767323045000,
+  "time_dt": "2026-01-02T03:04:05.000006789Z",
+  "severity_id": 4,
+  "severity": "High",
+  "status_id": 1,
+  "status": "New",
+  "is_alert": true,
+  "message": "unearned-privilege: bash (pid 42): first reason; second reason",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "shellwatch",
+      "vendor_name": "shellwatch",
+      "version": "1.2.3"
+    },
+    "profiles": [
+      "host",
+      "datetime"
+    ],
+    "uid": "RUN42-1",
+    "sequence": 1
+  },
+  "finding_info": {
+    "uid": "RUN42-incident-1",
+    "title": "unearned-privilege: bash (pid 42)",
+    "desc": "first reason; second reason",
+    "created_time": 1767323045000,
+    "analytic": {
+      "type_id": 1,
+      "type": "Rule",
+      "uid": "P1",
+      "name": "unearned-privilege",
+      "desc": "A process became root, or took capabilities, that its old credentials did not allow it to take."
+    },
+    "attacks": [
+      {
+        "tactic": {
+          "uid": "TA0004",
+          "name": "Privilege Escalation"
+        },
+        "technique": {
+          "uid": "T1068",
+          "name": "Exploitation for Privilege Escalation"
+        }
+      }
+    ]
+  },
+  "device": {
+    "hostname": "web-01",
+    "boot_uid": "0b5c1f9e-1111-2222-3333-444455556666",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "actor": {
+    "process": {
+      "pid": 42,
+      "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+      "name": "bash"
+    },
+    "user": {
+      "uid": "1000"
+    }
+  },
+  "evidences": [
+    {
+      "name": "subject",
+      "process": {
+        "pid": 42,
+        "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+        "name": "bash",
+        "cmd_line": "bash -i",
+        "created_time": 1767322985000,
+        "created_time_dt": "2026-01-02T03:03:05.000006789Z",
+        "file": {
+          "name": "bash",
+          "path": "/usr/bin/bash",
+          "type_id": 1
+        },
+        "user": {
+          "uid": "0"
+        },
+        "parent_process": {
+          "pid": 7,
+          "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+          "name": "sshd",
+          "path": "/usr/sbin/sshd"
+        },
+        "ancestry": [
+          {
+            "pid": 7,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+            "name": "sshd",
+            "path": "/usr/sbin/sshd"
+          },
+          {
+            "pid": 1,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-1-0",
+            "name": "systemd",
+            "path": "/usr/lib/systemd/systemd"
+          }
+        ]
+      },
+      "container": {
+        "uid": "3f2a9c1d3f2a"
+      }
+    }
+  ],
+  "unmapped": {
+    "incident": {
+      "id": 1,
+      "change": "opened",
+      "rules": [
+        "P1"
+      ],
+      "signals": 1,
+      "root_entity_id": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000"
+    },
+    "reasons": [
+      "first reason",
+      "second reason"
+    ],
+    "trigger": "creds",
+    "file": "/usr/bin/bash",
+    "image": "bash",
+    "stdio": [
+      "closed",
+      "closed",
+      "closed"
+    ],
+    "credentials": {
+      "old": {
+        "uid": {
+          "real": 1000,
+          "effective": 1000,
+          "saved": 1000,
+          "filesystem": 1000
+        },
+        "gid": {
+          "real": 1000,
+          "effective": 1000,
+          "saved": 1000,
+          "filesystem": 1000
+        },
+        "effective_capabilities": [],
+        "permitted_capabilities": [],
+        "user_namespace_depth": 0,
+        "user_namespace": 0
+      },
+      "new": {
+        "uid": {
+          "real": 0,
+          "effective": 0,
+          "saved": 0,
+          "filesystem": 0
+        },
+        "gid": {
+          "real": 0,
+          "effective": 0,
+          "saved": 0,
+          "filesystem": 0
+        },
+        "effective_capabilities": [
+          "cap_setuid",
+          "cap_sys_admin"
+        ],
+        "permitted_capabilities": [
+          "cap_setuid",
+          "cap_sys_admin"
+        ],
+        "user_namespace_depth": 0,
+        "user_namespace": 4026531837
+      },
+      "gained": [
+        "cap_setuid",
+        "cap_sys_admin"
+      ]
+    },
+    "cgroup": "/system.slice/ssh.service",
+    "lineage_complete": true,
+    "args": [
+      "bash",
+      "-i"
+    ]
+  }
+}
