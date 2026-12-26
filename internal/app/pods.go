@@ -132,6 +132,10 @@ func subjectOf(ev domain.Event) domain.ProcKey {
 		return ev.Creds.Key
 	case ev.Code != nil:
 		return ev.Code.Key
+	case ev.Refused != nil:
+		// The process asked for a program and goes on as it was: the alert
+		// about it says where it runs.
+		return ev.Refused.Key
 	default:
 		return domain.ProcKey{}
 	}

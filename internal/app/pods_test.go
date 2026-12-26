@@ -364,11 +364,12 @@ func TestEveryEventAboutAProcessAsks(t *testing.T) {
 			}
 		})
 	}
-	// A change of credentials and a mapping of code are about a process that
-	// the table has to know already.
+	// A change of credentials, a mapping of code and an execution that was
+	// refused are about a process that the table has to know already.
 	for name, ev := range map[string]domain.Event{
-		"creds": {Kind: domain.KindCreds, BootNs: uint64(time.Minute), Creds: &domain.Creds{Process: proc}},
-		"code":  {Kind: domain.KindCode, BootNs: uint64(time.Minute), Code: &domain.Code{Process: proc}},
+		"creds":   {Kind: domain.KindCreds, BootNs: uint64(time.Minute), Creds: &domain.Creds{Process: proc}},
+		"code":    {Kind: domain.KindCode, BootNs: uint64(time.Minute), Code: &domain.Code{Process: proc}},
+		"refused": {Kind: domain.KindRefused, BootNs: uint64(time.Minute), Refused: &domain.Refused{Process: proc}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := &node{pods: map[string][2]string{}, containers: map[string]string{appID: "app"}}

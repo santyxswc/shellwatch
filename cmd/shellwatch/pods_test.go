@@ -16,7 +16,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/santyxswc/shellwatch/internal/adapters/ebpfsource"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -55,6 +57,22 @@ func shellInAPod() *fakeLive {
 			".slice/cri-containerd-" + testContainerID + ".scope",
 	}}
 	src.events = append([]domain.Event{group}, src.events...)
+	return src
+}
+
+// refusalInAPod returns a fake source in which a program in a container of a
+// pod asks for a shell on a connection, and is refused.
+func refusalInAPod() *fakeLive {
+	src := shellInAPod()
+	// What ran in the pod before was no shell and had no connection.
+	server := src.events[1].Exec
+	server.Stdio[0] = domain.Descriptor{}
+	asker := server.Process
+	asker.Stdio[0] = domain.Descriptor{Mode: 0o140777, Sock: domain.Socket{Family: domain.AFInet}}
+	src.events = append(src.events, domain.Event{
+		Kind: domain.KindRefused, Time: src.events[1].Time,
+		Refused: &domain.Refused{Process: asker, Filename: "/bin/sh", Name: "sh", Asker: "node", ByFile: true},
+	})
 	return src
 }
 
@@ -98,6 +116,85 @@ func TestRunNamesThePodOfAnAlert(t *testing.T) {
 	if want := `{"name":"app","orchestrator":"kubernetes","pod_uuid":"` + testPodUID + `","uid":"` + testContainerID + `"}`; string(container) != want {
 		t.Errorf("ocsf output: container %s, want %s", container, want)
 	}
+}
+
+// A refusal is about a process that goes on running where it ran: the alert
+// says its pod, in the three outputs.
+func TestRunNamesThePodOfARefusal(t *testing.T) {
+	refusing := func(t *testing.T) deps {
+		t.Helper()
+		src := refusalInAPod()
+		d := onANode(src)
+		d.openBlocking = func(ebpfsource.Block) (liveSource, error) { return src, nil }
+		return d
+	}
+
+	code, stdout, stderr := invoke(refusing(t), "run", "-block")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+	const pod = ` container=3f2a9c1d3f2a namespace="shop" pod="web-7c9d" container_name="app" `
+	if strings.Count(stdout, " alert ") != 1 || !strings.Contains(stdout, pod) || !strings.Contains(stdout, `refused="/bin/sh"`) {
+		t.Errorf("text output: %q\nwant one alert about a refusal with %q", stdout, pod)
+	}
+
+	_, stdout, _ = invoke(refusing(t), "run", "-block", "-output", "ecs")
+	line := objects(t, stdout)[0]
+	event, _ := line["event"].(map[string]any)
+	types, _ := json.Marshal(event["type"])
+	container, _ := json.Marshal(line["container"])
+	orchestrator, _ := json.Marshal(line["orchestrator"])
+	if string(types) != `["denied"]` || string(container) != `{"id":"`+testContainerID+`","name":"app"}` ||
+		string(orchestrator) != `{"namespace":"shop","resource":{"id":"`+testPodUID+`","name":"web-7c9d","type":"pod"},"type":"kubernetes"}` {
+		t.Errorf("ecs output: type %s, container %s, orchestrator %s", types, container, orchestrator)
+	}
+
+	_, stdout, _ = invoke(refusing(t), "run", "-block", "-output", "ocsf")
+	line = objects(t, stdout)[0]
+	evidences, _ := line["evidences"].([]any)
+	subject, _ := evidences[0].(map[string]any)
+	container, _ = json.Marshal(subject["container"])
+	unmapped, _ := line["unmapped"].(map[string]any)
+	orchestrator, _ = json.Marshal(unmapped["orchestrator"])
+	if line["disposition_id"] != float64(2) ||
+		string(container) != `{"name":"app","orchestrator":"kubernetes","pod_uuid":"`+testPodUID+`","uid":"`+testContainerID+`"}` ||
+		string(orchestrator) != `{"namespace":"shop","resource":{"name":"web-7c9d"}}` {
+		t.Errorf("ocsf output: disposition %v, container %s, orchestrator %s", line["disposition_id"], container, orchestrator)
+	}
+}
+
+// With the names learned at the refusal itself: the program that asked was
+// seen before its pod had a directory on the node.
+func TestRunNamesThePodThatIsFirstKnownAtARefusal(t *testing.T) {
+	src := refusalInAPod()
+	// The node is asked again a second after the first time, by the clock of the events.
+	src.events[2].BootNs = src.events[1].BootNs + uint64(2*time.Second)
+	d := testDeps(src)
+	d.openBlocking = func(ebpfsource.Block) (liveSource, error) { return src, nil }
+	d.pods = &lateNode{}
+	code, stdout, stderr := invoke(d, "run", "-block", "-show", "pod,refused")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], ` pod cgroup=7 namespace="shop" pod="web-7c9d"`) ||
+		!strings.Contains(lines[1], " refused ") || !strings.Contains(lines[2], ` namespace="shop" pod="web-7c9d" container_name="app" `) {
+		t.Errorf("text output: %q\nwant the names, the refusal and an alert with the pod", stdout)
+	}
+}
+
+// lateNode is a node that knows the pod of the tests from the second question on.
+type lateNode struct {
+	fakeNode
+	asked int
+}
+
+// Pod knows nothing the first time.
+func (n *lateNode) Pod(uid string) (namespace, name string, found bool) {
+	if n.asked++; n.asked == 1 {
+		return "", "", false
+	}
+	return n.fakeNode.Pod(uid)
 }
 
 func TestRunShowsTheEventOfThePodWhenAsked(t *testing.T) {

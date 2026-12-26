@@ -137,6 +137,32 @@ An exception whose file is not found is left out, and the sensor says so when it
 
 An exception cannot name a namespace or a pod. It names a file and where it runs, and the file of an image is the same in every pod that uses it.
 
+## Refusing the shell
+
+The DaemonSet only reports. `run -block` makes the kernel [refuse a shell on a connection](detections/R1-direct-shell.md#refusing-the-shell) before it runs, in a pod as anywhere else on the node, and the alert about a refusal says the pod like any other. It is not turned on in the manifests, and it was not tried in a cluster. To turn it on, the DaemonSet needs two changes:
+
+```yaml
+          args:
+            - run
+            - -block
+          # …
+          volumeMounts:
+            - name: security
+              mountPath: /sys/kernel/security
+              readOnly: true
+      volumes:
+        - name: security
+          hostPath:
+            path: /sys/kernel/security
+            type: Directory
+```
+
+- **The node must have `bpf` among its active security modules**, in `/sys/kernel/security/lsm`. Many distributions leave it out, Ubuntu among them, and then it takes the `lsm=` parameter of the kernel and a restart of the node. `cat /sys/kernel/security/lsm` on the node tells.
+- **The sensor reads that file before it loads anything**, and a container does not have it: the directory is a file system of its own, which the runtime does not mount. That is what the volume is for. It is read-only, and the sensor reads that one file.
+- **No capability more.** The programs that refuse are loaded and attached with `BPF` and `PERFMON`, which the DaemonSet already has, and they stay attached after the sensor gives both up.
+- **On a node that cannot, the sensor does not start.** It ends with an error that says why, and never watches without refusing. The kubelet starts it again and again, so the pod of that node shows `CrashLoopBackOff` and the node has no sensor at all until `-block` is taken out or the kernel is fixed. In a cluster where only some nodes can, use two DaemonSets with a `nodeSelector` each, and `-block` in one of them.
+- Run without `-block` first, and write the [exceptions](#exceptions) that the alerts ask for, as [for the service](service.md). What is refused is refused for every pod of the node.
+
 ## What it needs, and what was not tried
 
 - A kernel from 5.15 on with BTF, and the unified control group hierarchy (cgroup v2), as [everywhere](../README.md#limitations-today).
