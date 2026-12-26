@@ -8,6 +8,18 @@ $ sudoedit /etc/shellwatch/exceptions.yaml
 $ sudo systemctl enable --now shellwatch
 ```
 
+Before installing, check that the files are the ones that the release workflow of this repository built. `checksums.txt` lists every file of the release and is signed with the identity of that workflow, with no key that somebody keeps; each package also has a statement of where and how it was built:
+
+```console
+$ cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+    --certificate-identity https://github.com/santyxswc/shellwatch/.github/workflows/release.yml@refs/tags/v1.0.0 \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+$ sha256sum --check --ignore-missing checksums.txt
+$ gh attestation verify shellwatch_v1.0.0_linux_amd64.deb --repo santyxswc/shellwatch
+```
+
+The signature of the checksums is there from v1.0.0 on. The releases before it have the checksums and the statements.
+
 The installation does not start the service: the [exceptions](exceptions.md) of the machine come first. The file that is installed has none, and there is an example in `/usr/share/doc/shellwatch`. An upgrade keeps your file, and starts the new version if the old one was running.
 
 Without a package, [`packaging/systemd/shellwatch.service`](../packaging/systemd/shellwatch.service) runs the sensor under systemd. The archive of a release has it too.

@@ -1,8 +1,8 @@
 name: Release
 
 # Builds the binary of a tagged version and attaches it to the release with
-# its checksum, a bill of materials and a signed statement of where and how
-# it was built.
+# its checksum, a signature of the checksums, a bill of materials and a signed
+# statement of where and how it was built.
 on:
   push:
     tags:
@@ -65,6 +65,13 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum -- * > checksums.txt
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # The signature is made with the identity of this run and no key is
+      # kept anywhere. It covers the list of checksums, and through it every
+      # file of the release.
+      - name: Sign the checksums
+        working-directory: dist
+        run: cosign sign-blob --yes --bundle checksums.txt.sigstore.json checksums.txt
       - name: Attest the build
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
