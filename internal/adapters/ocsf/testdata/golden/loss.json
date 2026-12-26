@@ -1,0 +1,55 @@
+{
+  "activity_id": 1,
+  "activity_name": "General Error",
+  "category_uid": 6,
+  "category_name": "Application Activity",
+  "class_uid": 6008,
+  "class_name": "Application Error",
+  "type_uid": 600801,
+  "type_name": "Application Error: General Error",
+  "time": 1767323045000,
+  "time_dt": "2026-01-02T03:04:05.000006789Z",
+  "severity_id": 3,
+  "severity": "Medium",
+  "message": "the sensor lost 11 event(s)",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "shellwatch",
+      "vendor_name": "shellwatch",
+      "version": "1.2.3"
+    },
+    "profiles": [
+      "host",
+      "datetime"
+    ],
+    "uid": "RUN42-1",
+    "sequence": 1
+  },
+  "device": {
+    "hostname": "web-01",
+    "boot_uid": "0b5c1f9e-1111-2222-3333-444455556666",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "unmapped": {
+    "lost": [
+      {
+        "kind": "exec",
+        "count": 1
+      },
+      {
+        "kind": "fork",
+        "count": 3
+      },
+      {
+        "kind": "exit",
+        "count": 5
+      },
+      {
+        "kind": "code",
+        "count": 2
+      }
+    ]
+  }
+}

@@ -42,7 +42,7 @@ Some programs are in one of those states by design: a service that inetd or syst
 $ sudo bin/shellwatch run -exceptions /etc/shellwatch/exceptions.yaml
 ```
 
-For the tools that collect logs, `-output ecs` writes each alert as a line of JSON with the field names of the Elastic Common Schema: the process and its parent, the file, both ends of the connection, the rule and the technique of MITRE ATT&CK. [docs/alerts.md](docs/alerts.md)
+For the tools that collect logs, `-output ecs` writes each alert as a line of JSON with the field names of the Elastic Common Schema: the process and its parent, the file, both ends of the connection, the rule and the technique of MITRE ATT&CK. `-output ocsf` writes the same as a Detection Finding of the Open Cybersecurity Schema Framework, and the tests check what it writes against the schema. [docs/alerts.md](docs/alerts.md)
 
 Live, the sensor is quiet until something is wrong. `-show` adds the events it is working from:
 

@@ -9,6 +9,8 @@ $ shellwatch replay -output ecs recording.jsonl     # the same alerts from a rec
 
 The [service](service.md) does the first of these and leaves the lines in the journal.
 
+`-output ocsf` writes the same alerts for the tools that take the Open Cybersecurity Schema Framework. It is [at the end](#the-same-alerts-in-ocsf).
+
 An alert is written when an incident opens and again when it gets worse, as in the text output. Everything is printable ASCII. What the watched system chose, such as a name or an argument, cannot do anything to the terminal of whoever looks at it.
 
 ## Fields of the schema
@@ -99,3 +101,76 @@ A line has less than 41 KiB. The journal of systemd breaks a line of 48 KiB in t
 ## Losses
 
 When the sensor could not see something it writes a line about it, with `event.dataset` set to `shellwatch.loss`. Alert on that one as well: between two of those lines, no alert does not mean that nothing happened.
+
+## The same alerts in OCSF
+
+`-output ocsf` writes each alert as a [Detection Finding](https://schema.ocsf.io/1.10.0/classes/detection_finding) of the [Open Cybersecurity Schema Framework](https://schema.ocsf.io) 1.10.0, with the profiles `host` and `datetime`. It is one object per line too, in printable ASCII, and with the same limit of length. The reasons are in [ADR 0024](adr/0024-alerts-are-also-written-as-detection-findings-of-ocsf.md).
+
+```console
+$ sudo shellwatch run -output ocsf -exceptions /etc/shellwatch/exceptions.yaml
+$ shellwatch replay -output ocsf recording.jsonl
+```
+
+It says what the other format says. Only the lines of `-metrics` are missing: the schema has no class for them, and `-metrics` needs `-output ecs`.
+
+### Attributes of the schema
+
+| Attribute | What it holds |
+| --- | --- |
+| `class_uid`, `category_uid` | 2004 and 2: a Detection Finding, among the findings. `class_name` and `category_name` say it in words |
+| `activity_id`, `type_uid` | 1, `Create`, for the alert that opens an incident. 2, `Update`, for any other: the incident got worse, was located or was repeated. `type_uid` is 200401 or 200402. `activity_name` and `type_name` say it in words |
+| `time`, `time_dt` | When the kernel saw it: in milliseconds since 1970, and as text with the nanoseconds |
+| `severity_id`, `severity` | 2 for low, 3 for medium, 4 for high and 5 for critical: the highest of the incident so far |
+| `status_id`, `status` | Always 1, `New`. The sensor does not know when somebody looks at a finding |
+| `is_alert` | Always true |
+| `message` | What was seen, in words, as in the other format |
+| `metadata.version`, `metadata.profiles` | `1.10.0`, and the profiles that the line uses |
+| `metadata.product.*` | `shellwatch`, and the version of the sensor |
+| `metadata.uid`, `metadata.sequence` | An id that no other line has, and the number of the line in this run. A replay writes no id |
+| `metadata.is_truncated` | Part of the line was left out to keep it short. See `unmapped.lineage_left_out` and `unmapped.relays_left_out` |
+| `finding_info.uid` | The incident: the id of the run, and the number of the incident in it. All the alerts of an incident have the same. In a replay it is unique only within the recording |
+| `finding_info.title`, `finding_info.desc` | The rule and the process, and what the rule saw |
+| `finding_info.created_time`, `finding_info.modified_time` | The time of the alert: the first in the alert that opens the incident, the second in the others |
+| `finding_info.analytic.*` | The rule that raised it: `uid` is `R1`, `name` is `direct-shell`, `desc` says what it checks. `type_id` is 1, a rule |
+| `finding_info.attacks` | The techniques of MITRE ATT&CK that the rule stands for, each with its name and its tactic. One that is a part of another is the `sub_technique` |
+| `device.*` | The machine: `hostname`, and `boot_uid` for its boot. `type_id` is 0: the sensor does not know what kind of machine it is. A replay does not know the machine and writes no device |
+| `actor.process`, `actor.user.uid` | The process that the alert is about, by its pid, id and name, and its real user. In an alert about credentials (P1, P2 and P4) the user is the one from before the change: who it was |
+| `evidences[0]` | What the rule saw of the process that the alert is about. Its `name` is `subject` |
+| `evidences[0].process.*` | The process as it was at that instant: `pid`, `name`, `cmd_line`, `created_time`. `uid` is the `process.entity_id` of the other format. `cmd_line` is empty when the arguments are not known |
+| `evidences[0].process.file.*` | The path that was executed, and its last part as the name. It follows the rules of `process.executable` in the other format, and is missing when that one is |
+| `evidences[0].process.user.uid` | Its effective user. In an alert about credentials, the one after the change: who it became |
+| `evidences[0].process.parent_process.*` | The process that created it, with its `path` |
+| `evidences[0].process.ancestry` | The processes that it descends from, the nearest first, each with its `pid`, `uid`, `name` and `path`. The process itself is not in the list |
+| `evidences[0].file.*` | The file of `file.*` in the other format: `path`, `name`, the inode as `uid` and the owner as `owner.uid`. The name is empty when the path is not known |
+| `evidences[0].src_endpoint.*`, `evidences[0].dst_endpoint.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
+| `evidences[0].connection_info.*` | `direction_id` is 0, not known. `protocol_ver_id` is 4 or 6. `protocol_name` and `protocol_num` are `tcp` and 6, `udp` and 17, `sctp` and 132, or `mptcp` with no number |
+| `evidences[0].container.uid` | The container of the process |
+| `evidences[1]` and after | One for each relay, with `relay` as its `name`: its `process`, with `pid`, `uid`, `name` and `path`, and the two ends of its connection |
+
+### Under `unmapped`
+
+What the schema has no attribute for. The names are the ones of the [fields of the sensor](#fields-of-the-sensor) above, without `shellwatch.` before them, and they hold the same.
+
+| Attribute | What it holds |
+| --- | --- |
+| `unmapped.incident.*` | As `shellwatch.incident.*`. `change` tells apart what `activity_id` calls an update |
+| `unmapped.reasons`, `unmapped.trigger`, `unmapped.stdio`, `unmapped.cgroup` | As in the other format |
+| `unmapped.file`, `unmapped.image`, `unmapped.file_truncated`, `unmapped.args_truncated` | As in the other format |
+| `unmapped.credentials`, `unmapped.program`, `unmapped.started_by_kernel` | As in the other format |
+| `unmapped.lineage_complete`, `unmapped.lineage_left_out`, `unmapped.relays_left_out` | As in the other format. The lineage itself is in `evidences[0].process.ancestry` |
+| `unmapped.lineage` | Only the processes of the lineage whose program is on an overlay, each with its `entity_id` and its `layer_inode` |
+| `unmapped.relays` | For each relay, in the order of the evidence: its `entity_id`, which is the `process.uid` of its evidence, whether the shell reads from it and writes to it, through which processes, and its `layer_inode` |
+| `unmapped.lost` | How many events of each kind were lost |
+
+Three more are fields of the schema in the other format, and have no attribute in this one:
+
+| Attribute | What it holds |
+| --- | --- |
+| `unmapped.args` | `process.args`: the arguments one by one. `cmd_line` has them with a space between them |
+| `unmapped.file_gid`, `unmapped.file_mode` | `file.gid` and `file.mode` of the file that the alert is about |
+
+Some fields of the other format have no place of their own here, because another attribute says the same: `shellwatch.severity` is `severity`, `process.args_count` is the length of `unmapped.args`, `network.type` is `protocol_ver_id`, and `process.real_user.id` is `actor.user.uid`, or `unmapped.credentials.new.uid.real` in an alert about credentials.
+
+### Losses in OCSF
+
+A loss is written as an [Application Error](https://schema.ocsf.io/1.10.0/classes/application_error): `class_uid` is 6008, `activity_id` is 1, `severity_id` is 3, and `unmapped.lost` has how many events of each kind were lost. Alert on that class as well.

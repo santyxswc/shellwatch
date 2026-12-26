@@ -8,33 +8,31 @@ package ecs
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"time"
 
+	"github.com/santyxswc/shellwatch/internal/adapters/alertline"
 	"github.com/santyxswc/shellwatch/internal/app"
-	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
 // metrics are the counts of a run, all of them from its start.
 type metrics struct {
-	Uptime     float64          `json:"uptime_seconds"`
-	Events     uint64           `json:"events"`
-	EventsBy   []lost           `json:"events_by_kind,omitempty"`
-	Lost       uint64           `json:"events_lost"`
-	Undecoded  uint64           `json:"events_undecodable"`
-	Alerts     uint64           `json:"alerts"`
-	Repeated   uint64           `json:"alerts_repeated"`
-	Incidents  uint64           `json:"incidents"`
-	Signals    uint64           `json:"signals"`
-	Excepted   uint64           `json:"signals_excepted"`
-	Exceptions []exceptionCount `json:"exceptions,omitempty"`
-	Questions  questions        `json:"questions"`
-	Processes  int              `json:"processes"`
-	GivenUp    givenUp          `json:"given_up"`
-	CPU        float64          `json:"cpu_seconds"`
-	MaxMemory  uint64           `json:"max_memory_bytes"`
-	Programs   []programCost    `json:"programs,omitempty"`
+	Uptime     float64           `json:"uptime_seconds"`
+	Events     uint64            `json:"events"`
+	EventsBy   []alertline.Count `json:"events_by_kind,omitempty"`
+	Lost       uint64            `json:"events_lost"`
+	Undecoded  uint64            `json:"events_undecodable"`
+	Alerts     uint64            `json:"alerts"`
+	Repeated   uint64            `json:"alerts_repeated"`
+	Incidents  uint64            `json:"incidents"`
+	Signals    uint64            `json:"signals"`
+	Excepted   uint64            `json:"signals_excepted"`
+	Exceptions []exceptionCount  `json:"exceptions,omitempty"`
+	Questions  questions         `json:"questions"`
+	Processes  int               `json:"processes"`
+	GivenUp    givenUp           `json:"given_up"`
+	CPU        float64           `json:"cpu_seconds"`
+	MaxMemory  uint64            `json:"max_memory_bytes"`
+	Programs   []programCost     `json:"programs,omitempty"`
 }
 
 type exceptionCount struct {
@@ -84,8 +82,8 @@ func (w *Writer) Metrics(m app.Metrics) error {
 		CPU:       m.CPU.Seconds(),
 		MaxMemory: m.MaxMemory,
 	}
-	out.Events, out.EventsBy = byKind(m.Events)
-	out.Lost, doc.Shellwatch.Lost = byKind(m.Source.Lost)
+	out.Events, out.EventsBy = alertline.ByKind(m.Events)
+	out.Lost, doc.Shellwatch.Lost = alertline.ByKind(m.Source.Lost)
 	for _, hit := range m.Exceptions {
 		out.Exceptions = append(out.Exceptions, exceptionCount{ID: text(hit.ID), Count: hit.Count})
 	}
@@ -94,15 +92,4 @@ func (w *Writer) Metrics(m app.Metrics) error {
 	}
 	doc.Shellwatch.Metrics = out
 	return w.write(doc)
-}
-
-// byKind returns the sum of some counts, and each of them in a stable order.
-func byKind(counts map[domain.Kind]uint64) (total uint64, list []lost) {
-	for _, kind := range slices.Sorted(maps.Keys(counts)) {
-		if n := counts[kind]; n != 0 {
-			total += n
-			list = append(list, lost{Kind: kind.String(), Count: n})
-		}
-	}
-	return total, list
 }

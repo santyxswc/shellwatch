@@ -42,7 +42,7 @@ Algunos programas están en uno de esos estados a propósito: un servicio que in
 $ sudo bin/shellwatch run -exceptions /etc/shellwatch/exceptions.yaml
 ```
 
-Para las herramientas que recogen registros, `-output ecs` escribe cada alerta como una línea de JSON con los nombres de campo del Elastic Common Schema: el proceso y su padre, el archivo, los dos extremos de la conexión, la regla y la técnica de MITRE ATT&CK. [docs/alerts.md](docs/alerts.md)
+Para las herramientas que recogen registros, `-output ecs` escribe cada alerta como una línea de JSON con los nombres de campo del Elastic Common Schema: el proceso y su padre, el archivo, los dos extremos de la conexión, la regla y la técnica de MITRE ATT&CK. `-output ocsf` escribe lo mismo como un Detection Finding del Open Cybersecurity Schema Framework, y las pruebas comprueban lo que escribe contra el esquema. [docs/alerts.md](docs/alerts.md)
 
 En vivo, el sensor calla hasta que algo va mal. `-show` añade los eventos con los que trabaja:
 
