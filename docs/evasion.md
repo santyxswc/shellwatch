@@ -98,7 +98,7 @@ With `run -block` the kernel refuses the execution that this detection calls cri
 | Gives the shell the connection as its input only, or as its output only | **Not refused.** Alert `high`, or `low` | `…/a_shell_that_only_reads`, `…/a_shell_that_only_writes` |
 | Relays the shell through pipes, so that it never holds the connection | **Not refused.** It is for the [second detection](#the-relayed-shell), which has to ask who holds the other end | `…/a_shell_between_pipes` |
 | Uses a program that an exception for the first detection names, somewhere the exception does not expect it | **Not refused, and alert `critical`.** The kernel side knows the program and not the place | `TestAProgramNamedByAnExceptionIsNotRefused/anywhere_else_it_runs_too,_and_the_alert_is_raised` |
-| Has a shell take the connection and become another program with `exec`, with no copy of itself in between | **Not refused.** Alert `high`: a program that is not a shell, on a connection | `TestAShellThatPutsAProgramOnAConnectionIsNotRefused/the_shell_becomes_the_program` |
+| Has a shell take the connection and become another program with `exec`, with no copy of itself in between | **Not refused.** Alert `high`: a program that is not a shell, on a connection | `TestAShellThatBecomesAProgramOnAConnectionIsNotRefused` |
 | Keeps the connection in an interpreter and starts the shell on a pseudo-terminal of its own | **Not refused.** Alert `critical` when the interpreter creates the process. The shell that is executed holds a terminal, not the connection | [`python-pty-spawn`](../test/corpus/shells/python-pty-spawn.sh), with `SHELLWATCH_LAB_BLOCK=1` |
 | Is root, and detaches the programs that refuse | **Not refused.** The shell runs and the alert is `critical`, with no word of a refusal | `TestARefusalNeedsOneOfTheTwoCopiesOfItsHook/with_none_the_shell_runs_and_the_alert_says_nothing_of_a_refusal` |
 
@@ -108,6 +108,15 @@ The [attack corpus](corpus.md) and the [benign suite](benign.md) were also run w
 - One still gave a shell, [`python-pty-spawn`](../test/corpus/shells/python-pty-spawn.sh): the interpreter keeps the connection and starts the shell on a pseudo-terminal, so the shell is not on a connection when it is executed. The alert is `critical`, at the creation of the process, as without `-block`.
 - The 19 other techniques that could be run got what they get without `-block`: the relayed shells, the copies under another name, the ones that are not seen.
 - The 18 scenarios of the benign suite that could be run worked, without their exceptions and with them. Nothing of them was refused.
+- The scripts of both are run by `sh`, which was bash there. The run was repeated with dash 0.5.12 as `sh`, and every result was the same: none of the scenarios gives a program a connection in the way of the table above.
+
+#### Refused, and not an attack
+
+| What a script does | Result | Measured by |
+| --- | --- | --- |
+| Gives one program a connection as its input and output, `program <&3 >&3`, and the shell that reads the script is dash, mksh or ksh. Or does it for a group of commands, `{ program; } <&3 >&3`, in any shell | **Refused.** The shell takes the connection itself for a moment and creates its copy that way, which the detection calls `critical` with or without `-block`. The script gets the status 126 and goes on. The program runs once an exception for the first detection names it, and the alert about the copy of the shell stays | `TestAProgramThatAShellPutsOnAConnectionIsRefusedOnlyIfItsCopyWasCritical`, with bash, dash, zsh, mksh, ksh and BusyBox |
+
+The kernel side cannot tell that copy from the one of a shell that lives on the connection, and every difference around them is one that an attacker chooses. The reasons and the table of shells are in [ADR 0023](adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md#a-script-that-gives-one-program-a-connection). The matrix of the repository runs it with the shells that its machines have, bash and dash. The others were measured by hand on kernels 5.15 and 6.12.
 
 Two more that follow from how it is built and that no test of a real program measures here. BusyBox is reported and not refused, because which of its programs it will be is in its arguments; the test uses a file with its name. And between the end of the sensor and its next start nothing is refused.
 

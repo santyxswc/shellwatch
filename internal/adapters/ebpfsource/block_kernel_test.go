@@ -309,54 +309,173 @@ func TestTheRefusalsOfOneShellAreToldOnce(t *testing.T) {
 	}
 }
 
-func TestAShellThatPutsAProgramOnAConnectionIsNotRefused(t *testing.T) {
+// scripted runs a script with a shell that has the connection as descriptor 3
+// and a pipe to the test as descriptor 4. It returns the pid of the shell and
+// what the script wrote to the pipe.
+func scripted(t *testing.T, conn *os.File, shell []string, script string) (pid int, said string) {
+	t.Helper()
+	rd, wr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()                                                  //nolint:errcheck // a pipe of the test
+	cmd := exec.Command(shell[0], append(shell[1:], "-c", script)...) //nolint:gosec // a shell of the machine and a script of the test
+	cmd.ExtraFiles = []*os.File{conn, wr}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = wr.Close()
+	out, _ := io.ReadAll(rd)
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("the shell ended with %v", err)
+	}
+	return cmd.Process.Pid, string(out)
+}
+
+// A script that gives one program a connection as its input and output, as one
+// that talks to a server through a program does. Whether the program runs
+// depends on the shell that reads the script. Some create the copy of
+// themselves first and give it the connection after: the copy was never a
+// shell on a connection, and the program runs. Others, dash among them, take
+// the connection themselves, create the copy and put their own descriptors
+// back: the copy is created as a shell on a connection, which is what the
+// detection calls critical and what is refused. The kernel side cannot tell
+// that copy from the one of a shell that lives on the connection.
+//
+// So the test does not say what each shell does. It says what holds for all of
+// them: the execution is refused when, and only when, the detection raised its
+// critical alert at the creation of the process that asked.
+func TestAProgramThatAShellPutsOnAConnectionIsRefusedOnlyIfItsCopyWasCritical(t *testing.T) {
+	requireBlock(t)
+	client, _, _, _ := connected(t, "tcp4", "127.0.0.1:0")
+	truePath := program(t, "true")
+	resolved, err := config.Resolve(truePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shells := []struct {
+		name string
+		args []string
+		// unnamed is a shell that the kernel side does not know by the name of
+		// its file, so nothing that it asks for is refused.
+		unnamed bool
+	}{
+		{name: "bash"}, {name: "dash"}, {name: "zsh"}, {name: "mksh"}, {name: "ksh93"},
+		{name: "busybox", args: []string{"sh"}, unnamed: true},
+	}
+	shapes := []struct{ name, script string }{
+		{name: "one program", script: truePath + ` <&3 >&3; echo "$?" >&4`},
+		{name: "the built-in that runs a program", script: `command ` + truePath + ` <&3 >&3; echo "$?" >&4`},
+		{name: "a group of commands", script: `{ ` + truePath + `; } <&3 >&3; echo "$?" >&4`},
+		{name: "a subshell", script: `(` + truePath + ` <&3 >&3); echo "$?" >&4`},
+	}
+	ran := 0
+	for _, shell := range shells {
+		path, err := exec.LookPath(shell.name)
+		if err != nil {
+			t.Logf("%s is not on this machine: not checked with it", shell.name)
+			continue
+		}
+		ran++
+		argv := append([]string{path}, shell.args...)
+		for _, shape := range shapes {
+			wasRefused := false
+			t.Run(shell.name+"/"+shape.name, func(t *testing.T) {
+				w := watchWith(t, refusing(), nil)
+				pid, said := scripted(t, client, argv, shape.script)
+				w.untilExit(pid)
+				got := concerning(w, pid)
+
+				// The alert at the creation of a copy of the shell that was
+				// already on the connection.
+				critical := map[domain.ProcKey]bool{}
+				for _, a := range got {
+					if a.Trigger == domain.KindFork && a.Severity == detect.SeverityCritical {
+						critical[a.Process.Key] = true
+					}
+				}
+				if shell.unnamed {
+					if len(w.refused) != 0 || said != "0\n" {
+						t.Errorf("the shell said %q with %d refusal(s), want 0 and none: the kernel side does not know this shell", said, len(w.refused))
+					}
+					t.Logf("not refused; %d critical alert(s) at the creation of a copy", len(critical))
+					return
+				}
+				switch {
+				case len(w.refused) == 0:
+					if said != "0\n" || len(critical) != 0 {
+						t.Errorf("the shell said %q and nothing was refused, with %d critical alert(s) at the creation of a copy; want 0 and none", said, len(critical))
+					}
+					// The detection says what it says without refusing: a
+					// program that is not a shell, on a connection.
+					if len(got) != 1 || got[0].Severity != detect.SeverityHigh || got[0].Trigger != domain.KindExec || got[0].Refused != nil {
+						t.Errorf("alerts = %+v, want one of high severity on the execution", got)
+					}
+					t.Logf("not refused: the copy of the shell got the connection after it was created")
+				default:
+					if said == "0\n" {
+						t.Errorf("the shell said %q with %d refusal(s), want an error", said, len(w.refused))
+					}
+					// A shell may try again in another copy of itself, and
+					// that one is refused as well.
+					for _, r := range w.refused {
+						if !critical[r.Key] || !r.ByAsker || r.ByFile {
+							t.Errorf("refused %+v, and the critical alerts at a creation are about %v; want the one that asked among them, refused for who asked", r, critical)
+						}
+					}
+					told := false
+					for _, a := range got {
+						told = told || a.Refused != nil
+					}
+					if !told {
+						t.Errorf("alerts = %+v, want one that says that the execution was refused", got)
+					}
+					t.Logf("refused %d time(s), and the script saw the status %q: the copy of the shell was created on the connection", len(w.refused), strings.TrimSpace(said))
+					wasRefused = true
+				}
+			})
+			if !wasRefused {
+				continue
+			}
+			// The way out: the kernel side lets through a program that an
+			// exception names. The alert about the copy of the shell stays.
+			t.Run(shell.name+"/"+shape.name+"/with the program let through", func(t *testing.T) {
+				w := watchWith(t, refusing(resolved.File), nil)
+				pid, said := scripted(t, client, argv, shape.script)
+				w.untilExit(pid)
+				if said != "0\n" || len(w.refused) != 0 {
+					t.Errorf("the shell said %q with %d refusal(s), want 0 and none", said, len(w.refused))
+				}
+				for _, a := range concerning(w, pid) {
+					t.Logf("alert %s %s on %s about %s", a.Change, a.Severity, a.Trigger, a.Process.Comm)
+				}
+			})
+		}
+	}
+	if ran == 0 {
+		t.Skip("none of the shells is on this machine")
+	}
+}
+
+// The shell took the connection and becomes the program, with no copy of it in
+// between. No process is created on the connection, whatever the shell.
+func TestAShellThatBecomesAProgramOnAConnectionIsNotRefused(t *testing.T) {
 	requireBlock(t)
 	client, _, _, _ := connected(t, "tcp4", "127.0.0.1:0")
 	sh, truePath := program(t, "sh"), program(t, "true")
 
-	tests := []struct {
-		name string
-		// script is what the shell runs, with the connection as descriptor 3
-		// and a pipe to the test as descriptor 4.
-		script string
-	}{
-		// What a script that talks to a server through a program does. The
-		// copy of the shell is created first and gets the connection after.
-		{name: "one program of a script", script: truePath + ` <&3 >&3; echo "$?" >&4`},
-		// The shell took the connection and becomes the program, with no copy
-		// of it in between.
-		{name: "the shell becomes the program", script: `echo 0 >&4; exec 0<&3 1>&3; exec ` + truePath},
+	w := watchWith(t, refusing(), nil)
+	pid, said := scripted(t, client, []string{sh}, `echo 0 >&4; exec 0<&3 1>&3; exec `+truePath)
+	w.untilExit(pid)
+	if said != "0\n" || len(w.refused) != 0 {
+		t.Errorf("the shell said %q with %d refusal(s), want 0 and none", said, len(w.refused))
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			w := watchWith(t, refusing(), nil)
-			rd, wr, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer rd.Close() //nolint:errcheck // a pipe of the test
-			cmd := exec.Command(sh, "-c", tt.script)
-			cmd.ExtraFiles = []*os.File{client, wr}
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			_ = wr.Close()
-			said, _ := io.ReadAll(rd)
-			if err := cmd.Wait(); err != nil {
-				t.Errorf("the shell ended with %v", err)
-			}
-			w.untilExit(cmd.Process.Pid)
-
-			if string(said) != "0\n" || len(w.refused) != 0 {
-				t.Errorf("the shell said %q with %d refusal(s), want 0 and none", said, len(w.refused))
-			}
-			// The detection says what it says without refusing: a program
-			// that is not a shell, on a connection.
-			got := concerning(w, cmd.Process.Pid)
-			if len(got) != 1 || got[0].Severity != detect.SeverityHigh || got[0].Trigger != domain.KindExec || got[0].Refused != nil {
-				t.Errorf("alerts = %+v, want one of high severity on the execution", got)
-			}
-		})
+	// The detection says what it says without refusing: a program that is not
+	// a shell, on a connection.
+	got := concerning(w, pid)
+	if len(got) != 1 || got[0].Severity != detect.SeverityHigh || got[0].Trigger != domain.KindExec || got[0].Refused != nil {
+		t.Errorf("alerts = %+v, want one of high severity on the execution", got)
 	}
 }
 

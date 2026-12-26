@@ -46,7 +46,43 @@ The name is the one the file has in its directory, with a version at the end lef
 
 A task "created with the connection" is noted down by two more programs on the creation of a task, loaded only with `-block`. The note lives with the task.
 
-The second case was first written as "the program that asks is a shell", with no word about how the task was created. That refuses more than the detection calls critical. A script that runs `program <&3 >&3` on a connection creates the copy of the shell first and moves the descriptors afterwards: the detection sees a program that is not a shell, calls it high, and a health check written that way would have been stopped. The same goes for a shell that takes a connection and then becomes another program with `exec program`. Both are let through, and `TestAShellThatPutsAProgramOnAConnectionIsNotRefused` measures it.
+The second case was first written as "the program that asks is a shell", with no word about how the task was created. That refuses more than the detection calls critical. A shell that takes a connection and then becomes another program with `exec program` creates nothing: the detection sees a program that is not a shell, calls it high, and it would have been stopped. It is let through, and `TestAShellThatBecomesAProgramOnAConnectionIsNotRefused` measures it.
+
+### A script that gives one program a connection
+
+A script can give a connection to one program as its input and output, with `program <&3 >&3`, as one that talks to a server through a program does. Whether that program is refused depends on the shell that reads the script, because shells do it in two ways:
+
+* Some create the copy of themselves first and move the descriptors in the copy. The copy was never a shell on a connection. The detection calls the execution high, and nothing is refused.
+* Others move the descriptors in the shell itself, create the copy, and put their own back. For a moment the shell is on the connection, and the copy is created that way. The detection calls that creation critical, in this version and in the ones before it, and the execution is refused.
+
+Which shell does which was measured, with `-block`, on kernels 5.15 and 6.12. "Refused" is the second way.
+
+| Shell | `program <&3 >&3` | `command program <&3 >&3` | `{ program; } <&3 >&3` | `(program <&3 >&3)` |
+| --- | --- | --- | --- | --- |
+| bash 5.3 | runs | runs | refused | runs |
+| zsh 5.9 | runs | runs | refused | runs |
+| dash 0.5.12, the `sh` of Debian and Ubuntu | refused | refused | refused | runs |
+| mksh 59c | refused | refused | refused | runs |
+| ksh 93u+m 1.0.10 | refused | refused | refused | refused |
+| BusyBox 1.37 `sh` | runs | runs | runs | runs |
+
+dash has done it this way at least since version 0.5.5.1, of 2009: `evalcommand` in its `src/eval.c` calls `redirectsafe` on the redirections of the command before it creates the process, with `forkshell` then and with `vforkexec` since 0.5.11. Every shell does it for a group of commands, because the redirection is of the group and the group runs in the shell. BusyBox is not refused because the kernel side does not know it for a shell, as said below; the detection does, and calls the creation critical.
+
+Could the kernel side tell this copy from the copy of a shell that lives on the connection? At the creation and at the execution they are the same: a copy of a shell whose input and output are the connection, asking for a program. What differs is around them, and each difference is something that whoever starts the shell chooses:
+
+* *The shell had the connection for more than one copy.* Letting the first copy through lets one program through, and one is enough. A subshell is a new process with a first copy of its own, so `(a); (b); (c)` would run them all.
+* *The shell had the connection when it was created or executed.* A shell that takes the connection later, with `exec 0<>/dev/tcp/…`, is the case that this rule exists for.
+* *The standard error is not the connection.* The detection does not ask for it, and an attacker can leave it out.
+* *The shell kept its old descriptors under other numbers, or puts them back afterwards.* A shell can be made to hold two more open files. Afterwards is too late: the program is already running.
+
+So there is no rule that lets the script through and does not let an attacker through as well, and none was added. The refusal follows the detection, and here the detection raises a critical alert for something harmless. With `-block` that false alert is also a program that does not run.
+
+What the script sees is the status 126 (127 from zsh), and it goes on to its next line. What the operator sees is the alert, with the copy of the shell as its process and the program as what was refused. There are two ways out:
+
+* An [exception](../exceptions.md) for the first detection that names the program. The kernel side then lets that program through, here and everywhere. The alert about the creation of the copy is still raised: it is about the shell, and only an exception that names the shell silences it, which turns the refusal off for that shell.
+* Writing the line as `(program <&3 >&3)`. The parentheses make the copy first in every shell that was measured but ksh.
+
+`TestAProgramThatAShellPutsOnAConnectionIsRefusedOnlyIfItsCopyWasCritical` runs the four forms with every one of these shells that the machine has, and checks what holds for all of them: the execution is refused when, and only when, the detection raised its critical alert at the creation of the process that asked. Where it was refused, it checks that the program runs once it is let through.
 
 ### Why this hook
 
@@ -122,13 +158,14 @@ The programs are loaded and attached while the sensor still has `CAP_BPF` and `C
 * Neutral, because a refusal is still an alert to look at. The process that asked is still there, and it is the intruder.
 * Bad, because it stops the shell and not the attacker. A shell that already has the connection keeps its built-in commands. A program that reads commands from a socket of its own was never a shell. The relayed shell of the second detection is found only by asking who holds the other end, which takes time, and is not refused. [evasion.md](../evasion.md#refusing-the-shell) has the list.
 * Bad, because an exception for a shell is all or nothing for the refusal.
+* Bad, because a script that gives one program a connection as its input and output is refused when the shell that reads it is dash, mksh or ksh, and in any shell when it does so for a group of commands. The detection already raised a critical alert for it. Now the program does not run either, until an exception names it.
 * Bad, because the descriptors are read when the kernel asks. A task that shares its table of files with another could have them changed between the question and the execution. It was not measured. The execution is then reported as any other, with its alert.
 * Bad, because it ends with the sensor. Between the end of the sensor and its restart by systemd, two seconds later, nothing is refused. Whoever is root can detach it.
 * Bad, because not every distribution has `bpf` in its list of security modules by default, and Ubuntu does not ([ADR 0002](0002-invariants-not-sequences.md)). There it takes a kernel parameter and a reboot.
 
 ### Confirmation
 
-`internal/adapters/ebpfsource/block_kernel_test.go` on the six kernels of the matrix, all of which have the module: a shell and a script on a connection are refused; what a shell on a connection runs is refused; the same without `-block` runs; nine states that the kernel side has to let through run, with the alert they had; a program named by an exception runs, where the exception expects it and elsewhere; either copy of each hook is enough; a refusal becomes one alert. `TestAKernelThatCannotRefuseSaysSo` holds the error. `refused_test.go` in `internal/app/detect` holds what the engine does with a refusal.
+`internal/adapters/ebpfsource/block_kernel_test.go` on the six kernels of the matrix, all of which have the module: a shell and a script on a connection are refused; what a shell on a connection runs is refused; the same without `-block` runs; nine states that the kernel side has to let through run, with the alert they had; a program that a script puts on a connection is refused exactly when the creation of its process was critical, with each shell that the machine has; a program named by an exception runs, where the exception expects it and elsewhere; either copy of each hook is enough; a refusal becomes one alert. `TestAKernelThatCannotRefuseSaysSo` holds the error. `refused_test.go` in `internal/app/detect` holds what the engine does with a refusal.
 
 For OCSF, the pinned copy of the JSON Schema of Detection Finding was fetched again with the three profiles. It differs from the one of ADR 0024 only in the nine attributes that the profile adds to the class. The tests check against it a finding of a refusal that opens an incident and one in an incident that was open, and one of them is kept as a reviewed document. They also check that a document has these attributes exactly when it names the profile. Unlike the documents of ADR 0024, the new one was not sent to the validator of the server of the schema.
 

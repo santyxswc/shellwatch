@@ -75,6 +75,8 @@ An execution is refused when the standard input of the process and its standard 
 
 The process that asked gets `EPERM` and goes on. Nothing is killed.
 
+**It can refuse a script that is not an attack.** A script that gives one program a connection as its input and output, `program <&3 >&3`, is refused when the shell that reads it is dash, which is the `sh` of Debian and Ubuntu, mksh or ksh. Those shells take the connection themselves for a moment and create the copy that way, and this detection calls that creation `critical`, with or without `-block`. bash and zsh do not, except for a group of commands, `{ program; } <&3 >&3`. The script gets the status 126 and goes on to its next line, and the alert says which program was refused. To let it run, write an [exception](../exceptions.md) for this detection that names the program, or write the line as `(program <&3 >&3)`. The exception stops the refusal and not the alert about the copy of the shell. The table of shells is in [ADR 0023](../adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md#a-script-that-gives-one-program-a-connection).
+
 What it needs:
 
 - A kernel built with `CONFIG_BPF_LSM`, and `bpf` in `/sys/kernel/security/lsm`. Where it is missing, add `bpf` to the `lsm=` parameter of the kernel, after what is already in that file, and start the machine again. `shellwatch doctor` says whether it is there.
