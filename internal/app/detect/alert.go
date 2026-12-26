@@ -159,6 +159,9 @@ const (
 	// Located is an incident that was opened before the connection behind it
 	// had a remote end, and whose remote end is known now.
 	Located
+	// Refused is an incident that was open already, and one of whose
+	// processes has now been refused an execution for the first time.
+	Refused
 )
 
 // String returns the name of the change.
@@ -172,6 +175,8 @@ func (c Change) String() string {
 		return "repeated"
 	case Located:
 		return "located"
+	case Refused:
+		return "refused"
 	default:
 		return "unknown"
 	}
@@ -263,6 +268,12 @@ type Alert struct {
 	// Code is the file that the process is going to run code from, for an
 	// alert that comes from one.
 	Code *domain.Code
+	// Refused is the execution that was not let happen, for an alert that
+	// comes from one. The subject is then the process that asked for it.
+	Refused *domain.Refused
+	// Refusals is how many executions have been refused in the incident so
+	// far, this one included. Only the first one raises an alert.
+	Refusals uint64
 	// Lineage is the subject and then the processes it descends from, as far
 	// as they are known. Complete says whether it reaches the first process of
 	// the machine.

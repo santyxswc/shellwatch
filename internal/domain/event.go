@@ -75,6 +75,9 @@ const (
 	// KindHelpers is which programs the kernel is set up to start by itself.
 	// It comes once, when the sensor starts.
 	KindHelpers
+	// KindRefused is a process that asked for the execution of a program and
+	// was told no by the sensor.
+	KindRefused
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -90,6 +93,7 @@ var kindNames = map[Kind]string{
 	KindCreds:      "creds",
 	KindCode:       "code",
 	KindHelpers:    "helpers",
+	KindRefused:    "refused",
 }
 
 // String returns the name used in logs and recordings.
@@ -131,6 +135,7 @@ type Event struct {
 	Creds      *Creds
 	Code       *Code
 	Helpers    *Helpers
+	Refused    *Refused
 }
 
 // Process is what the kernel knows about a process at the instant of an

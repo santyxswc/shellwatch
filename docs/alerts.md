@@ -11,7 +11,7 @@ The [service](service.md) does the first of these and leaves the lines in the jo
 
 `-output ocsf` writes the same alerts for the tools that take the Open Cybersecurity Schema Framework. It is [at the end](#the-same-alerts-in-ocsf).
 
-An alert is written when an incident opens and again when it gets worse, as in the text output. Everything is printable ASCII. What the watched system chose, such as a name or an argument, cannot do anything to the terminal of whoever looks at it.
+An alert is written when an incident opens and again when it gets worse, as in the text output. With `run -block` one is also written the first time an execution is refused in an incident that was already open. Everything is printable ASCII. What the watched system chose, such as a name or an argument, cannot do anything to the terminal of whoever looks at it.
 
 ## Fields of the schema
 
@@ -20,8 +20,8 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `@timestamp` | When the kernel saw it |
 | `event.kind` | `alert`, or `event` for a loss |
 | `event.dataset` | `shellwatch.alert` or `shellwatch.loss` |
-| `event.action` | `incident-opened`, `incident-escalated`, `incident-located`, `incident-repeated` or `events-lost` |
-| `event.category`, `event.type` | `intrusion_detection` and `process`, and `info`. A loss has none |
+| `event.action` | `incident-opened`, `incident-escalated`, `incident-located`, `incident-refused`, `incident-repeated` or `events-lost` |
+| `event.category`, `event.type` | `intrusion_detection` and `process`, and `info`. The type is `denied` when the alert is about an execution that the sensor [refused](detections/R1-direct-shell.md#refusing-the-shell). A loss has none |
 | `event.severity` | 21 for low, 47 for medium, 73 for high and 99 for critical: the highest of the incident so far, not only of this rule. A loss has 47 |
 | `event.reason`, `message` | What was seen, in words |
 | `event.id`, `event.sequence` | An id that no other alert has, and the number of the line in this run. A replay writes no id: sending the same recording twice gives every alert twice |
@@ -32,7 +32,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `process.user.id`, `process.real_user.id` | Its effective and its real user. In an alert about credentials (P1, P2 and P4) they are the ones it has after the change |
 | `user.id`, `user.effective.id` | The real user of the process, and the one it acts as. In an alert about credentials, the real one is from before the change and the effective one from after it: who it was, and who it became |
 | `process.parent.*` | The process that created it |
-| `file.*` | The code that somebody other than root controls in an alert of P3, and in one of P5 that is about who controls the file. The program that gave the privileges in an alert of P4. A path that starts with `.../` has lost its beginning |
+| `file.*` | The code that somebody other than root controls in an alert of P3, and in one of P5 that is about who controls the file. The program that gave the privileges in an alert of P4. The file that was not let run in an alert about a refusal; its path is there only when the process gave a whole one, and `shellwatch.refused.file` has what it gave. A path that starts with `.../` has lost its beginning |
 | `source.*`, `destination.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
 | `network.transport`, `network.type` | `tcp`, `udp`, `mptcp` or `sctp`, and `ipv4` or `ipv6` |
 | `container.id` | The container of the process |
@@ -43,7 +43,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | Field | What it holds |
 | --- | --- |
 | `shellwatch.severity` | `low`, `medium`, `high` or `critical`: the highest of the incident so far |
-| `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated`, `located` (the remote end of its connection was not known when it was opened, and is now) or `repeated`, every rule it has tripped, how many signals it has, and the process it started with. `times` is how many alerts have said exactly the same, this one included |
+| `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated`, `located` (the remote end of its connection was not known when it was opened, and is now) or `repeated`, `refused` (an execution in it was refused for the first time), every rule it has tripped, how many signals it has, how many executions were refused in it (`refusals`), and the process it started with. `times` is how many alerts have said exactly the same, this one included |
 | `shellwatch.reasons` | The parts of `event.reason` |
 | `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine. A program on an overlay, as those of a container are, has `layer_inode`: the inode of the file in the layer, which is how to find the file that an [exception](exceptions.md#programs-inside-containers) names |
 | `shellwatch.lineage_left_out` | How many of the farthest ancestors are not in `shellwatch.lineage`, so that the line stays short. See below |
@@ -54,6 +54,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.stdio` | What descriptors 0, 1 and 2 were |
 | `shellwatch.file`, `shellwatch.image` | The path that was executed, as it was given, and the name of the file it led to |
 | `shellwatch.file_truncated`, `shellwatch.args_truncated` | The path, or the arguments, did not fit. `process.args` and `process.command_line` are then not complete, and there is no `process.args_count`. A rule that looks for something that is *not* in the arguments has to look at this field as well: whoever is watched can make them as long as they like |
+| `shellwatch.refused` | The execution that was refused with `run -block`: the path that the process gave (`file`, and `file_truncated` when it did not fit), the name of the file it led to (`image`), and why. `by_file` says that the file is named like a shell, and `by_asker` that the program that asked is. The process of the alert is the one that asked, and it goes on running |
 | `shellwatch.started_by_kernel` | Nobody asked for the program. The kernel started it |
 | `shellwatch.trigger` | The kind of event that the rule was checked on |
 | `shellwatch.cgroup` | The control group of the process |
@@ -85,6 +86,7 @@ Every number is counted from the start of the run, `agent.ephemeral_id`. A line 
 | `events_lost`, `events_undecodable` | What did not reach it, and what it could not read. `shellwatch.lost` has the first by kind |
 | `alerts`, `incidents`, `signals` | The alerts written, the incidents they belong to, and the times that a rule fired |
 | `alerts_repeated` | The alerts that were not written because they repeated one |
+| `executions_refused` | The executions that were refused. Zero without `run -block` |
 | `signals_excepted`, `exceptions` | The times that an exception silenced a rule, in all and for each one. One that never applies is worth removing |
 | `questions` | What it asked the kernel about who holds a file, what had no answer, and what did not fit in the queue |
 | `processes` | The processes that it knows and that have not ended |

@@ -57,7 +57,7 @@ const (
 const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
-  shellwatch run     [-output text|ecs|ocsf|jsonl] [-show KINDS] [-exceptions FILE] [-metrics TIME]
+  shellwatch run     [-output text|ecs|ocsf|jsonl] [-show KINDS] [-exceptions FILE] [-metrics TIME] [-block]
                                                                 watch the kernel and print alerts as they happen
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
   shellwatch replay  [-output text|ecs|ocsf|jsonl] [-show KINDS] FILE
@@ -68,16 +68,22 @@ Usage:
 
 Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, holdings,
-creds, code, helpers, loss, or all. Without -show it shows losses only. ecs and
-ocsf output are for the tools that collect logs: alerts and losses, one JSON
-object per line, with the names of the Elastic Common Schema or in the form of
-the Open Cybersecurity Schema Framework. See docs/alerts.md. jsonl output and
+creds, code, helpers, refused, loss, or all. Without -show it shows losses only.
+ecs and ocsf output are for the tools that collect logs: alerts and losses, one
+JSON object per line, with the names of the Elastic Common Schema or in the form
+of the Open Cybersecurity Schema Framework. See docs/alerts.md. jsonl output and
 recordings carry every event and no alerts: replaying them gives the alerts again.
 
 -exceptions names a YAML file that says which programs, by the identity of
 their executable and where they run, are expected to trip a rule. The file must
 belong to root, or to the user the sensor runs as, and be writable by nobody
 else. See docs/exceptions.md.
+
+-block makes the kernel refuse the execution that the first detection calls
+critical: a shell or a script interpreter whose standard input and output are a
+connection, and any program that such a shell tries to run. It needs the BPF
+security module, and the sensor does not start without it. shellwatch doctor
+says whether this kernel has it. See docs/detections/R1-direct-shell.md.
 
 run and record load eBPF programs, which needs CAP_BPF and CAP_PERFMON (or root)
 on a kernel 5.15 or newer with BTF.
@@ -130,6 +136,8 @@ func asking(next app.EventSink, asker app.Asker) app.EventSink {
 // replace it.
 type deps struct {
 	openLive func() (liveSource, error)
+	// openBlocking opens the kernel source so that it refuses executions.
+	openBlocking func(ebpfsource.Block) (liveSource, error)
 	// loc is the time zone of the timestamps in text output.
 	loc *time.Location
 	// hostFacts collects what doctor looks at.
@@ -155,16 +163,20 @@ func liveDeps() deps {
 		loadExceptions: func(path string) (*config.Exceptions, error) {
 			return config.LoadExceptions(path, config.Options{})
 		},
-		openLive: func() (liveSource, error) {
-			src, err := ebpfsource.Open(ebpfsource.Options{})
-			if err != nil {
-				// Return an untyped nil: a nil *Source inside the interface
-				// would not compare equal to nil.
-				return nil, err
-			}
-			return src, nil
-		},
+		openLive:     func() (liveSource, error) { return openSource(ebpfsource.Options{}) },
+		openBlocking: func(b ebpfsource.Block) (liveSource, error) { return openSource(ebpfsource.Options{Block: &b}) },
 	}
+}
+
+// openSource opens the kernel source.
+func openSource(opts ebpfsource.Options) (liveSource, error) {
+	src, err := ebpfsource.Open(opts)
+	if err != nil {
+		// Return an untyped nil: a nil *Source inside the interface would not
+		// compare equal to nil.
+		return nil, err
+	}
+	return src, nil
 }
 
 // run executes the command line and returns the exit code.
@@ -317,6 +329,9 @@ func totals(engine *detect.Engine) string {
 	if s.Excepted > 0 {
 		out += fmt.Sprintf(", %d signal(s) covered by an exception", s.Excepted)
 	}
+	if s.Refused > 0 {
+		out += fmt.Sprintf(", %d execution(s) refused", s.Refused)
+	}
 	return out
 }
 
@@ -364,8 +379,13 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 	show := fs.String("show", showDefault, "kinds of event that text output prints next to the alerts, or all")
 	exceptions := fs.String("exceptions", "", "YAML file of exceptions")
 	interval := fs.Duration("metrics", 0, "how often ecs output says how the sensor is doing, such as 5m; 0 is never")
+	block := fs.Bool("block", false, "refuse the execution of a shell whose standard input and output are a connection")
 	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
 		return code
+	}
+	if *block && *format == formatJSONL {
+		fmt.Fprintf(stderr, "shellwatch run: -block refuses what an alert is about, and %s output carries none\n", *format)
+		return exitUsage
 	}
 	if *exceptions != "" && *format == formatJSONL {
 		fmt.Fprintf(stderr, "shellwatch run: -exceptions is about alerts, and %s output carries none\n", *format)
@@ -395,6 +415,23 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 	pump := pumpFunc(plainPump)
 	if *interval != 0 {
 		pump = withMetrics(*interval, p, except)
+	}
+	if *block {
+		// The kernel side gets the list of names of the engine, and the
+		// programs that the exceptions for the same rule name.
+		refuse := ebpfsource.Block{Shells: detect.NamedShells(), Excepted: except.Files(detect.DirectShell)}
+		open := d.openBlocking
+		d.openLive = func() (liveSource, error) {
+			src, err := open(refuse)
+			if err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(stderr, "shellwatch run: refusing the execution of a shell on a connection; %d program(s) named by exceptions are let through\n", len(refuse.Excepted))
+			for _, id := range except.NamingShells(detect.DirectShell) {
+				fmt.Fprintf(stderr, "shellwatch run: WARNING: exception %s names a shell, so that shell is refused nowhere on this machine; it is still reported where the exception does not cover it\n", id)
+			}
+			return src, nil
+		}
 	}
 	code := pumpLive(ctx, "run", stderr, d, func(src app.Asker) (app.EventSink, func(), error) {
 		asker.to = src

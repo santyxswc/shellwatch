@@ -233,6 +233,8 @@ func (t *Table) Apply(ev domain.Event) {
 		// Nor does the code that a process runs change what is known about it.
 	case ev.Kind == domain.KindHelpers && ev.Helpers != nil:
 		// Nor what the kernel would start.
+	case ev.Kind == domain.KindRefused && ev.Refused != nil && !ev.Refused.Key.IsZero():
+		// Nor an execution that did not happen: the process runs what it ran.
 	default:
 		t.stats.Malformed++
 	}

@@ -26,6 +26,7 @@ type metrics struct {
 	Incidents  uint64            `json:"incidents"`
 	Signals    uint64            `json:"signals"`
 	Excepted   uint64            `json:"signals_excepted"`
+	Refused    uint64            `json:"executions_refused"`
 	Exceptions []exceptionCount  `json:"exceptions,omitempty"`
 	Questions  questions         `json:"questions"`
 	Processes  int               `json:"processes"`
@@ -76,6 +77,7 @@ func (w *Writer) Metrics(m app.Metrics) error {
 		Incidents: m.Detect.Opened,
 		Signals:   m.Detect.Signals,
 		Excepted:  m.Detect.Excepted,
+		Refused:   m.Detect.Refused,
 		Questions: questions{Asked: m.Detect.Asked, Unanswered: m.Detect.Unanswered, Dropped: m.Source.Unasked},
 		Processes: m.Processes,
 		GivenUp:   givenUp{Processes: m.Table.Evicted, Incidents: m.Detect.Evicted, Suspects: m.Detect.Unwatched},

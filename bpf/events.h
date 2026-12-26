@@ -28,6 +28,7 @@ enum sw_event_kind {
 	SW_EVENT_CGROUP_RMDIR = 5,
 	SW_EVENT_CREDS = 6,
 	SW_EVENT_CODE = 7,
+	SW_EVENT_REFUSED = 8,
 	SW_EVENT_KIND_MAX,
 };
 
@@ -55,6 +56,11 @@ enum sw_event_kind {
 #define SW_CODE_IN_EXECVE (1U << 0) /* mapped by the kernel, for the program being executed */
 #define SW_CODE_EXECUTED  (1U << 1) /* not mapped yet: the task asks for its execution */
 #define SW_CODE_HELPER	  (1U << 2) /* the kernel runs it by itself: there is no giver */
+
+/* Bits of sw_refused_event.flags. */
+#define SW_REFUSED_FILE		      (1U << 0) /* the file is named like a shell */
+#define SW_REFUSED_ASKER	      (1U << 1) /* the program that asked for it is */
+#define SW_REFUSED_FILENAME_TRUNCATED (1U << 2)
 
 /* The names of a path that are kept, and the length of each. */
 #define SW_PATH_NAMES	 8
@@ -248,6 +254,25 @@ struct sw_code_event {
 	__u32 flags;
 	struct sw_program giver; /* the program that gave the privileges */
 	struct sw_path path;
+};
+
+/*
+ * A task asked for the execution of a file and was told no. Sent from the hook that refuses, so the
+ * task is still what it was: it runs the program that asked, and the file never becomes its image.
+ */
+struct sw_refused_event {
+	struct sw_event_hdr hdr;
+	struct sw_task task;
+	struct sw_file_id file;	 /* the file that was not run */
+	struct sw_file_id layer; /* when it is on an overlay, the file of its layer */
+	__u64 size;		 /* bytes in that file */
+	__u32 owner;		 /* uid that owns it */
+	__u32 group;		 /* and gid */
+	__u32 mode;		 /* its mode bits */
+	__u32 flags;
+	char filename[SW_PATH_LEN]; /* path as given to execve, NUL terminated */
+	char name[SW_NAME_LEN];	    /* name of the file in its directory */
+	char asker[SW_NAME_LEN];    /* name of the file that the task runs */
 };
 
 /*

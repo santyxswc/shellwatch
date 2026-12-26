@@ -48,6 +48,9 @@ func (c *Writer) Alert(a detect.Alert) error {
 	if a.Code != nil {
 		b.WriteString(code(a.Code))
 	}
+	if a.Refused != nil {
+		b.WriteString(refusal(a.Refused))
+	}
 	if len(a.Lineage) > 0 {
 		names := make([]string, len(a.Lineage))
 		for i := range a.Lineage {

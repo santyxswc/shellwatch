@@ -64,6 +64,39 @@ $ make lab KERNEL=6.12         # the attack corpus and the benign suite
 
 `low` and `medium` alerts that say exactly the same are written three times and then only counted ([alerts.md](../alerts.md#the-same-alert-again)).
 
+## Refusing the shell
+
+`shellwatch run -block` makes the kernel refuse the execution that this detection calls critical, before the program runs. It is off by default. The reasons and the limits are in [ADR 0023](../adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md).
+
+An execution is refused when the standard input of the process and its standard output or error are a connection, as the table above counts them, and:
+
+- the file is named like a shell or a script interpreter, or
+- the process is a copy of a shell that already had the connection, which is how a shell that was given a connection runs each command.
+
+The process that asked gets `EPERM` and goes on. Nothing is killed.
+
+What it needs:
+
+- A kernel built with `CONFIG_BPF_LSM`, and `bpf` in `/sys/kernel/security/lsm`. Where it is missing, add `bpf` to the `lsm=` parameter of the kernel, after what is already in that file, and start the machine again. `shellwatch doctor` says whether it is there.
+- Without it the sensor does not start with `-block`, and says why. It never goes on without refusing.
+
+What it does to the alerts:
+
+- A refusal is an alert of this detection, `critical`, with the reason "the execution was refused" and what was refused: `refused="/bin/sh" because=file` in the text output, `event.type` `denied` and `shellwatch.refused` in the [other one](../alerts.md).
+- The process of the alert is the one that asked. It is still running.
+- The first refusal of an incident is told, and the rest are counted in `shellwatch.incident.refusals`. A shell that was given a connection runs each command in a copy of itself, and each copy is an incident: the refusal is told for the first copy and counted for the others. The sensor says how many there were in all when it ends, and in its [metrics](../alerts.md#how-the-sensor-is-doing).
+
+What it does not refuse:
+
+- Anything that the table above does not call critical: a program that is not a shell, a shell that only reads, a copy of the shell under another name.
+- A program that an [exception](../exceptions.md) for this detection names, **wherever it runs**. The kernel side knows the program and not the place. The alert is still raised where the exception does not cover it. So an exception that names a shell, as one for a script started by inetd does, turns the refusal off for that shell on the whole machine. The sensor warns about it when it starts.
+- BusyBox, and a shell that was already running on the connection. They are reported.
+- The [relayed shell](R2-relayed-shell.md).
+
+The measured list is in [evasion.md](../evasion.md#refusing-the-shell).
+
+Tests: `block_kernel_test.go` with `make test-vm`, on the six kernels. Unit: `refused_test.go`. `SHELLWATCH_LAB_BLOCK=1 make lab KERNEL=6.12` runs the attack corpus and the benign suite with the sensor refusing: 31 of the 32 critical techniques that run there give no shell, and no benign scenario is refused.
+
 ## Response
 
 An attacker who is root can change the machine and stop or deceive the sensor. Trust what already left the machine more than what you read on it.
@@ -73,7 +106,7 @@ An attacker who is root can change the machine and stop or deceive the sensor. T
 3. Identify the process: `process.pid`, `process.entity_id`, `process.executable`, `shellwatch.image`, `process.command_line`, `process.user.id`, `container.id`. Names and arguments are chosen by whoever started it.
 4. Follow `shellwatch.lineage` to find the service or session it came from. `shellwatch.lineage_complete` and `shellwatch.lineage_left_out` say whether you see all of it.
 5. Look at `destination.*` and `source.*`. They do not say which side connected. They are absent when the socket had no remote end.
-6. Decide whether it is expected. If it is, write an exception and stop here.
+6. Decide whether it is expected. If it is, write an exception and stop here. If the alert says that the execution was refused, the shell did not run, and the process that asked for it did: go on with that one.
 7. If not, before you kill anything, record the running process, its children, its open files and its connections, and the memory if you can.
 8. Isolate the machine or the container from the network, from outside it where possible. Keep it running, and keep the container and its image.
 9. Then stop the processes, and find how the attacker got to run code in the service named by the lineage.

@@ -24,6 +24,7 @@ const formatJSON = "json"
 func liveDoctorFacts() (app.HostFacts, error) {
 	c := hostinfo.Live()
 	c.LoadPrograms = ebpfsource.Check
+	c.CheckBlock = ebpfsource.CheckBlock
 	return c.Collect()
 }
 

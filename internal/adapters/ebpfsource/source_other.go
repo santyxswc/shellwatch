@@ -19,6 +19,13 @@ import (
 type Options struct {
 	RingBytes  uint32
 	CgroupRoot string
+	Block      *Block
+}
+
+// Block is what the kernel side decides a refusal with.
+type Block struct {
+	Shells   []string
+	Excepted []domain.FileID
 }
 
 // Source is the live event source. On this platform it cannot be opened.

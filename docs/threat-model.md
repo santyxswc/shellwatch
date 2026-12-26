@@ -4,13 +4,13 @@ What shellwatch protects, from whom, what it trusts to do it, and what an attack
 
 ## What it is for
 
-It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It watches and reports. It blocks nothing, and it is no replacement for updates.
+It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It watches and reports, and it is no replacement for updates. It stops one thing, and only when asked to with `run -block`: [the execution of a shell whose standard input and output are a connection](detections/R1-direct-shell.md#refusing-the-shell). Everything else it only tells about.
 
 ## Who the attacker is
 
 | Attacker | What they can do | What to expect |
 | --- | --- | --- |
-| **Remote, with code execution in a service** | Run programs as the user of the service, in a container or out of it, and open connections | The main case. The shell is reported, with the program it came from and the other end of the connection |
+| **Remote, with code execution in a service** | Run programs as the user of the service, in a container or out of it, and open connections | The main case. The shell is reported, with the program it came from and the other end of the connection. With `run -block` the most direct ones do not start, and the attacker still has the code execution they began with |
 | **Local, with no privileges** | Run anything as an ordinary user, choose every name, path and argument, make user namespaces, keep the machine busy | The escalation is reported. They cannot stop the sensor or read what it sees |
 | **Local, with a bug of the kernel** | Write to kernel memory for a moment | What they do to become root is reported, if it is one of the steps in [escalations.md](escalations.md) |
 | **Root, or anyone who can load BPF programs or modules** | Everything | **Out of reach.** They can stop the sensor, or make it lie. What was said before that is what remains, if it left the machine in time |
@@ -48,6 +48,7 @@ Everything on the left can be chosen by an attacker, except the file of exceptio
 | **Break or forge a line of the log** with control characters in a name | Text of others is escaped, and long lines are cut and marked before the journal would break them ([ADR 0018](adr/0018-alerts-for-other-tools-use-the-elastic-common-schema.md)) | A name can still lie to the person who reads it. The device and inode of the file do not |
 | **Pass for something that has an exception** | An exception is the identity of a file that only root can write, together with where it runs ([ADR 0009](adr/0009-exceptions-by-file-identity.md)) | An exception that is too wide. `sshd` below `sshd` alone also covers one that a user starts |
 | **Take the sensor over** through a mistake in what it reads | It has no capabilities by then, no network, and no program it may execute but itself | The files it has open: whoever takes it over can blind it, and read what it sees |
+| **Turn the refusal on what should run**, when `run -block` is on | A process is refused for what it holds itself: its own descriptors, and the name of the file it asks for. Nobody can have the process of somebody else refused. Only what the first detection calls critical is refused, and a program named by an exception never is ([ADR 0023](adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md)) | A service that is by design a shell on an accepted connection does not start until an exception names it |
 | **Stop it** | An ordinary user cannot. If it ends for another reason, systemd starts it again | Root can |
 
 ## What follows for whoever runs it

@@ -141,6 +141,8 @@ func describe(ev domain.Event) (string, error) {
 		return process(ev.Code.Process) + code(ev.Code), nil
 	case ev.Kind == domain.KindHelpers && ev.Helpers != nil:
 		return "paths=" + quoteAll(ev.Helpers.Paths), nil
+	case ev.Kind == domain.KindRefused && ev.Refused != nil:
+		return process(ev.Refused.Process) + refusal(ev.Refused) + " stdio=" + stdio(&ev.Refused.Process), nil
 	default:
 		return "", fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
@@ -312,6 +314,20 @@ func code(c *domain.Code) string {
 	}
 	return fmt.Sprintf(" code=%s%s owner=%d group=%d mode=%04o%s",
 		quote(c.Path), cut(c.PathTruncated), c.Owner, c.Group, c.Mode&0o7777, during)
+}
+
+// refusal writes which file a process was not let run, the name of that file
+// when the path does not end in it, and whether it was refused for what the
+// file is, for what the program that asked is, or for both.
+func refusal(r *domain.Refused) string {
+	because := "asker"
+	switch {
+	case r.ByFile && r.ByAsker:
+		because = "file,asker"
+	case r.ByFile:
+		because = "file"
+	}
+	return fmt.Sprintf(" refused=%s%s%s because=%s", quote(r.Filename), cut(r.FilenameTruncated), image(r.Filename, r.Name), because)
 }
 
 // image returns the field that names the file a process runs, when the path it

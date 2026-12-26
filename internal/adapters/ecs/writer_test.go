@@ -76,6 +76,43 @@ func TestTheFieldsOfADirectShell(t *testing.T) {
 	})
 }
 
+func TestAnExecutionThatWasRefusedIsSaidToBeDenied(t *testing.T) {
+	expect(t, written(t, origin(), refusedShell()), map[string]string{
+		"event.type":          `["denied"]`,
+		"event.action":        `"incident-opened"`,
+		"event.category":      `["intrusion_detection","process"]`,
+		"process.name":        `"nc"`,
+		"process.executable":  `"/usr/bin/nc.openbsd"`,
+		"file":                `{"gid":"0","inode":"700","mode":"0755","path":"/bin/sh","uid":"0"}`,
+		"shellwatch.trigger":  `"refused"`,
+		"shellwatch.refused":  `{"by_asker":false,"by_file":true,"file":"/bin/sh","image":"dash"}`,
+		"shellwatch.incident": `{"change":"opened","id":1,"refusals":1,"root_entity_id":"0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000","rules":["R1"],"signals":1}`,
+	})
+
+	// A refusal in an incident that was open has an action of its own.
+	later := refusedShell()
+	later.Change, later.Refused.ByFile, later.Refused.ByAsker = detect.Refused, false, true
+	// What the process gave is written as it gave it, and is not the path of a
+	// file when it does not say where it starts.
+	later.Refused.Filename, later.Refused.FilenameTruncated = "./id", false
+	expect(t, written(t, origin(), later), map[string]string{
+		"event.type":         `["denied"]`,
+		"event.action":       `"incident-refused"`,
+		"file":               `{"gid":"0","inode":"700","mode":"0755","uid":"0"}`,
+		"shellwatch.refused": `{"by_asker":true,"by_file":false,"file":"./id","image":"dash"}`,
+	})
+
+	cut := refusedShell()
+	cut.Refused.FilenameTruncated = true
+	expect(t, written(t, origin(), cut), map[string]string{
+		"file":               `{"gid":"0","inode":"700","mode":"0755","uid":"0"}`,
+		"shellwatch.refused": `{"by_asker":false,"by_file":true,"file":"/bin/sh","file_truncated":true,"image":"dash"}`,
+	})
+
+	// An alert that refused nothing says nothing of it.
+	expect(t, written(t, origin(), directShell()), map[string]string{"shellwatch.refused": "null", "event.type": `["info"]`})
+}
+
 func TestTheSeveritiesHaveTheNumbersOfElastic(t *testing.T) {
 	for severity, want := range map[detect.Severity]string{
 		detect.SeverityLow: "21", detect.SeverityMedium: "47", detect.SeverityHigh: "73", detect.SeverityCritical: "99",

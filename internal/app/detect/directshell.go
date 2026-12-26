@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/santyxswc/shellwatch/internal/domain"
@@ -55,6 +56,9 @@ type finding struct {
 	// relays are the processes between the subject and the network, for a
 	// rule that finds the connection in another process.
 	relays []Relay
+	// refused says that the finding is about an execution that the kernel
+	// side did not let happen.
+	refused bool
 }
 
 // directShell checks R1 on the descriptors a process had at the instant of an
@@ -107,9 +111,52 @@ func directShell(p *domain.Process, program string) (finding, bool) {
 
 	if name, ok := interpreter(program); ok && in {
 		f.severity++
-		f.reasons = append(f.reasons, "the program is named like a shell or a script interpreter: "+name)
+		f.reasons = append(f.reasons, namedLikeAShell+name)
 	}
 	return f, true
+}
+
+// The reason that the name of a program adds to a finding, and the one it is
+// when the program is not what the process runs but what it asked to run.
+const (
+	namedLikeAShell = "the program is named like a shell or a script interpreter: "
+	askedForAShell  = "the program it asked to run is named like a shell or a script interpreter: "
+)
+
+// The last reason of a finding that comes from an execution that was refused.
+const executionRefused = "the execution was refused"
+
+// refusedShell checks R1 on a process that asked for an execution and was
+// refused. The kernel side refuses only what this same rule calls critical, so
+// the finding says what the rule says and adds that it was refused.
+//
+// The rule is checked with the name that made the kernel side refuse: that of
+// the file the process asked for, when it is a shell, and otherwise that of the
+// program that asked. The descriptors are those of the process, which the
+// program it asked for would have started with.
+//
+// The second result is false when the rule finds nothing in what the kernel
+// side refused. The two sides read the same descriptors by the same rule, so
+// that is not expected, and the refusal is then told for what it is.
+func refusedShell(r *domain.Refused) (finding, bool) {
+	program := r.Asker
+	if r.ByFile {
+		program = r.Name
+	}
+	f, ok := directShell(&r.Process, program)
+	if !ok {
+		f = finding{rule: DirectShell, severity: SeverityHigh}
+	}
+	if r.ByFile {
+		for i, reason := range f.reasons {
+			if name, cut := strings.CutPrefix(reason, namedLikeAShell); cut {
+				f.reasons[i] = askedForAShell + name
+			}
+		}
+	}
+	f.reasons = append(f.reasons, executionRefused)
+	f.refused = true
+	return f, ok
 }
 
 // peer returns the remote end of a socket without its zone, or the zero value
@@ -157,6 +204,24 @@ var shells = map[string]bool{
 	"csh": true, "tcsh": true, "fish": true, "busybox": true, "pwsh": true,
 	"python": true, "perl": true, "ruby": true, "php": true, "node": true, "nodejs": true,
 	"lua": true, "tclsh": true, "awk": true, "gawk": true,
+}
+
+// NamedShells returns the names that by themselves say a program is a shell or
+// a script interpreter, in alphabetical order. It is the list that the kernel
+// side is given when the sensor is started to refuse.
+//
+// The BusyBox binary is not in it. Which program that file is depends on its
+// arguments, see applet, and the point where an execution is refused has no
+// arguments to read.
+func NamedShells() []string {
+	names := make([]string, 0, len(shells))
+	for name := range shells {
+		if name != multicall {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // maxNameShown bounds the name of a program inside a reason.

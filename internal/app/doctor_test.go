@@ -32,6 +32,7 @@ func goodHost() HostFacts {
 		RingBuf:                 ProbeSupported,
 		Tracing:                 ProbeSupported,
 		Programs:                ProbeSupported,
+		Block:                   ProbeSupported,
 	}
 }
 
@@ -59,8 +60,8 @@ func TestDiagnoseGoodHost(t *testing.T) {
 		}
 		seen[c.ID] = true
 	}
-	if len(r.Checks) != 19 {
-		t.Errorf("%d checks, want 19", len(r.Checks))
+	if len(r.Checks) != 20 {
+		t.Errorf("%d checks, want 20", len(r.Checks))
 	}
 }
 
@@ -104,7 +105,21 @@ func TestDiagnoseChecks(t *testing.T) {
 		{"no lockdown", func(f *HostFacts) { f.Lockdown = LockdownAbsent }, "lockdown", StatusOK, "not built in"},
 		{"integrity", func(f *HostFacts) { f.Lockdown = LockdownIntegrity }, "lockdown", StatusOK, "integrity"},
 		{"confidentiality", func(f *HostFacts) { f.Lockdown = LockdownConfidentiality }, "lockdown", StatusFail, "forbids"},
-		{"no bpf lsm", func(f *HostFacts) { f.LSMs = []string{"yama"} }, "lsm", StatusWarn, "blocking mode"},
+		{"no bpf lsm", func(f *HostFacts) { f.LSMs = []string{"yama"} }, "lsm", StatusOK, `active: "yama"`},
+		{"blocking without the bpf lsm", func(f *HostFacts) { f.LSMs = []string{"yama"} }, "blocking", StatusWarn, "CONFIG_BPF_LSM and bpf in the lsm= parameter"},
+		{"blocking is possible", func(*HostFacts) {}, "blocking", StatusOK, "possible"},
+		{"blocking not checked for lack of privileges", func(f *HostFacts) { f.Block = ProbeNeedsPrivileges }, "blocking", StatusUnknown, "needs privileges"},
+		{"blocking not tried", func(f *HostFacts) { f.Block = ProbeFailed }, "blocking", StatusUnknown, "not checked"},
+		{
+			"blocking programs refused by the kernel",
+			func(f *HostFacts) { f.Block, f.BlockError = ProbeFailed, "no BTF for the hook\x1b[2J" },
+			"blocking", StatusWarn, `"no BTF for the hook\x1b[2J"; the sensor detects without it`,
+		},
+		{
+			"blocking with an unreadable list and a kernel that says no",
+			func(f *HostFacts) { f.LSMs, f.Block, f.BlockError = nil, ProbeFailed, "the list cannot be read" },
+			"blocking", StatusWarn, "the list cannot be read",
+		},
 		{"no cgroup2", func(f *HostFacts) { f.CgroupV2 = Absent }, "cgroup2", StatusWarn, "which container"},
 		{"unknown cgroup2", func(f *HostFacts) { f.CgroupV2 = PresenceUnknown }, "cgroup2", StatusUnknown, "mountinfo"},
 		{"required cgroup typedef", hook("btf_trace_cgroup_mkdir", Absent), "hook.cgroup_mkdir", StatusFail, "needs it"},

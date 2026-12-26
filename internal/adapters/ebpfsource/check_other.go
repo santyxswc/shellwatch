@@ -12,3 +12,8 @@ package ebpfsource
 func Check() error {
 	return ErrUnsupported
 }
+
+// CheckBlock always fails with ErrUnsupported on this platform.
+func CheckBlock() error {
+	return ErrUnsupported
+}

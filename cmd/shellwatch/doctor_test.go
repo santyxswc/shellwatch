@@ -53,7 +53,7 @@ func TestDoctorText(t *testing.T) {
 	if code != exitOK || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	for _, want := range []string{"[ok]   Architecture", "[warn] Security modules", "[ ? ]  Tracing programs", "The sensor can run here; 1 could not be checked.\n"} {
+	for _, want := range []string{"[ok]   Architecture", "[warn] Blocking", "[ ? ]  Tracing programs", "The sensor can run here; 1 could not be checked.\n"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
 		}

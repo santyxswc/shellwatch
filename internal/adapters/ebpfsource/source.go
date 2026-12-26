@@ -44,6 +44,21 @@ type Options struct {
 	// CgroupRoot is where the unified control group hierarchy is mounted.
 	// Empty means the mount listed in /proc/self/mountinfo, if any.
 	CgroupRoot string
+	// Block, when set, makes the kernel side refuse the execution that the
+	// first detection calls critical. Open fails when the kernel cannot do it:
+	// a sensor that was asked to refuse never goes on only watching.
+	Block *Block
+}
+
+// Block is what the kernel side decides a refusal with. Both lists come from
+// the detection engine, so the two sides cannot read different ones.
+type Block struct {
+	// Shells are the names that say a program is a shell or a script
+	// interpreter.
+	Shells []string
+	// Excepted are the programs that an exception names for the first
+	// detection. The kernel side lets them through, and what they run.
+	Excepted []domain.FileID
 }
 
 // Source is the live event source. It is not safe for concurrent use.
@@ -81,6 +96,11 @@ type Source struct {
 // Open loads the programs into the running kernel, attaches them and takes
 // the startup snapshot. The caller must Close the source to detach them.
 func Open(opts Options) (*Source, error) {
+	if opts.Block != nil {
+		if err := canBlock("/sys"); err != nil {
+			return nil, err
+		}
+	}
 	// Kernels before 5.11 account BPF memory against RLIMIT_MEMLOCK.
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, wrapLoadError("lift the memlock limit", err)
@@ -104,7 +124,14 @@ func Open(opts Options) (*Source, error) {
 	}
 
 	s := &Source{clock: clock, procRoot: "/proc", lost: make(map[shellwatchSwEventKind]uint64)}
-	if err := spec.LoadAndAssign(&s.objs, nil); err != nil {
+	if s.objs, err = load(spec, opts.Block != nil); err != nil {
+		if opts.Block != nil {
+			// The same programs load without the ones that refuse: say which
+			// half the kernel did not take.
+			if without := check(false); without == nil {
+				return nil, fmt.Errorf("%w: %w", ErrCannotBlock, wrapLoadError("load the programs that refuse an execution", err))
+			}
+		}
 		return nil, wrapLoadError("load the BPF programs", err)
 	}
 	if err := s.start(opts); err != nil {
@@ -149,6 +176,16 @@ func (s *Source) start(opts Options) error {
 			return wrapLoadError("attach to "+h.name, err)
 		}
 		s.links = append(s.links, l)
+	}
+
+	// What refuses goes last: by then everything that reports is in place.
+	if opts.Block != nil {
+		if err := s.setBlock(opts.Block); err != nil {
+			return err
+		}
+		if err := s.attachBlock(); err != nil {
+			return err
+		}
 	}
 
 	var err error

@@ -178,4 +178,5 @@ A program named in the file that does not exist on the machine is reported and l
 
 - Identities are taken when the sensor starts. When a package upgrade replaces an excepted program, the new file has a new inode and the exception stops applying until the sensor is restarted. The alerts that follow are the reminder.
 - `replay` takes no exceptions. They name files by the identity they have on one machine, and a recording can come from another.
+- With `run -block`, the kernel is told only the programs that the exceptions of R1 name, not where each one is expected. Such a program is never refused, wherever it runs, and neither is what it runs. Where the exception does not cover it the alert is still raised. An exception that names a shell turns the refusal off for that shell, and the sensor warns about it when it starts. See [refusing the shell](detections/R1-direct-shell.md#refusing-the-shell).
 - Programs are resolved in the mount namespace of the sensor. A program in a container is named by [the file of its layer](#programs-inside-containers), not by its path inside.

@@ -19,6 +19,12 @@ import (
 // verifier of this kernel accepts the sensor, which no amount of reading
 // version numbers can promise.
 func Check() error {
+	return check(false)
+}
+
+// check loads the programs and releases them, with or without the ones that
+// refuse an execution.
+func check(block bool) error {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return wrapLoadError("lift the memlock limit", err)
 	}
@@ -29,8 +35,8 @@ func Check() error {
 	if err := setOverlay(spec); err != nil {
 		return err
 	}
-	var objs shellwatchObjects
-	if err := spec.LoadAndAssign(&objs, nil); err != nil {
+	objs, err := load(spec, block)
+	if err != nil {
 		return wrapLoadError("load the BPF programs", err)
 	}
 	return objs.Close()

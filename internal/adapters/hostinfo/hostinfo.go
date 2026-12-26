@@ -45,8 +45,8 @@ type TypeFinder interface {
 	TypeByName(name string, typ any) error
 }
 
-// Collector holds where the facts come from. All fields but LoadPrograms must
-// be set.
+// Collector holds where the facts come from. All fields but LoadPrograms and
+// CheckBlock must be set.
 type Collector struct {
 	// FS is the root file system of the machine.
 	FS fs.FS
@@ -60,6 +60,9 @@ type Collector struct {
 	// LoadPrograms loads the sensor's own programs and releases them. When it
 	// is nil the load is not tried.
 	LoadPrograms func() error
+	// CheckBlock says why this kernel cannot refuse an execution, or nil when
+	// it can. When it is nil it is not asked.
+	CheckBlock func() error
 }
 
 // Live returns the collector of the running machine.
@@ -101,6 +104,9 @@ func (c Collector) Collect() (app.HostFacts, error) {
 	facts.UnprivilegedBPFDisabled = c.unprivilegedBPF()
 	if c.LoadPrograms != nil {
 		facts.Programs, facts.ProgramsError = loadResult(c.LoadPrograms())
+	}
+	if c.CheckBlock != nil {
+		facts.Block, facts.BlockError = loadResult(c.CheckBlock())
 	}
 	return facts, nil
 }

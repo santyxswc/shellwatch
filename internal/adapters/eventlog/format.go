@@ -27,7 +27,7 @@ import (
 // Version is the format version written to every line. A reader refuses lines
 // of a version it does not know instead of guessing. The format may still
 // change between releases before 1.0, and the number changes with it.
-const Version = 6
+const Version = 7
 
 // record is one line of a recording. Exactly one payload is present: the one
 // named by Kind.
@@ -47,6 +47,7 @@ type record struct {
 	Creds      *credsRec         `json:"creds,omitempty"`
 	Code       *codeRec          `json:"code,omitempty"`
 	Helpers    *helpersRec       `json:"helpers,omitempty"`
+	Refused    *refusedRec       `json:"refused,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -159,6 +160,21 @@ type execRec struct {
 	Args              []text `json:"args,omitempty"`
 	ArgsTruncated     bool   `json:"args_truncated,omitempty"`
 	Helper            bool   `json:"helper,omitempty"`
+}
+
+// refusedRec is the recorded form of domain.Refused. The process is the one
+// that asked, and File is what it was not let run.
+type refusedRec struct {
+	processRec
+	File              codeFileRec `json:"file"`
+	FileLayer         *layerRec   `json:"file_layer,omitempty"`
+	FileSize          uint64      `json:"file_size,omitempty"`
+	Filename          text        `json:"filename"`
+	FilenameTruncated bool        `json:"filename_truncated,omitempty"`
+	Name              text        `json:"name,omitempty"`
+	Asker             text        `json:"asker,omitempty"`
+	ByFile            bool        `json:"by_file,omitempty"`
+	ByAsker           bool        `json:"by_asker,omitempty"`
 }
 
 // credRec is the recorded form of domain.Cred.
@@ -498,6 +514,22 @@ func toRecord(ev domain.Event) (record, error) {
 				rec.Helpers.Paths[i] = text(path)
 			}
 		}
+	case domain.KindRefused:
+		if missing = ev.Refused == nil; !missing {
+			r := ev.Refused
+			rec.Refused = &refusedRec{
+				processRec:        fromProcess(r.Process),
+				File:              codeFileRec{exeRec{Dev: r.File.Dev, Ino: r.File.Ino, Owner: r.FileOwner, Mode: r.FileMode}, r.FileGroup},
+				FileLayer:         fromLayer(r.FileLayer),
+				FileSize:          r.FileSize,
+				Filename:          text(r.Filename),
+				FilenameTruncated: r.FilenameTruncated,
+				Name:              text(r.Name),
+				Asker:             text(r.Asker),
+				ByFile:            r.ByFile,
+				ByAsker:           r.ByAsker,
+			}
+		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
 	}
@@ -698,6 +730,29 @@ func (rec record) toEvent() (domain.Event, error) {
 				ev.Helpers.Paths[i] = string(path)
 			}
 		}
+	case domain.KindRefused:
+		if missing = rec.Refused == nil; !missing {
+			r := rec.Refused
+			p, err := r.toProcess()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Refused = &domain.Refused{
+				Process:           p,
+				File:              domain.FileID{Dev: r.File.Dev, Ino: r.File.Ino},
+				FileLayer:         r.FileLayer.toLayer(),
+				FileSize:          r.FileSize,
+				FileOwner:         r.File.Owner,
+				FileGroup:         r.File.Group,
+				FileMode:          r.File.Mode,
+				Filename:          string(r.Filename),
+				FilenameTruncated: r.FilenameTruncated,
+				Name:              string(r.Name),
+				Asker:             string(r.Asker),
+				ByFile:            r.ByFile,
+				ByAsker:           r.ByAsker,
+			}
+		}
 	}
 	if missing {
 		return domain.Event{}, fmt.Errorf("%s event without its %q object", kind, rec.Kind)
@@ -723,6 +778,8 @@ func processOf(ev domain.Event) *domain.Process {
 		return &ev.Creds.Process
 	case ev.Code != nil:
 		return &ev.Code.Process
+	case ev.Refused != nil:
+		return &ev.Refused.Process
 	default:
 		return nil
 	}

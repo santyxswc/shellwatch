@@ -73,6 +73,9 @@ type Stats struct {
 	// Unanswered the inquiries given up because an answer did not come.
 	Asked      uint64
 	Unanswered uint64
+	// Refused counts the executions that the kernel side did not let happen.
+	// Each one is a signal, and only the first of an incident is an alert.
+	Refused uint64
 	// Unwatched counts suspects given up to stay within the bounds. They are
 	// not asked about again unless they start another program.
 	Unwatched uint64
@@ -88,6 +91,8 @@ type incident struct {
 	signals  uint64
 	// located says that an alert of the incident named a remote end.
 	located bool
+	// refusals counts the executions that were refused in the incident.
+	refusals uint64
 	// members are the processes tied to the incident that are not known to
 	// have exited.
 	members map[domain.ProcKey]struct{}
@@ -113,6 +118,12 @@ type Engine struct {
 	repeats      *repeats
 	maxIncidents int
 	maxMembers   int
+
+	// refusing holds the processes whose children have had a refusal told.
+	// A shell that was given a connection runs each command in a copy of
+	// itself, and each copy is an incident of its own; being refused is told
+	// for the first and counted for the rest.
+	refusing map[domain.ProcKey]struct{}
 
 	lastID    uint64
 	incidents *list.List // of *incident, the most recently active first
@@ -175,7 +186,29 @@ func New(procs Processes, opts Options) *Engine {
 		incidents:    list.New(),
 		members:      make(map[domain.ProcKey]*incident),
 		pids:         make(map[uint32]domain.ProcKey),
+		refusing:     make(map[domain.ProcKey]struct{}),
 	}
+}
+
+// maxRefusing bounds how many processes are remembered as having had a refusal
+// told for a child. Past it they are all forgotten, which costs an alert that
+// repeats and never one that is missing.
+const maxRefusing = 1024
+
+// toldRefused reports whether a refusal was already told for a child of a
+// process, and remembers that one now is.
+func (e *Engine) toldRefused(parent domain.ProcKey) bool {
+	if parent.IsZero() {
+		return false
+	}
+	if _, told := e.refusing[parent]; told {
+		return true
+	}
+	if len(e.refusing) >= maxRefusing {
+		clear(e.refusing)
+	}
+	e.refusing[parent] = struct{}{}
+	return false
 }
 
 // Stats returns the counters accumulated since the engine was made.
@@ -212,6 +245,7 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 	case ev.Kind == domain.KindExit && ev.Exit != nil:
 		e.leave(ev.Exit.Proc)
 		e.unwatch(ev.Exit.Proc)
+		delete(e.refusing, ev.Exit.Proc)
 	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
 		alerts = e.answered(ev)
 	case ev.Kind == domain.KindCreds && ev.Creds != nil:
@@ -228,6 +262,9 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 		}
 	case ev.Kind == domain.KindHelpers && ev.Helpers != nil:
 		e.helpers = helperSet(ev.Helpers)
+	case ev.Kind == domain.KindRefused && ev.Refused != nil:
+		e.reused(ev.Refused.Key)
+		alerts = e.refused(ev)
 	}
 	e.look(ev.BootNs)
 	return alerts
@@ -345,6 +382,22 @@ func (e *Engine) judged(ev domain.Event, p *domain.Process, f finding) []Alert {
 	return e.raise(ev, p, f, line)
 }
 
+// refused takes an execution that the kernel side did not let happen and
+// returns the alert, if it is the first one of its incident.
+//
+// No exception is looked for. The kernel side lets through every program that
+// an exception names, so one that it refused has none; and a refusal that
+// happened is told whatever a file of exceptions says.
+func (e *Engine) refused(ev domain.Event) []Alert {
+	p := &ev.Refused.Process
+	if p.Key.IsZero() {
+		return nil
+	}
+	e.stats.Refused++
+	f, _ := refusedShell(ev.Refused)
+	return e.raise(ev, p, f, e.procs.Lineage(p.Key))
+}
+
 // raise takes what a rule found about a process that no exception covers,
 // ties it to an incident and returns the alert, if it is news. line is the
 // process and then the processes it descends from.
@@ -359,6 +412,11 @@ func (e *Engine) raise(ev domain.Event, p *domain.Process, f finding, line []pro
 		change = Escalated
 	case f.rule == RelayedShell && f.peer.IsValid() && !inc.located:
 		change = Located
+	case f.refused && inc.refusals == 0 && !e.toldRefused(p.Parent):
+		change = Refused
+	}
+	if f.refused {
+		inc.refusals++
 	}
 	inc.located = inc.located || f.peer.IsValid()
 	e.join(inc, p.Key, true)
@@ -493,6 +551,8 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		Process:  *p,
 		Root:     inc.root,
 		Signals:  inc.signals,
+		Refused:  ev.Refused,
+		Refusals: inc.refusals,
 	}
 	if ev.Exec != nil {
 		a.Filename, a.Args, a.ExeName = ev.Exec.Filename, ev.Exec.Args, ev.Exec.ExeName

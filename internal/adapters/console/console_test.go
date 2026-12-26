@@ -129,6 +129,13 @@ func codeEvent(path string, truncated bool, mode uint32) domain.Event {
 	return ev
 }
 
+// refusedEvent returns an execution that was refused.
+func refusedEvent(file, name string, byFile, byAsker bool) domain.Event {
+	ev := event(domain.KindRefused)
+	ev.Refused = &domain.Refused{Process: processNamed("nc"), Filename: file, Name: name, Asker: "nc", ByFile: byFile, ByAsker: byAsker}
+	return ev
+}
+
 // during marks a file of code as one of an execution: asked for, or mapped by
 // the kernel.
 func during(ev domain.Event, executed, inExec bool) domain.Event {
@@ -163,6 +170,7 @@ func oneOfEachKind() []domain.Event {
 		credsEvent(false, func(c *domain.Cred) { c.EUID = 0 }),
 		codeEvent("/tmp/evil.so", false, 0o100755),
 		helpersEvent("/sbin/modprobe"),
+		refusedEvent("/bin/sh", "sh", true, false),
 	}
 }
 
@@ -373,6 +381,25 @@ func TestEmitLine(t *testing.T) {
 			name: "nothing that is shown",
 			ev:   credsEvent(false, func(*domain.Cred) {}),
 			want: at + "creds " + who + `comm="su"`,
+		},
+		{
+			name: "refused for the file",
+			ev:   refusedEvent("/bin/sh", "dash", true, false),
+			want: at + "refused " + who + `comm="nc" refused="/bin/sh" image="dash" because=file stdio=[- - -]`,
+		},
+		{
+			name: "refused for who asked, with a name that the path says",
+			ev:   refusedEvent("/usr/bin/id", "id", false, true),
+			want: at + "refused " + who + `comm="nc" refused="/usr/bin/id" because=asker stdio=[- - -]`,
+		},
+		{
+			name: "refused for both, with a cut path of control characters",
+			ev: func() domain.Event {
+				ev := refusedEvent("/tmp/a\x1b[2J\n", "sh", true, true)
+				ev.Refused.FilenameTruncated = true
+				return ev
+			}(),
+			want: at + "refused " + who + `comm="nc" refused="/tmp/a\x1b[2J\n" (truncated) image="sh" because=file,asker stdio=[- - -]`,
 		},
 		{
 			name: "code of a file of a user",

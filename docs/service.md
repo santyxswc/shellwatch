@@ -54,6 +54,24 @@ StandardOutput=append:/var/log/shellwatch/alerts.json
 
 systemd opens the file and keeps it open, so a program that rotates it has to copy it and empty it (`copytruncate`), or start the service again.
 
+## Refusing the shell
+
+The service only reports. To have it [refuse a shell on a connection](detections/R1-direct-shell.md#refusing-the-shell) before it runs, add `-block` to its command with `systemctl edit shellwatch`:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/shellwatch run -output ecs -metrics 5m -exceptions /etc/shellwatch/exceptions.yaml -block
+```
+
+- Look at `sudo shellwatch doctor` first. Its line `Blocking` says whether this kernel can. It needs `bpf` in `/sys/kernel/security/lsm`, which on many distributions means adding it to the `lsm=` parameter of the kernel and starting the machine again.
+- The unit needs nothing more. The programs are loaded with the same two capabilities, and the list of security modules is a file that anybody can read.
+- If the kernel cannot, the service does not start, and the journal says why. `Restart=always` tries again every two seconds, so take `-block` out or fix the kernel.
+- Run it for some days without `-block` first, and write the [exceptions](exceptions.md) that the alerts ask for. A critical alert of the first detection that is expected on your machine is a program that `-block` would stop.
+- While the service is stopped or starting again, nothing is refused.
+
+This drop-in was not run under systemd here. The same sensor is tested without its capabilities and refusing, in a virtual machine, by `TestASourceGoesOnWithoutItsPrivileges/with-block`.
+
 ## What it may do
 
 The sensor reads names, paths and arguments that an attacker has chosen. A mistake there should not be one in a process that can do anything. The reasons are in [ADR 0019](adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md).
@@ -77,4 +95,4 @@ The sensor reads names, paths and arguments that an attacker has chosen. A mista
 
 ## What it does not protect from
 
-Whoever is root can stop the service, replace the program or detach what is in the kernel. Send the alerts to another machine as they come. An alert on the end of the alerts, or on the start of the service at an odd time, tells more than the sensor can.
+Whoever is root can stop the service, replace the program or detach what is in the kernel, and with that what refuses a shell. Send the alerts to another machine as they come. An alert on the end of the alerts, or on the start of the service at an odd time, tells more than the sensor can.
