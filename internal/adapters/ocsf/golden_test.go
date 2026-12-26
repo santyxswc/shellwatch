@@ -1,6 +1,6 @@
 /*
  * @file golden_test.go
- * @brief Compares one alert of each rule, and a loss, with documents that were reviewed, and checks those against the schema.
+ * @brief Compares one alert of each rule, one about a refusal and a loss with documents that were reviewed, and checks those against the schema.
  * @author Santiago Caicedo
  */
 
@@ -33,8 +33,8 @@ func indented(t *testing.T, line []byte) []byte {
 }
 
 // reviewed returns the lines whose documents are kept, by the name of the
-// file of each: one alert of every rule, from a machine and a run of which
-// everything is known, and a loss.
+// file of each: one alert of every rule and one about an execution that was
+// refused, from a machine and a run of which everything is known, and a loss.
 func reviewed(t *testing.T) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
@@ -45,6 +45,11 @@ func reviewed(t *testing.T) map[string][]byte {
 		}
 		out[string(a.Rule)+".json"] = buf.Bytes()
 	}
+	var refused bytes.Buffer
+	if err := NewWriter(&refused, origin()).Alert(refusedShell()); err != nil {
+		t.Fatalf("Alert: %v", err)
+	}
+	out["refused.json"] = refused.Bytes()
 	var buf bytes.Buffer
 	if err := NewWriter(&buf, origin()).Emit(lossEv()); err != nil {
 		t.Fatalf("Emit: %v", err)
@@ -55,8 +60,8 @@ func reviewed(t *testing.T) map[string][]byte {
 
 func TestTheDocumentsAreTheReviewedOnes(t *testing.T) {
 	lines := reviewed(t)
-	if len(lines) != 8 {
-		t.Fatalf("%d documents, want one of each of the seven rules and a loss", len(lines))
+	if len(lines) != 9 {
+		t.Fatalf("%d documents, want one of each of the seven rules, a refusal and a loss", len(lines))
 	}
 	for name, line := range lines {
 		t.Run(name, func(t *testing.T) {
@@ -81,8 +86,8 @@ func TestTheDocumentsAreTheReviewedOnes(t *testing.T) {
 // writes now: one that was changed by hand has to be of the schema too.
 func TestTheReviewedDocumentsAreOfTheSchema(t *testing.T) {
 	files, err := filepath.Glob("testdata/golden/*.json")
-	if err != nil || len(files) != 8 {
-		t.Fatalf("%d documents in testdata/golden, want 8 (%v)", len(files), err)
+	if err != nil || len(files) != 9 {
+		t.Fatalf("%d documents in testdata/golden, want 9 (%v)", len(files), err)
 	}
 	for _, file := range files {
 		t.Run(filepath.Base(file), func(t *testing.T) {

@@ -114,6 +114,59 @@ func TestTheAlertThatOpensAnIncidentCreatesTheFindingAndTheOthersUpdateIt(t *tes
 	}
 }
 
+func TestAnExecutionThatWasRefusedIsSaidToBeBlocked(t *testing.T) {
+	expect(t, written(t, origin(), refusedShell()), map[string]string{
+		"activity_id": "1", "type_uid": "200401",
+		"action_id": "2", "action": `"Denied"`, "disposition_id": "2", "disposition": `"Blocked"`,
+		"metadata.profiles":          `["host","datetime","security_control"]`,
+		"evidences.0.process.name":   `"nc"`,
+		"evidences.0.file":           `{"name":"sh","owner":{"uid":"0"},"path":"/bin/sh","type_id":1,"uid":"700"}`,
+		"unmapped.file_gid":          `"0"`,
+		"unmapped.file_mode":         `"0755"`,
+		"unmapped.trigger":           `"refused"`,
+		"unmapped.refused":           `{"by_asker":false,"by_file":true,"file":"/bin/sh","image":"dash"}`,
+		"unmapped.incident.change":   `"opened"`,
+		"unmapped.incident.refusals": "1",
+		"unmapped.reasons.2":         `"the execution was refused"`,
+	})
+
+	// A refusal in an incident that was open updates the finding, and the
+	// change says which update it is.
+	later := refusedShell()
+	later.Change, later.Refusals, later.Refused.ByFile, later.Refused.ByAsker = detect.Refused, 3, false, true
+	// What the process gave is written as it gave it, and is not the path of a
+	// file when it does not say where it starts.
+	later.Refused.Filename = "./id"
+	expect(t, written(t, origin(), later), map[string]string{
+		"activity_id": "2", "activity_name": `"Update"`, "type_uid": "200402",
+		"action_id": "2", "disposition_id": "2",
+		"evidences.0.file":           `{"name":"","owner":{"uid":"0"},"type_id":1,"uid":"700"}`,
+		"unmapped.refused":           `{"by_asker":true,"by_file":false,"file":"./id","image":"dash"}`,
+		"unmapped.incident.change":   `"refused"`,
+		"unmapped.incident.refusals": "3",
+	})
+
+	cut := refusedShell()
+	cut.Refused.FilenameTruncated = true
+	expect(t, written(t, origin(), cut), map[string]string{
+		"evidences.0.file.path": "null",
+		"unmapped.refused":      `{"by_asker":false,"by_file":true,"file":"/bin/sh","file_truncated":true,"image":"dash"}`,
+	})
+
+	// A replay names no machine, and the profile of what was done is there
+	// all the same.
+	expect(t, written(t, Origin{Version: "1.2.3"}, refusedShell()), map[string]string{
+		"metadata.profiles": `["host","datetime","security_control"]`, "disposition_id": "2",
+	})
+
+	// An alert that refused nothing says nothing of it: the sensor only
+	// watched.
+	expect(t, written(t, origin(), directShell()), map[string]string{
+		"action_id": "null", "action": "null", "disposition_id": "null", "disposition": "null",
+		"unmapped.refused": "null", "unmapped.incident.refusals": "null", "metadata.profiles": `["host","datetime"]`,
+	})
+}
+
 func TestHowManyTimesAnAlertWasSaidIsWritten(t *testing.T) {
 	a := directShell()
 	a.Change, a.Times = detect.Repeated, 100

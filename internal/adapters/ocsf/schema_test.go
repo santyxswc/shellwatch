@@ -223,6 +223,12 @@ func broken(t *testing.T, doc map[string]any) []string {
 	if got, want := number("type_uid"), number("class_uid")*100+number("activity_id"); got != want {
 		out = append(out, fmt.Sprintf("type_uid is %d, and the class and the activity make %d", got, want))
 	}
+	// What the sensor did with what it saw is of a profile, and a document
+	// names the profiles that it uses.
+	acted := at(doc, "action_id") != nil || at(doc, "disposition_id") != nil
+	if named := slices.Contains(listed(at(doc, "metadata.profiles")), profileControl); acted != named {
+		out = append(out, fmt.Sprintf("the document says what was done with the activity: %v, and names the profile %s: %v", acted, profileControl, named))
+	}
 	if at(doc, "metadata.version") != SchemaVersion {
 		out = append(out, fmt.Sprintf("metadata.version is %v", at(doc, "metadata.version")))
 	}
@@ -267,6 +273,10 @@ func TestThePinnedSchemasUseOnlyWhatTheCheckKnows(t *testing.T) {
 				t.Errorf("%s has no %s: it was not made with the profiles host and datetime", name, attribute)
 			}
 		}
+		// Only a finding can say that an execution was refused.
+		if _, ok := properties["disposition_id"]; ok != (class == "2004") {
+			t.Errorf("%s has disposition_id: %v; only the finding is made with the profile %s", name, ok, profileControl)
+		}
 	}
 }
 
@@ -285,6 +295,11 @@ func documents(t *testing.T) map[string][]byte {
 		a.Change, a.Times = change, 10
 		alerts[change.String()] = a
 	}
+	alerts["a refusal that opens"] = refusedShell()
+	later := refusedShell()
+	later.Change, later.Refusals = detect.Refused, 3
+	later.Refused.Filename, later.Refused.ByFile, later.Refused.ByAsker = "./id", false, true
+	alerts["a refusal of a file without a whole path"] = later
 	for _, severity := range []detect.Severity{detect.SeverityLow, detect.SeverityMedium, detect.SeverityHigh, detect.SeverityCritical} {
 		a := subject(detect.DirectShell)
 		a.Severity = severity
@@ -381,6 +396,8 @@ func TestTheCheckRefusesWhatTheSchemaForbids(t *testing.T) {
 		{name: "a time in seconds", change: set("time", json.Number("1767323045")), want: "not in milliseconds"},
 		{name: "a time as text in another form", change: set("time_dt", "02/01/2026 03:04"), want: "time_dt is"},
 		{name: "another version", change: set("metadata.version", "1.0.0"), want: "metadata.version is 1.0.0"},
+		{name: "what was done, without its profile", change: set("disposition_id", json.Number("2")), want: "names the profile security_control: false"},
+		{name: "a disposition that the list does not have", change: set("disposition_id", json.Number("28")), want: ".disposition_id: 28 is not one of"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

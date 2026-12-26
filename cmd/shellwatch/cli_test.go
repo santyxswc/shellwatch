@@ -786,6 +786,39 @@ func TestRunThatRefusesTellsTheKernelSideWhatTheEngineKnows(t *testing.T) {
 	}
 }
 
+// A refusal has its place in both forms for other tools.
+func TestRunThatRefusesSaysSoInTheFormsForOtherTools(t *testing.T) {
+	for format, has := range map[string]func(map[string]any) bool{
+		formatECS: func(line map[string]any) bool {
+			event, _ := line["event"].(map[string]any)
+			types, _ := json.Marshal(event["type"])
+			return string(types) == `["denied"]`
+		},
+		formatOCSF: func(line map[string]any) bool {
+			return line["disposition_id"] == float64(2) && line["action_id"] == float64(2)
+		},
+	} {
+		src := networkShells()
+		asker := src.events[1].Exec.Process
+		src.events[1] = domain.Event{
+			Kind: domain.KindRefused, Time: src.events[1].Time,
+			Refused: &domain.Refused{Process: asker, Filename: "/bin/sh", Name: "sh", Asker: "nc", ByFile: true},
+		}
+		var asked []ebpfsource.Block
+		code, stdout, stderr := invoke(blockingDeps(t, src, &asked), "run", "-block", "-output", format)
+		if code != exitOK || len(asked) != 1 {
+			t.Fatalf("%s: exit code = %d, the kernel side was asked %d time(s), stderr: %s", format, code, len(asked), stderr)
+		}
+		lines := objects(t, stdout)
+		if len(lines) != 2 {
+			t.Fatalf("%s: %d lines, want 2: %s", format, len(lines), stdout)
+		}
+		if has(lines[0]) || !has(lines[1]) {
+			t.Errorf("%s: want only the second alert to say that an execution was refused: %s", format, stdout)
+		}
+	}
+}
+
 func TestRunThatRefusesWarnsAboutAnExceptionThatNamesAShell(t *testing.T) {
 	set, err := detect.NewExceptions([]detect.Exception{
 		{ID: "job", Rule: detect.DirectShell, Reason: "expected", Executable: detect.Image{File: toolFile, Path: "/usr/bin/bash"}, Cgroup: "/jobs"},

@@ -82,7 +82,7 @@ What it needs:
 
 What it does to the alerts:
 
-- A refusal is an alert of this detection, `critical`, with the reason "the execution was refused" and what was refused: `refused="/bin/sh" because=file` in the text output, `event.type` `denied` and `shellwatch.refused` in the [other one](../alerts.md).
+- A refusal is an alert of this detection, `critical`, with the reason "the execution was refused" and what was refused: `refused="/bin/sh" because=file` in the text output, `event.type` `denied` and `shellwatch.refused` with `-output ecs`, and `disposition_id` 2, `Blocked`, and `unmapped.refused` with `-output ocsf`. [alerts.md](../alerts.md) has the fields.
 - The process of the alert is the one that asked. It is still running.
 - The first refusal of an incident is told, and the rest are counted in `shellwatch.incident.refusals`. A shell that was given a connection runs each command in a copy of itself, and each copy is an incident: the refusal is told for the first copy and counted for the others. The sensor says how many there were in all when it ends, and in its [metrics](../alerts.md#how-the-sensor-is-doing).
 

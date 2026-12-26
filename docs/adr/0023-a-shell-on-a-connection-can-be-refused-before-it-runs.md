@@ -80,6 +80,12 @@ Following [ADR 0008](0008-one-alert-per-incident.md):
 
 For other tools the alert has `event.type` set to `denied`, the value that the Elastic Common Schema gives to what a control stopped, `event.action` set to `incident-refused` for the new change, the file in `file.*`, and `shellwatch.refused` ([ADR 0018](0018-alerts-for-other-tools-use-the-elastic-common-schema.md)). `event.outcome` is left alone: it is about whether the action that the event describes succeeded, and the alert describes a detection.
 
+**In OCSF.** [ADR 0024](0024-alerts-are-also-written-as-detection-findings-of-ocsf.md) left out the profile of the schema for security controls, because the sensor only watched. With `-block` it does something, and that profile is what the schema has to say so. Its description is that it "describes the action and disposition reported by a security control for the activity or finding represented by an event", and Detection Finding is one of the classes that take it. So a finding about a refused execution has `action_id` 2, `Denied` ("the attempted activity was denied"), and `disposition_id` 2, `Blocked` ("denied access or blocked the action to the protected resource"), and names `security_control` among its profiles. The other choice was to leave it under `unmapped`, where no tool looks for it: a place that takes OCSF can ask for everything that any control blocked, and the refusals would be missing from the answer.
+
+Only those findings use the profile. Every other finding is written as before, byte for byte, with or without `-block`. The schema has a value for a control that only looked, `Observed`, but writing it would change every line for whoever does not refuse anything, and would say nothing that the class does not say already.
+
+The two attributes are about the alert and not about the incident. A finding is created and then updated, and a later update of the same finding, such as one that says that the incident got worse, does not carry them. Whoever keeps only the last state of a finding has the count in `unmapped.incident.refusals`. The rest follows the other format: the change `refused` is an update, said in `unmapped.incident.change`; the file that was refused is the file of the first evidence; what the process asked for and why it was refused are in `unmapped.refused`.
+
 ### A kernel that skips the hook
 
 [ADR 0014](0014-every-hook-is-attached-twice-and-checked.md) found that the kernel does not run a tracing program on a CPU where the same program is already running. For a program that refuses, not running means letting through. So the question was asked again for this kind of program, on each kernel of the matrix, by reading the sources of the stable branches:
@@ -123,6 +129,8 @@ The programs are loaded and attached while the sensor still has `CAP_BPF` and `C
 ### Confirmation
 
 `internal/adapters/ebpfsource/block_kernel_test.go` on the six kernels of the matrix, all of which have the module: a shell and a script on a connection are refused; what a shell on a connection runs is refused; the same without `-block` runs; nine states that the kernel side has to let through run, with the alert they had; a program named by an exception runs, where the exception expects it and elsewhere; either copy of each hook is enough; a refusal becomes one alert. `TestAKernelThatCannotRefuseSaysSo` holds the error. `refused_test.go` in `internal/app/detect` holds what the engine does with a refusal.
+
+For OCSF, the pinned copy of the JSON Schema of Detection Finding was fetched again with the three profiles. It differs from the one of ADR 0024 only in the nine attributes that the profile adds to the class. The tests check against it a finding of a refusal that opens an incident and one in an incident that was open, and one of them is kept as a reviewed document. They also check that a document has these attributes exactly when it names the profile. Unlike the documents of ADR 0024, the new one was not sent to the validator of the server of the schema.
 
 ## Pros and Cons of the Options
 
