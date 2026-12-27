@@ -280,16 +280,26 @@ func copyTree(from, to string) error {
 	})
 }
 
+// left are the names of /etc that no tool of the accounts reads and that can
+// be very large: the directory that a new home is copied from.
+var left = []string{"skel"}
+
+// largest is the size of the largest file of /etc that is copied. The tree is
+// in the memory of the virtual machine, and a configuration file is small.
+const largest = 4 << 20
+
 // copyReadable copies what is in a directory and can be read into another,
-// leaving out the files of the accounts. What cannot be read is skipped: the
-// virtual machine sees the files of its host as an ordinary user does.
+// leaving out the files of the accounts, the directories that no tool of the
+// accounts reads and the files that are too large to be configuration. What
+// cannot be read is skipped: the virtual machine sees the files of its host as
+// an ordinary user does.
 func copyReadable(from, to string) error {
 	return filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
 		rel, _ := filepath.Rel(from, path)
 		if err != nil || rel == "." {
 			return nil //nolint:nilerr // a directory that cannot be read is skipped
 		}
-		if slices.Contains(kept, rel) {
+		if slices.Contains(kept, rel) || slices.Contains(left, rel) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -304,6 +314,9 @@ func copyReadable(from, to string) error {
 				_ = os.Symlink(link, target) //nolint:gosec // a tree of root that nobody else writes to
 			}
 		case d.Type().IsRegular():
+			if info, err := d.Info(); err != nil || info.Size() > largest {
+				return nil //nolint:nilerr // a file that cannot be read is skipped
+			}
 			if data, err := os.ReadFile(path); err == nil { //nolint:gosec // a file of /etc
 				_ = os.WriteFile(target, data, 0o644) //nolint:gosec // as the files of /etc are
 			}
