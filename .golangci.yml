@@ -47,6 +47,7 @@ linters:
       - _bpfel\.go$
       - _bpfeb\.go$
       - _x86_bpfel\.go$
+      - _arm64_bpfel\.go$
 
 formatters:
   enable:
@@ -61,3 +62,4 @@ formatters:
       - _bpfel\.go$
       - _bpfeb\.go$
       - _x86_bpfel\.go$
+      - _arm64_bpfel\.go$

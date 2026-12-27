@@ -49,6 +49,46 @@ jobs:
       - name: Test
         run: make test
 
+  # The same code read as the other architecture reads it: the files that only
+  # arm64 builds are seen by the linter nowhere else.
+  lint-arm64:
+    name: Lint (arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOARCH: arm64
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build and vet for arm64
+        run: |
+          go build ./...
+          go vet ./...
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+
+  test-arm64:
+    name: Test (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: make build
+      - name: Test
+        run: make test
+
   vulnerabilities:
     name: Known vulnerabilities
     runs-on: ubuntu-24.04
@@ -97,6 +137,65 @@ jobs:
           SHELLWATCH_DOCKER_TESTS: "1"
         run: make test-host-root
 
+  # The virtual machines below are of x86-64 alone: the arm64 runners have no
+  # KVM, and without it a kernel of arm64 is emulated. So the kernel of this
+  # runner is the one kernel of arm64 that every pull request is tested on.
+  kernel-runner-arm64:
+    name: Kernel (runner, arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # What decides whether the sensor can run here at all, said before the
+      # tests so that a failure of theirs can be read against it.
+      - name: Show the kernel
+        run: |
+          uname -rm
+          cat /sys/kernel/security/lsm; echo
+          ls -l /sys/kernel/btf/vmlinux
+          grep -E 'CONFIG_(DYNAMIC_FTRACE_WITH_DIRECT_CALLS|DEBUG_INFO_BTF|BPF_LSM)=' "/boot/config-$(uname -r)" || true
+      - name: Test on the kernel of the runner
+        env:
+          SHELLWATCH_DOCKER_TESTS: "1"
+        run: make test-host-root
+      - name: Ask the doctor
+        run: |
+          make build
+          sudo bin/shellwatch doctor
+
+  # An older kernel of arm64 than the one of the runners, emulated on a runner
+  # of x86-64, which is slow: only the tests that say whether the programs
+  # load and attach, and on the last long-term kernel before the floor that
+  # they are refused with the reason.
+  kernel-arm64-emulated:
+    name: Kernel (${{ matrix.kernel }}, arm64, emulated)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: ["6.1", "6.6"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Installs vimto and the QEMU of arm64.
+      - uses: go-vimto/vimto@ba5e860b2dab74788ee9ab69e962d1e892b59f76 # v0.5.0
+        with:
+          qemu_arch: arm64
+      - name: Test in an emulated virtual machine
+        env:
+          KERNEL: ${{ matrix.kernel }}
+        run: make test-vm-arm64 KERNEL="${KERNEL}" VIMTO=vimto
+
   service:
     name: Service (runner)
     runs-on: ubuntu-26.04
@@ -109,6 +208,22 @@ jobs:
         with:
           go-version-file: go.mod
       # The runner has a systemd, which the virtual machines do not.
+      - name: Install, upgrade and remove the packages in containers
+        run: make test-packages VERSION=v0.0.0
+      - name: Run the service under systemd
+        run: make test-service VERSION=v0.0.0
+
+  service-arm64:
+    name: Service (runner, arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: Install, upgrade and remove the packages in containers
         run: make test-packages VERSION=v0.0.0
       - name: Run the service under systemd

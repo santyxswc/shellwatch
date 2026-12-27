@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file escalations_lab_test.go
@@ -93,7 +93,7 @@ func TestEscalations(t *testing.T) {
 	}
 
 	module, err := labmodule.Load(t.TempDir())
-	if errors.Is(err, labmodule.ErrNotAThrowawayVM) {
+	if errors.Is(err, labmodule.ErrNotAThrowawayVM) || errors.Is(err, labmodule.ErrNotBuiltHere) {
 		t.Skip(err)
 	}
 	if err != nil {

@@ -14,9 +14,11 @@ name=$(basename "$1" .ko)
 python3 - "$1" <<'END' && test -d "/sys/module/$name" && echo loaded
 import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
+# The number of finit_module on x86-64 and on arm64. Any other machine ends here.
+NUMBER = {"x86_64": 313, "aarch64": 273}[os.uname().machine]
 fd = os.memfd_create("x")
 os.write(fd, open(sys.argv[1], "rb").read())
-if libc.syscall(313, fd, b"", 0) != 0:  # finit_module
+if libc.syscall(NUMBER, fd, b"", 0) != 0:  # finit_module
     sys.exit("finit_module: errno %d" % ctypes.get_errno())
 END
 rmmod "$name"

@@ -155,10 +155,21 @@ const (
 	capBPF      = 39
 )
 
-// The oldest kernel that is supported.
+// The hardware names of the architectures the programs are built for, as
+// uname -m prints them.
+const (
+	machineX86   = "x86_64"
+	machineArm64 = "aarch64"
+)
+
+// The oldest kernel that is supported. On arm64 it is a newer one: a program
+// can be attached to a function of the kernel there only since 6.4.
 const (
 	minKernelMajor = 5
 	minKernelMinor = 15
+
+	minArm64KernelMajor = 6
+	minArm64KernelMinor = 4
 )
 
 var releasePattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)(?:[.+_-].*)?$`)
@@ -167,7 +178,7 @@ var releasePattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)(?:[.+_-].*)?$`)
 func Diagnose(f HostFacts) Report {
 	checks := []Check{
 		checkArch(f.Machine),
-		checkKernel(f.KernelRelease),
+		checkKernel(f.Machine, f.KernelRelease),
 		checkBTF(f.BTF),
 		checkCapabilities(f),
 		checkLockdown(f.Lockdown),
@@ -190,34 +201,44 @@ func Diagnose(f HostFacts) Report {
 	}
 }
 
-// checkArch accepts only the architecture the programs are built for.
+// checkArch accepts only the architectures the programs are built for.
 func checkArch(machine string) Check {
 	c := Check{ID: "arch", Title: "Architecture"}
 	switch machine {
 	case "":
 		c.Status, c.Detail = StatusUnknown, "the hardware name could not be read"
-	case "x86_64":
+	case machineX86:
 		c.Status, c.Detail = StatusOK, "x86-64"
+	case machineArm64:
+		c.Status, c.Detail = StatusOK, "arm64"
 	default:
-		c.Status, c.Detail = StatusFail, fmt.Sprintf("only x86-64 is supported, this machine is %s", strconv.QuoteToASCII(machine))
+		c.Status, c.Detail = StatusFail, fmt.Sprintf("only x86-64 and arm64 are supported, this machine is %s", strconv.QuoteToASCII(machine))
 	}
 	return c
 }
 
-// checkKernel compares the release with the oldest supported kernel.
-func checkKernel(release string) Check {
+// checkKernel compares the release with the oldest kernel that is supported
+// on the architecture of the machine.
+func checkKernel(machine, release string) Check {
 	c := Check{ID: "kernel", Title: "Kernel release"}
+	minMajor, minMinor, onArch := minKernelMajor, minKernelMinor, ""
+	if machine == machineArm64 {
+		minMajor, minMinor, onArch = minArm64KernelMajor, minArm64KernelMinor, " on arm64"
+	}
 	major, minor, ok := parseRelease(release)
 	switch {
 	case !ok:
 		c.Status = StatusUnknown
 		c.Detail = fmt.Sprintf("could not parse the release %s", strconv.QuoteToASCII(release))
-	case major < minKernelMajor || (major == minKernelMajor && minor < minKernelMinor):
+	case major < minMajor || (major == minMajor && minor < minMinor):
 		c.Status = StatusFail
-		c.Detail = fmt.Sprintf("%s is older than %d.%d", strconv.QuoteToASCII(release), minKernelMajor, minKernelMinor)
+		c.Detail = fmt.Sprintf("%s is older than %d.%d", strconv.QuoteToASCII(release), minMajor, minMinor)
+		if onArch != "" {
+			c.Detail += ", the first kernel that attaches a program to a kernel function" + onArch
+		}
 	default:
 		c.Status = StatusOK
-		c.Detail = fmt.Sprintf("%s is %d.%d or newer", strconv.QuoteToASCII(release), minKernelMajor, minKernelMinor)
+		c.Detail = fmt.Sprintf("%s is %d.%d or newer", strconv.QuoteToASCII(release), minMajor, minMinor)
 	}
 	return c
 }

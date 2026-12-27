@@ -85,7 +85,30 @@ func TestDiagnoseChecks(t *testing.T) {
 		status Status
 		detail string
 	}{
-		{"arm", func(f *HostFacts) { f.Machine = "aarch64" }, "arch", StatusFail, `"aarch64"`},
+		{"arm64", func(f *HostFacts) { f.Machine = "aarch64" }, "arch", StatusOK, "arm64"},
+		{"32-bit arm", func(f *HostFacts) { f.Machine = "armv7l" }, "arch", StatusFail, `only x86-64 and arm64 are supported, this machine is "armv7l"`},
+		{"risc-v", func(f *HostFacts) { f.Machine = "riscv64" }, "arch", StatusFail, `"riscv64"`},
+		{
+			"arm64 on a kernel that x86-64 accepts",
+			func(f *HostFacts) { f.Machine, f.KernelRelease = "aarch64", "6.1.0-28-arm64" },
+			"kernel", StatusFail, `"6.1.0-28-arm64" is older than 6.4, the first kernel that attaches a program to a kernel function on arm64`,
+		},
+		{
+			"arm64 on the last kernel that cannot",
+			func(f *HostFacts) { f.Machine, f.KernelRelease = "aarch64", "6.3.13" },
+			"kernel", StatusFail, "older than 6.4",
+		},
+		{
+			"arm64 on the first kernel that can",
+			func(f *HostFacts) { f.Machine, f.KernelRelease = "aarch64", "6.4.0" },
+			"kernel", StatusOK, "is 6.4 or newer",
+		},
+		{
+			"arm64 on the kernel of a runner",
+			func(f *HostFacts) { f.Machine, f.KernelRelease = "aarch64", "6.17.0-1010-azure" },
+			"kernel", StatusOK, "is 6.4 or newer",
+		},
+		{"x86-64 on a kernel that arm64 refuses", release("6.1.0-28-amd64"), "kernel", StatusOK, "is 5.15 or newer"},
 		{"hostile machine", func(f *HostFacts) { f.Machine = "a\x1b[2J\u202e" }, "arch", StatusFail, `"a\x1b[2J\u202e"`},
 		{"ubuntu", release("5.15.0-91-generic"), "kernel", StatusOK, ""},
 		{"arch linux", release("7.3.9-arch1-1"), "kernel", StatusOK, ""},

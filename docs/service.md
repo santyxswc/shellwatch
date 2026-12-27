@@ -8,6 +8,8 @@ $ sudoedit /etc/shellwatch/exceptions.yaml
 $ sudo systemctl enable --now shellwatch
 ```
 
+The packages and the archive of arm64 have `arm64` in their names where these have `amd64`. They are there from v1.1.0 on, and what was tried on arm64 and what was not is in [the README](../README.md#arm64).
+
 Before installing, check that the files are the ones that the release workflow of this repository built. `checksums.txt` lists every file of the release and is signed with the identity of that workflow, with no key that somebody keeps; each package also has a statement of where and how it was built:
 
 ```console

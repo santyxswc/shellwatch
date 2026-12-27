@@ -2,7 +2,8 @@
 # @brief What the Debian and RPM packages hold.
 # @author Santiago Caicedo
 name: shellwatch
-arch: amd64
+# amd64 or arm64, from `make packages ARCH=...`.
+arch: ${ARCH}
 platform: linux
 version: ${VERSION}
 section: admin

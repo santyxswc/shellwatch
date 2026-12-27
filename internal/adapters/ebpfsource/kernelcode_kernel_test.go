@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file kernelcode_kernel_test.go
@@ -243,6 +243,9 @@ func requireModules(t *testing.T) {
 	requireKernel(t)
 	if err := labmodule.Throwaway(); err != nil {
 		t.Skipf("a module is loaded only in a virtual machine of the tests: %v", err)
+	}
+	if err := labmodule.Buildable(); err != nil {
+		t.Skip(err)
 	}
 }
 

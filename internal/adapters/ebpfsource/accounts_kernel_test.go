@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file accounts_kernel_test.go
@@ -423,8 +423,9 @@ func TestAChangeToAFileOfEtcIsReportedHoweverItIsMade(t *testing.T) {
 			if err := unix.Stat(name, &st); err != nil {
 				t.Fatal(err)
 			}
-			// A new name is reported before it is there.
-			links := st.Nlink
+			// A new name is reported before it is there. The count is 32 bits
+			// wide on arm64 and 64 on x86-64.
+			links := uint64(st.Nlink) //nolint:unconvert // not a conversion on every architecture
 			if tt.how == changeLink || tt.how == changeLinkOut {
 				links--
 			}

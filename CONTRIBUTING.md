@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Linux on amd64.
+- Linux on amd64. The code also builds and runs on arm64, but the kernels of the test matrix run in virtual machines of amd64, and on arm64 they are emulated: see `make test-vm-arm64`.
 - Go, at the version declared in `go.mod`.
 - `make`.
 - Docker, to regenerate the BPF objects and to check the formatting of the BPF sources.
@@ -28,7 +28,7 @@ The sources are in `bpf/`. The objects generated from them are committed, so aft
 $ make generate
 ```
 
-and commit the result together with the change. CI fails if the committed files do not match the sources.
+and commit the result together with the change. There is one object for x86-64 and one for arm64, built from the same sources, and both are regenerated. CI fails if the committed files do not match the sources.
 
 Userspace code is licensed under Apache-2.0. The BPF C code is dual licensed `GPL-2.0-only OR BSD-2-Clause`; contributions are accepted under the license of the files they change.
 

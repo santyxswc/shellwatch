@@ -112,7 +112,7 @@ The service never runs as root. It starts with four capabilities and gives them 
 
 On Kubernetes it runs as a [DaemonSet](docs/kubernetes.md), from an image that holds the program and nothing else, and an alert says the namespace, the pod and the container. The pod is not privileged. It has no token for the API server and no socket of the container runtime: the names come from files of the node. It starts as root with five capabilities, because Kubernetes gives them to nobody else, and becomes a user of its own with none once it is watching. [ADR 0025](docs/adr/0025-a-pod-is-named-from-the-files-of-its-node.md)
 
-Requirements to run: Linux on x86-64, kernel 5.15 or newer with BTF (`/sys/kernel/btf/vmlinux` exists), and `CAP_BPF` plus `CAP_PERFMON`, or root. `doctor` checks them, and with privileges it also loads the programs, without attaching them, to prove that this kernel's verifier accepts them:
+Requirements to run: Linux on x86-64 with kernel 5.15 or newer, or on arm64 with kernel 6.4 or newer, with BTF (`/sys/kernel/btf/vmlinux` exists), and `CAP_BPF` plus `CAP_PERFMON`, or root. `doctor` checks them, and with privileges it also loads the programs, without attaching them, to prove that this kernel's verifier accepts them:
 
 ```console
 $ sudo bin/shellwatch doctor
@@ -159,6 +159,24 @@ The kernel programs are loaded and exercised inside virtual machines, on every p
 | 7.3 | 7.3.10 |
 
 They are the upstream stable kernels published by [cilium/ci-kernels](https://github.com/cilium/ci-kernels), plus the kernel of the CI runner itself. Only what this matrix tests is claimed as supported; distribution kernels with their own patches are not in it yet. [ADR 0001](docs/adr/0001-supported-kernels.md)
+
+### arm64
+
+On arm64 the sensor needs Linux 6.4 or newer, built with `CONFIG_DYNAMIC_FTRACE_WITH_DIRECT_CALLS`: older kernels of arm64 cannot attach a program to a kernel function, which 31 of its 49 programs are. Below that `doctor` and `run` say so and load nothing. The kernel programs are the same sources, compiled a second time against the types of an arm64 kernel. [ADR 0029](docs/adr/0029-arm64-from-the-first-kernel-that-attaches-to-a-function.md)
+
+The virtual machines of the matrix above are of x86-64. GitHub's arm64 runners have no KVM, so on arm64 every pull request tests the kernel of the runner, and two older kernels emulated on an x86-64 runner with a part of the tests. This is what was measured before the first of those jobs ran, on 2026-12-27, on an x86-64 machine that emulated the kernel with QEMU and no KVM:
+
+| What | Where | Result |
+| --- | --- | --- |
+| The sensor refuses to start, and the kernel refuses the attachment by itself | arm64 6.1, emulated | 1 test, passed, in 12 s |
+| The tests of what is captured, of the descriptors of a process and of a relayed shell | arm64 6.6, emulated | 31 of 31 passed, in about 5 minutes |
+| The tests of containers on an overlay, of the helpers of the kernel, of a sensor without its privileges and of the two copies of a hook | arm64 6.6, emulated | 7 passed, 2 failed |
+| The whole of the kernel tests | arm64 6.12, emulated | 85 passed, 10 did not run for lack of what they need, 12 failed, and the run was cut at 24 minutes with some 45 tests not started |
+| The same tests after the change, on x86-64 | x86-64 6.12, with KVM | 156 passed, 3 did not run |
+
+The 12 that failed, and one of the two on 6.6, failed for one reason that is not arm64: the files of an emulated guest belong to the user who started it and not to root, and the tests of exceptions and of set-user-ID programs take that, rightly, for a system that somebody else controls. The other one on 6.6, a test of many processes at once, ran out of time under emulation. None of them is among the tests that the emulated jobs run.
+
+Built for arm64 and not run anywhere yet: the program of a release, its archive, its Debian and RPM packages and its container image. Not built for arm64 at all: the kernel module of the lab, so the escalations and the tests that load a module were never run there. Not tried: the attack corpus, the service under systemd, Kubernetes and the comparison with other tools, of which the first two have a job on the arm64 runner.
 
 ## What it was tried against
 
@@ -256,7 +274,7 @@ Each detection has [a sheet](docs/detections/README.md) with what it looks at, w
 - On Kubernetes the namespace, the name of a pod and the name of a container are read from the directories where the kubelet keeps the logs. Root on the node can make them up, and so can a pod that may write to `/var/log` of the node. A shell in the first moment of a container can be reported with its pod and without the name of the container. It was tried with k3s and containerd on one node, and with nothing else. [docs/kubernetes.md](docs/kubernetes.md#the-alerts)
 - A process that is moved to another control group and executes nothing afterwards keeps its old group in the table.
 - Run it in the host's pid namespace: process ids are those of the initial namespace, and the paths of processes that were already running are read from `/proc`.
-- x86-64 only, and the kernel must expose BTF.
+- x86-64 and arm64 only, and the kernel must expose BTF. On arm64 the kernel must be 6.4 or newer and built with `CONFIG_DYNAMIC_FTRACE_WITH_DIRECT_CALLS`, the virtual machines of the tests are not of arm64, and what gives privileges away in the lab is not built there, so the escalations were never run on it. [What was measured on arm64](#arm64)
 - An attacker who is already root can stop the sensor or detach its programs. It is a sensor, not a guarantee.
 
 ## Development
@@ -264,6 +282,7 @@ Each detection has [a sheet](docs/detections/README.md) with what it looks at, w
 ```console
 $ make test                  # unit tests, no privileges needed
 $ make test-vm KERNEL=6.12   # load and exercise the kernel programs in a VM
+$ make test-vm-arm64 KERNEL=6.6   # a part of them on an emulated arm64 kernel
 $ make lab KERNEL=6.12       # run the attack corpus, the escalations, the loads and the edits against the sensor in a VM
 $ make generate              # rebuild the kernel object after touching bpf/
 $ make lint

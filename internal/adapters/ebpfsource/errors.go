@@ -15,7 +15,12 @@ import "errors"
 var ErrPrivileges = errors.New("loading eBPF programs needs CAP_BPF and CAP_PERFMON, or root")
 
 // ErrUnsupported is returned on platforms the kernel programs are not built for.
-var ErrUnsupported = errors.New("the kernel event source is only available on linux/amd64")
+var ErrUnsupported = errors.New("the kernel event source is only available on linux/amd64 and linux/arm64")
+
+// ErrCannotAttach is returned when the kernel of this architecture cannot
+// attach a program to one of its own functions, which most of the sensor is
+// made of. The error that wraps it says what the kernel lacks.
+var ErrCannotAttach = errors.New("this kernel cannot attach a program to a kernel function")
 
 // ErrCannotBlock is returned when the source was asked to refuse executions and
 // this kernel cannot do it. The error that wraps it says why.

@@ -10,6 +10,8 @@
 # rule: R1
 # severity: critical
 
+# The gate is one of x86: there is nothing like it to go around on another architecture.
+[ "$(uname -m)" = x86_64 ] || exit 77
 dir=$(mktemp -d) || exit 1
 IFS=. read -r a b c d <<ADDR
 $1

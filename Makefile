@@ -28,13 +28,17 @@ IN_BUILDER = docker run --rm --user "$$(id -u):$$(id -g)" \
 	-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false -e GOPROXY=off \
 	-v "$$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$(CURDIR):/src" -w /src $(BUILDER_IMAGE)
 
-.PHONY: all build packages image scan test test-packages test-vm test-host-root test-service test-kubernetes lab lab-host-root lab-image cve demo bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
+.PHONY: all build packages image scan test test-packages test-vm test-vm-arm64 test-host-root test-service test-kubernetes lab lab-host-root lab-image cve demo bench compare compare-container compare-host-root builder generate check-generate vmlinux lint lint-go lint-c fmt-c
 
 all: build
 
-## build: static binary in bin/shellwatch
+# The architecture the program, the packages and the image are made for: amd64 or arm64. It is the one of this
+# machine unless another is asked for, e.g. make packages ARCH=arm64. Nothing of the other one is run here.
+ARCH ?= $(shell go env GOARCH)
+
+## build: static binary in bin/shellwatch, for ARCH
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/shellwatch ./cmd/shellwatch
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/shellwatch ./cmd/shellwatch
 
 # The tool that makes the packages, pinned.
 NFPM_IMAGE ?= goreleaser/nfpm:v2.49.2@sha256:e99e1949b642d2062086ad5d26e83259ff063ee5e05d7dfec2d031af6d3e9c61
@@ -43,20 +47,22 @@ SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 # Every version has a directory of its own, with one package of each format.
 PACKAGES := bin/packages/$(VERSION)
 
-## packages: the program, and with it the Debian and the RPM package, in bin/packages/VERSION
+## packages: the program, and with it the Debian and the RPM package, in bin/packages/VERSION, for ARCH
 packages: build
 	mkdir -p "$(PACKAGES)"
 	for format in deb rpm; do \
-		docker run --rm --user "$$(id -u):$$(id -g)" --network none -e VERSION="$(VERSION)" -e SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" \
+		docker run --rm --user "$$(id -u):$$(id -g)" --network none -e VERSION="$(VERSION)" -e ARCH="$(ARCH)" -e SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" \
 			-v "$(CURDIR):/src" -w /src $(NFPM_IMAGE) package -f packaging/nfpm.yaml -p $$format -t "$(PACKAGES)/shellwatch.$$format" || exit 1; \
 	done
 
 # The container image of the sensor.
 IMAGE ?= shellwatch:$(VERSION)
 
-## image: the container image of the sensor, IMAGE, with the program of `make build` and nothing else
+## image: the container image of the sensor, IMAGE, with the program of `make build` and nothing else, for ARCH
+# The image starts from nothing and no command runs while it is built, so one of another architecture is made
+# without emulating it.
 image: build
-	docker build -q -f packaging/docker/Dockerfile --build-arg VERSION="$(VERSION)" \
+	docker build -q --platform "linux/$(ARCH)" -f packaging/docker/Dockerfile --build-arg VERSION="$(VERSION)" \
 		--build-arg REVISION="$$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
 		--build-arg SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" -t "$(IMAGE)" .
 
@@ -87,6 +93,22 @@ bin/vimto:
 # Without cgo, like the binary of a release: only then can a program give up its privileges in all its threads.
 test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
 	CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m $(VM_PKGS)
+
+# What an emulated guest of arm64 runs instead of the programs of this machine, which it cannot run.
+ARM64_USERLAND ?= docker.io/library/debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+# The tests it runs: the one that compares the kernel with the oldest one that arm64 can use, and those of what
+# is captured, of the descriptors of a process and of a relayed shell. Not all of them: emulated, each takes
+# seconds where it took a fraction of one, and the files of the guest belong to whoever started it and not to
+# root, which the tests of exceptions and of set-user-ID programs take, rightly, for a system that somebody
+# else controls.
+ARM64_TESTS ?= ^(TestTheKernelAgreesWithTheFloor|TestExec(IsReported|ReportsTheName.*)|Test(Long|Script|Fork|Exit|Threads|SnapshotDescribes|CgroupsAre|Loss|SocketOnStdio|Accepted|OtherSockets|Ordinary|Closed|Shell|SetUserIDBit).*|TestA(Link|CopyUnder|HardLink|NameOfAFile).*)$$
+
+## test-vm-arm64: a part of the same tests on a kernel of arm64, e.g. make test-vm-arm64 KERNEL=6.6. On a
+## machine of x86-64 the kernel is emulated, which is many times slower, and needs qemu-system-aarch64. On a
+## kernel older than 6.4 every test but one says that the sensor cannot run there, and that one checks it.
+test-vm-arm64: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
+	GOARCH=arm64 CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -userland $(ARM64_USERLAND) -kernel $(KERNEL_IMAGE) -- \
+		go test -count=1 -v -timeout 30m -run '$(ARM64_TESTS)' $(KERNEL_PKGS)
 
 ## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners);
 ## SHELLWATCH_DOCKER_TESTS=1 adds the ones that start a container
@@ -191,7 +213,7 @@ lab-host-root:
 builder:
 	docker build -q -t $(BUILDER_IMAGE) build
 
-## generate: rebuild the BPF object and its Go bindings inside the builder image
+## generate: rebuild the BPF objects of both architectures and their Go bindings inside the builder image
 generate: builder
 	go mod download
 	$(IN_BUILDER) go generate ./...
@@ -202,9 +224,13 @@ check-generate: generate
 		echo "generated files are stale; run 'make generate' and commit the result:"; \
 		git status --short -- $(GENERATED_DIR); exit 1; }
 
-## vmlinux: regenerate the kernel type header from a kernel of the test matrix (see bpf/vmlinux/README.md)
+# The architecture whose kernel types are regenerated, as the kernel names it: x86 or arm64.
+VMLINUX_ARCH ?= x86
+
+## vmlinux: regenerate the kernel type header of VMLINUX_ARCH from a kernel of the test matrix
+## (see bpf/vmlinux/README.md)
 vmlinux: builder $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
-	VIMTO=$(VIMTO) BUILDER_IMAGE=$(BUILDER_IMAGE) build/vmlinux.sh
+	VIMTO=$(VIMTO) BUILDER_IMAGE=$(BUILDER_IMAGE) build/vmlinux.sh $(VMLINUX_ARCH)
 
 lint: lint-go lint-c
 
