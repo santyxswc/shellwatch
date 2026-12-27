@@ -53,8 +53,14 @@ type Scenario struct {
 	// shell of a login. The sensor raises an alert about the shell until an
 	// exception names the program, and then it must raise nothing.
 	Relays []string
+	// Copies are the programs the scenario starts that run a copy of
+	// themselves which has no name in any directory, by design, the way a
+	// container runtime does before it goes into a container. The sensor
+	// raises a low alert about the copy until an exception names the program,
+	// and then it must raise nothing.
+	Copies []string
 	// Below is the program those descend from, which an exception for them
-	// names. It is set when Excepted or Relays is.
+	// names. It is set when Excepted, Relays or Copies is.
 	Below string
 }
 
@@ -126,6 +132,8 @@ func (s *Scenario) fill(file string, fields map[string]string) error {
 	s.Brief = take("@brief")
 	s.Needs = strings.Fields(take("needs"))
 	s.Excepted, s.Relays, s.Below = strings.Fields(take("excepted")), strings.Fields(take("relays")), take("below")
+	s.Copies = strings.Fields(take("copies"))
+	declared := len(s.Excepted) + len(s.Relays) + len(s.Copies)
 	for key := range fields {
 		return fmt.Errorf("%q is not a field of a scenario", key)
 	}
@@ -138,16 +146,16 @@ func (s *Scenario) fill(file string, fields map[string]string) error {
 		return errors.New("@brief must not contain a vertical bar")
 	case len(s.Needs) == 0:
 		return errors.New("needs is empty")
-	case len(s.Excepted)+len(s.Relays) > 0 && s.Below == "":
-		return errors.New("excepted or relays is given and below is not: say which program they descend from")
-	case len(s.Excepted)+len(s.Relays) == 0 && s.Below != "":
-		return errors.New("below is given and neither excepted nor relays is")
+	case declared > 0 && s.Below == "":
+		return errors.New("excepted, relays or copies is given and below is not: say which program they descend from")
+	case declared == 0 && s.Below != "":
+		return errors.New("below is given and none of excepted, relays and copies is")
 	case len(strings.Fields(s.Below)) > 1:
 		return errors.New("below names more than one program")
 	}
 	// The names go into a table of the documentation and into a file of
 	// exceptions, and are looked up in the search path.
-	for _, program := range slices.Concat(s.Excepted, s.Relays, strings.Fields(s.Below)) {
+	for _, program := range slices.Concat(s.Excepted, s.Relays, s.Copies, strings.Fields(s.Below)) {
 		if !isProgram(program) {
 			return fmt.Errorf("%q is not the name of a program", program)
 		}
@@ -176,8 +184,8 @@ func isProgram(word string) bool {
 // documentation.
 func ScenarioTable(list []Scenario) string {
 	var b strings.Builder
-	b.WriteString("| Scenario | What it does | Handed a connection by design | Drives a shell by design |\n")
-	b.WriteString("| --- | --- | --- | --- |\n")
+	b.WriteString("| Scenario | What it does | Handed a connection by design | Drives a shell by design | Runs a copy of itself by design |\n")
+	b.WriteString("| --- | --- | --- | --- | --- |\n")
 	declared := func(programs []string, below string) string {
 		if len(programs) == 0 {
 			return "nothing"
@@ -186,8 +194,8 @@ func ScenarioTable(list []Scenario) string {
 	}
 	for i := range list {
 		s := &list[i]
-		fmt.Fprintf(&b, "| [`%s`](../test/corpus/benign/%s.sh) | %s | %s | %s |\n",
-			s.Name, s.Name, s.Brief, declared(s.Excepted, s.Below), declared(s.Relays, s.Below))
+		fmt.Fprintf(&b, "| [`%s`](../test/corpus/benign/%s.sh) | %s | %s | %s | %s |\n",
+			s.Name, s.Name, s.Brief, declared(s.Excepted, s.Below), declared(s.Relays, s.Below), declared(s.Copies, s.Below))
 	}
 	return b.String()
 }

@@ -83,6 +83,11 @@ const UntrustedProgram Rule = "P4"
 // controls.
 const UnexpectedHelper Rule = "P5"
 
+// NamelessProgram is the detection of a program whose file had no name in any
+// directory when it was executed: it was only in memory, or it had been
+// removed.
+const NamelessProgram Rule = "X1"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -138,6 +143,12 @@ func (r Rule) Info() RuleInfo {
 			Name:       "unexpected-helper",
 			Summary:    "The kernel started a program by itself that it was not set up to start, or that is not under the control of root.",
 			Techniques: []string{"T1068", "T1611"},
+		}
+	case NamelessProgram:
+		return RuleInfo{
+			Name:       "nameless-program",
+			Summary:    "A process runs a program whose file had no name in any directory when it was executed.",
+			Techniques: []string{"T1620", "T1070.004"},
 		}
 	default:
 		return RuleInfo{}
@@ -275,6 +286,10 @@ type Alert struct {
 	// Refusals is how many executions have been refused in the incident so
 	// far, this one included. Only the first one raises an alert.
 	Refusals uint64
+	// Asker is the program that asked for the execution, for an alert about
+	// the file that was executed. It is nil for the others, and when the
+	// subject was not seen to run anything before.
+	Asker *proctable.Image
 	// Lineage is the subject and then the processes it descends from, as far
 	// as they are known. Complete says whether it reaches the first process of
 	// the machine.

@@ -161,6 +161,36 @@ type execRec struct {
 	Args              []text `json:"args,omitempty"`
 	ArgsTruncated     bool   `json:"args_truncated,omitempty"`
 	Helper            bool   `json:"helper,omitempty"`
+	// Nameless and Anonymous are about the file of the image: no name leads
+	// to it, and it never was in a directory.
+	Nameless  bool   `json:"nameless,omitempty"`
+	Anonymous bool   `json:"anonymous,omitempty"`
+	ExeFS     uint32 `json:"exe_fs,omitempty"`
+	// Dir is left out when the directory of that file is not known.
+	Dir *imageDirRec `json:"exe_dir,omitempty"`
+}
+
+// imageDirRec is the recorded form of the directory that the file of an image is
+// in: the user that owns it and its mode bits.
+type imageDirRec struct {
+	Owner uint32 `json:"owner"`
+	Mode  uint32 `json:"mode"`
+}
+
+// fromImageDir converts the directory of an image: nil when it is not known.
+func fromImageDir(owner, mode uint32) *imageDirRec {
+	if mode == 0 {
+		return nil
+	}
+	return &imageDirRec{Owner: owner, Mode: mode}
+}
+
+// toImageDir is the inverse of fromImageDir.
+func (d *imageDirRec) toImageDir() (owner, mode uint32) {
+	if d == nil {
+		return 0, 0
+	}
+	return d.Owner, d.Mode
 }
 
 // refusedRec is the recorded form of domain.Refused. The process is the one
@@ -434,6 +464,10 @@ func toRecord(ev domain.Event) (record, error) {
 				Args:              toTexts(ev.Exec.Args),
 				ArgsTruncated:     ev.Exec.ArgsTruncated,
 				Helper:            ev.Exec.Helper,
+				Nameless:          ev.Exec.Nameless,
+				Anonymous:         ev.Exec.Anonymous,
+				ExeFS:             ev.Exec.ExeFS,
+				Dir:               fromImageDir(ev.Exec.DirOwner, ev.Exec.DirMode),
 			}
 		}
 	case domain.KindFork:
@@ -637,7 +671,11 @@ func (rec record) toEvent() (domain.Event, error) {
 				Args:              fromTexts(rec.Exec.Args),
 				ArgsTruncated:     rec.Exec.ArgsTruncated,
 				Helper:            rec.Exec.Helper,
+				Nameless:          rec.Exec.Nameless,
+				Anonymous:         rec.Exec.Anonymous,
+				ExeFS:             rec.Exec.ExeFS,
 			}
+			ev.Exec.DirOwner, ev.Exec.DirMode = rec.Exec.Dir.toImageDir()
 		}
 	case domain.KindFork:
 		if missing = rec.Fork == nil; !missing {

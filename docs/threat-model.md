@@ -4,7 +4,7 @@ What shellwatch protects, from whom, what it trusts to do it, and what an attack
 
 ## What it is for
 
-It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It watches and reports, and it is no replacement for updates. It stops one thing, and only when asked to with `run -block`: [the execution of a shell whose standard input and output are a connection](detections/R1-direct-shell.md#refusing-the-shell). Everything else it only tells about.
+It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It also tells of one thing that is done to leave no trace: a program that runs from a file with no name in any directory. It watches and reports, and it is no replacement for updates. It stops one thing, and only when asked to with `run -block`: [the execution of a shell whose standard input and output are a connection](detections/R1-direct-shell.md#refusing-the-shell). Everything else it only tells about.
 
 ## Who the attacker is
 

@@ -122,6 +122,14 @@ func (c *Collector) judge(a *detect.Alert, line []proctable.Entry) *Finding {
 		f.Refused, f.DescendsFrom, f.Cgroup = why, "", ""
 		return f
 	}
+	if a.Rule == detect.NamelessProgram {
+		// What an exception would name is the program that asked, and only a
+		// person can say that it does so by design.
+		if a.Asker != nil && a.Asker.ExePath != "" {
+			f.Executable, f.File = a.Asker.ExePath, a.Asker.Exe
+		}
+		return refuse("it runs a file with no name: an exception names the program that asked for it, and is written by hand")
+	}
 	if a.Rule != detect.DirectShell && a.Rule != detect.RelayedShell {
 		return refuse("no program of a system is known to need an exception for this rule")
 	}

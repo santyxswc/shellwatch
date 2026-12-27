@@ -29,9 +29,9 @@ exceptions:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
-| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), or `P4`, the [untrusted program](#exceptions-for-an-untrusted-program). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
+| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), `P4`, the [untrusted program](#exceptions-for-an-untrusted-program), or `X1`, the [nameless program](#exceptions-for-a-nameless-program). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
 | `reason` | yes | Why this is legitimate, in one line |
-| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege, for `P4` the one that gives root |
+| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege, for `P4` the one that gives root, for `X1` the one that asked for the execution |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
 | `cgroup` | one of the two | The control group it must be in: a path, or a path followed by `/*` for every group below it |
 
@@ -52,7 +52,7 @@ Every program that tripped `R1` or `R2` gets an entry, with what was seen in com
 
 **The reasons are empty, and the sensor does not load a file with an exception that has none.** Somebody has to look at each entry, and either write why it is legitimate or delete it. This is on purpose. The recording can hold an attack, and a sensor that learned by itself what is normal would be told by the intruder what to ignore.
 
-Some things are listed at the top and never proposed: a shell or an interpreter that has the connection itself, whatever such a shell started, a program that somebody other than root can change, whatever the rules on privileges found, and what nothing says the place of. Look at those first.
+Some things are listed at the top and never proposed: a shell or an interpreter that has the connection itself, whatever such a shell started, a program that somebody other than root can change, whatever the rules on privileges found, a file with no name, under the program that asked for it, and what nothing says the place of. Look at those first.
 
 Run it on the machine that was recorded. It compares each path with the file that ran, and says when they are not the same.
 
@@ -141,6 +141,24 @@ The program to name is the one whose process runs the code. When the code is a p
 The sixth detection raises its alert about a program that gave root to the process that executed it, when the program or its directory is not under the control of root. The programs that a system installs raise nothing.
 
 What can need one is a program that somebody built in their home and made set-user-ID by hand. The exception names that program, and it works only for the `high` finding, where the program is of root and its directory is not. When the program itself belongs to somebody else the finding is `critical` and there is no exception for it: an exception names a file that only root controls. Give the program to root, and move it to a directory of root while at it. Then nothing is raised.
+
+## Exceptions for a nameless program
+
+The eighth detection raises its alert about a process that runs a file with no name in any directory. That file has no path that could be written here, and its identity is another one every time. What stays the same is the program that asked for the execution: the one the process was running when it called `execve`. The alert names it in `asked_by`, and an exception for `X1` names it too:
+
+```yaml
+  - id: runc-clones-itself
+    rule: X1
+    reason: runc without root runs a copy of itself from memory before it goes into a container
+    executable: /usr/bin/runc
+    cgroup: /user.slice/*
+```
+
+Everything above holds for it: the program that asked is matched by the identity of its file, and the file must be one that root controls. `descends_from` and `cgroup` are about the process, which is the same one before and after the execution.
+
+- **It covers every file with no name that the program runs**, not only a copy of itself. The sensor cannot tell one from another by more than its size. Name a program that does this and nothing else, in the place where it does it. An exception that names an interpreter covers every script that somebody feeds it.
+- **A process that the sensor has not seen execute anything has nobody to name.** Its alert says no `asked_by`, and no exception applies to it. That is a process that was created before the sensor started, or whose creation was lost.
+- **Few programs need one.** A copy of the program that asked is reported as `low` already, and the counting of [equal alerts](adr/0020-equal-alerts-are-counted-after-the-third.md) keeps it to a few lines. Write the exception when those lines are in the way.
 
 ## The unexpected helper takes none
 

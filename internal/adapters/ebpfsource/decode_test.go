@@ -467,6 +467,18 @@ func TestDecode(t *testing.T) {
 	fullImage := strings.Repeat("n", 64)
 	byKernel := wantExec("/bin/ls", args, false, false)
 	byKernel.Exec.Helper = true
+	// What the kernel side says about the file of the image.
+	located := func(change func(*domain.Exec)) domain.Event {
+		ev := wantExec("/bin/ls", args, false, false)
+		change(ev.Exec)
+		return ev
+	}
+	removed := located(func(x *domain.Exec) { x.Nameless = true })
+	inMemory := located(func(x *domain.Exec) { x.Nameless, x.Anonymous = true, true })
+	inDirectory := located(func(x *domain.Exec) { x.ExeFS, x.DirOwner, x.DirMode = 0x01021994, 1000, 0o41777 })
+	where := wireExec("/bin/ls", "ls\x00-l\x00", 0)
+	where.ExeFs, where.DirOwner, where.DirMode = 0x01021994, 1000, 0o41777
+	placed := serialise(t, where)
 
 	tests := []struct {
 		name string
@@ -484,9 +496,12 @@ func TestDecode(t *testing.T) {
 		{name: "exec by the kernel itself", raw: exec(execHelper), want: byKernel},
 		{
 			name: "exec with unrelated flag bits",
-			raw:  exec(^uint32(execFilenameTruncated | execArgsTruncated | execHelper)),
+			raw:  exec(^uint32(execFilenameTruncated | execArgsTruncated | execHelper | execNoName | execNoDir)),
 			want: wantExec("/bin/ls", args, false, false),
 		},
+		{name: "exec of a file that was removed", raw: exec(execNoName), want: removed},
+		{name: "exec of a file that is only in memory", raw: exec(execNoName | execNoDir), want: inMemory},
+		{name: "exec with the directory of its image", raw: placed, want: inDirectory},
 		{name: "exec with the name of its image", raw: image("bash"), want: wantImageExec("bash")},
 		{name: "exec with an image name without terminator", raw: image(fullImage), want: wantImageExec(fullImage)},
 		{name: "exec with junk after the image name", raw: image("sh\x00junk"), want: wantImageExec("sh")},

@@ -332,11 +332,24 @@ func TestRoundTrip(t *testing.T) {
 	sized := execEvent("ls", "/bin/ls")
 	sized.Exec.ExeSize = 125_000
 
+	inMemory := execEvent("x", "/proc/self/fd/3", "x")
+	inMemory.Exec.Nameless, inMemory.Exec.Anonymous, inMemory.Exec.ExeFS = true, true, 0x01021994
+	removed := execEvent("x", "/proc/self/fd/3", "x")
+	removed.Exec.Nameless, removed.Exec.ExeFS, removed.Exec.DirOwner, removed.Exec.DirMode = true, 0xef53, 1000, 0o41777
+
 	tests := []struct {
 		name     string
 		ev       domain.Event
 		contains []string
 	}{
+		{
+			name: "exec of a file that is only in memory", ev: inMemory,
+			contains: []string{`"args":["x"],"nameless":true,"anonymous":true,"exe_fs":16914836}}`},
+		},
+		{
+			name: "exec of a file that was removed", ev: removed,
+			contains: []string{`"args":["x"],"nameless":true,"exe_fs":61267,"exe_dir":{"owner":1000,"mode":17407}}}`},
+		},
 		{name: "exec on an overlay", ev: onOverlay, contains: []string{exeWithOwner + `,"exe_layer":{"dev":11,"ino":910},"cgroup_id"`}},
 		{name: "exec with the size of the file", ev: sized, contains: []string{exeWithOwner + `,"exe_size":125000,"cgroup_id"`}},
 		{name: "exec", ev: execEvent("ls", "/bin/ls", "ls", "-l"), contains: []string{`"args":["ls","-l"]`}},
@@ -490,6 +503,12 @@ func TestAnExecWithoutTheNameOfItsImageWritesNoKeyForIt(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "exe_name") {
 		t.Errorf("line %q has an exe_name key", buf.String())
+	}
+	// Nor for what a sensor from before did not say about the file.
+	for _, key := range []string{"nameless", "anonymous", "exe_fs", "exe_dir"} {
+		if strings.Contains(buf.String(), key) {
+			t.Errorf("line %q has a %s key", buf.String(), key)
+		}
 	}
 }
 

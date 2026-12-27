@@ -122,6 +122,49 @@ static __always_inline struct sw_seen_key sw_end_key(struct task_struct *task)
 }
 
 /*
+ * sw_fill_image says where the file that a task runs is: whether a name in some directory still
+ * leads to it, and who controls that directory.
+ *
+ * The kernel counts the names of a file in its inode. The count is zero for a file that was removed
+ * while somebody held it open, for one opened with O_TMPFILE and never given a name, and for one of
+ * memfd_create, which lives in the memory of the machine and in no directory at all. That last kind
+ * is its own parent: no directory was ever above it.
+ *
+ * The count is the word of the file system, and one that is served by a program can say zero for a
+ * file that is there. So the entry the file was opened through is asked too: the kernel takes it
+ * out of its table of names when the name is removed, and never puts in the one of a file that
+ * had none. A name that is removed after this instant is not seen here.
+ */
+static __always_inline void sw_fill_image(struct sw_exec_event *e, struct task_struct *task)
+{
+	struct file *exe = BPF_CORE_READ(task, mm, exe_file);
+	struct dentry *dentry, *parent;
+	struct inode *inode, *dir;
+
+	if (!exe)
+		return;
+	inode = BPF_CORE_READ(exe, f_inode);
+	dentry = BPF_CORE_READ(exe, f_path.dentry);
+	if (!inode || !dentry)
+		return;
+	e->exe_fs = BPF_CORE_READ(inode, i_sb, s_magic);
+
+	parent = BPF_CORE_READ(dentry, d_parent);
+	if (parent == dentry) {
+		if (!BPF_CORE_READ(inode, i_nlink))
+			e->flags |= SW_EXEC_NO_NAME | SW_EXEC_NO_DIR;
+		return;
+	}
+	if (!BPF_CORE_READ(inode, i_nlink) && !BPF_CORE_READ(dentry, d_hash.pprev))
+		e->flags |= SW_EXEC_NO_NAME;
+	dir = BPF_CORE_READ(parent, d_inode);
+	if (!dir)
+		return;
+	e->dir_owner = BPF_CORE_READ(dir, i_uid.val);
+	e->dir_mode = BPF_CORE_READ(dir, i_mode);
+}
+
+/*
  * sw_on_exec reports a process that replaced its image. The tracepoint fires after the point of no
  * return of execve, so what is read here is what is going to run, whichever syscall or ABI started
  * it.
@@ -172,6 +215,7 @@ static __always_inline int sw_on_exec(struct task_struct *task, struct linux_bin
 	name = BPF_CORE_READ(task, mm, exe_file, f_path.dentry, d_name.name);
 	if (name)
 		bpf_probe_read_kernel_str(e->exe_name, sizeof(e->exe_name), name);
+	sw_fill_image(e, task);
 
 	/*
 	 * The kernel has just written the arguments on the stack of the new image and no

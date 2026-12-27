@@ -192,6 +192,9 @@ type ownFields struct {
 	Metrics        *metrics          `json:"metrics,omitempty"`
 	// Refused is the execution that was not let happen.
 	Refused *alertline.Refused `json:"refused,omitempty"`
+	// AskedBy is the program that asked for the execution of a file with no
+	// name.
+	AskedBy *alertline.AskedBy `json:"asked_by,omitempty"`
 }
 
 type ancestor struct {
@@ -438,6 +441,7 @@ func (w *Writer) own(a *detect.Alert) ownFields {
 		out.Relays = append(out.Relays, w.relay(&a.Relays[i]))
 	}
 	out.Refused = alertline.RefusedOf(a)
+	out.AskedBy = alertline.AskedByOf(a)
 	if a.Creds != nil {
 		out.Credentials = alertline.CredentialsOf(a.Creds)
 		if a.Creds.InExec && !a.Creds.ProgramUnknown {

@@ -280,6 +280,9 @@ type unmapped struct {
 	Lost            []alertline.Count `json:"lost,omitempty"`
 	// Refused is the execution that was not let happen.
 	Refused *alertline.Refused `json:"refused,omitempty"`
+	// AskedBy is the program that asked for the execution of a file with no
+	// name.
+	AskedBy *alertline.AskedBy `json:"asked_by,omitempty"`
 	// Args are the arguments one by one, which the command line does not tell
 	// apart when one has a space in it.
 	Args []text `json:"args,omitempty"`
@@ -619,6 +622,7 @@ func (w *Writer) unmapped(a *detect.Alert) unmapped {
 	}
 	out.FileGID, out.FileMode = groupAndMode(a)
 	out.Refused = alertline.RefusedOf(a)
+	out.AskedBy = alertline.AskedByOf(a)
 	out.Orchestrator = orchestratorOf(a)
 	for i := range a.Lineage {
 		if l := &a.Lineage[i]; !l.ExeLayer.IsZero() {

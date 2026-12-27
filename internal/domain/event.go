@@ -214,6 +214,21 @@ type Exec struct {
 	// Helper is set when the kernel started the program by itself, in a process
 	// that it created for that, and not at the request of another one.
 	Helper bool
+	// Nameless is set when the file of the image had no name in any directory
+	// at the instant it was executed: it was removed while somebody held it
+	// open, or it never had one. Nobody can go and look at such a file.
+	Nameless bool
+	// Anonymous is set when that file never was in a directory at all, as one
+	// that memfd_create makes in the memory of the machine.
+	Anonymous bool
+	// ExeFS is the magic number of the file system that the file of the image
+	// is in. It is zero when the kernel side did not say.
+	ExeFS uint32
+	// DirOwner is the user id that owns the directory that file is in, and
+	// DirMode the type and permission bits of the directory. DirMode is zero
+	// when the directory is not known, and for a file that is in none.
+	DirOwner uint32
+	DirMode  uint32
 }
 
 // Fork is a new process, described as it was when the kernel finished creating

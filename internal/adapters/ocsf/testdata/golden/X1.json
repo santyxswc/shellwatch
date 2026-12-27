@@ -1,0 +1,165 @@
+{
+  "activity_id": 1,
+  "activity_name": "Create",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "class_uid": 2004,
+  "class_name": "Detection Finding",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create",
+  "time": 1767323045000,
+  "time_dt": "2026-01-02T03:04:05.000006789Z",
+  "severity_id": 4,
+  "severity": "High",
+  "status_id": 1,
+  "status": "New",
+  "is_alert": true,
+  "message": "nameless-program: bash (pid 42): first reason; second reason",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "shellwatch",
+      "vendor_name": "shellwatch",
+      "version": "1.2.3"
+    },
+    "profiles": [
+      "host",
+      "datetime"
+    ],
+    "uid": "RUN42-1",
+    "sequence": 1
+  },
+  "finding_info": {
+    "uid": "RUN42-incident-1",
+    "title": "nameless-program: bash (pid 42)",
+    "desc": "first reason; second reason",
+    "created_time": 1767323045000,
+    "analytic": {
+      "type_id": 1,
+      "type": "Rule",
+      "uid": "X1",
+      "name": "nameless-program",
+      "desc": "A process runs a program whose file had no name in any directory when it was executed."
+    },
+    "attacks": [
+      {
+        "tactic": {
+          "uid": "TA0005",
+          "name": "Stealth"
+        },
+        "technique": {
+          "uid": "T1620",
+          "name": "Reflective Code Loading"
+        }
+      },
+      {
+        "tactic": {
+          "uid": "TA0005",
+          "name": "Stealth"
+        },
+        "technique": {
+          "uid": "T1070",
+          "name": "Indicator Removal"
+        },
+        "sub_technique": {
+          "uid": "T1070.004",
+          "name": "File Deletion"
+        }
+      }
+    ]
+  },
+  "device": {
+    "hostname": "web-01",
+    "boot_uid": "0b5c1f9e-1111-2222-3333-444455556666",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "actor": {
+    "process": {
+      "pid": 42,
+      "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+      "name": "bash"
+    },
+    "user": {
+      "uid": "1000"
+    }
+  },
+  "evidences": [
+    {
+      "name": "subject",
+      "process": {
+        "pid": 42,
+        "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+        "name": "bash",
+        "cmd_line": "kworker",
+        "created_time": 1767322985000,
+        "created_time_dt": "2026-01-02T03:03:05.000006789Z",
+        "file": {
+          "name": "3",
+          "path": "/proc/self/fd/3",
+          "type_id": 1
+        },
+        "user": {
+          "uid": "1001"
+        },
+        "parent_process": {
+          "pid": 7,
+          "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+          "name": "sshd",
+          "path": "/usr/sbin/sshd"
+        },
+        "ancestry": [
+          {
+            "pid": 7,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+            "name": "sshd",
+            "path": "/usr/sbin/sshd"
+          },
+          {
+            "pid": 1,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-1-0",
+            "name": "systemd",
+            "path": "/usr/lib/systemd/systemd"
+          }
+        ]
+      },
+      "container": {
+        "uid": "3f2a9c1d3f2a"
+      }
+    }
+  ],
+  "unmapped": {
+    "incident": {
+      "id": 1,
+      "change": "opened",
+      "rules": [
+        "X1"
+      ],
+      "signals": 1,
+      "root_entity_id": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000"
+    },
+    "reasons": [
+      "first reason",
+      "second reason"
+    ],
+    "trigger": "exec",
+    "file": "/proc/self/fd/3",
+    "image": "memfd:kworker",
+    "stdio": [
+      "closed",
+      "closed",
+      "closed"
+    ],
+    "cgroup": "/system.slice/ssh.service",
+    "lineage_complete": true,
+    "asked_by": {
+      "name": "python3.14",
+      "executable": "/usr/bin/python3",
+      "inode": "700",
+      "layer_inode": "710"
+    },
+    "args": [
+      "kworker"
+    ]
+  }
+}

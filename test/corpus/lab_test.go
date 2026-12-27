@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -113,7 +114,9 @@ type lab struct {
 	// programs is the path each program was last executed by, under the name
 	// the kernel gave the process. Only absolute paths are kept.
 	programs map[string]string
-	readErr  error
+	// places counts where the files that were executed are.
+	places  places
+	readErr error
 
 	// block says that the sensor refuses executions.
 	block bool
@@ -216,6 +219,7 @@ func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 			case domain.KindExit:
 				l.exited[ev.Exit.Proc.PID] = true
 			case domain.KindExec:
+				l.places.count(ev.Exec)
 				if filepath.IsAbs(ev.Exec.Filename) {
 					l.programs[ev.Exec.Comm] = ev.Exec.Filename
 				}
@@ -234,6 +238,15 @@ func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 		}
 	})
 	return l
+}
+
+// counted returns where the files were that the lab has seen executed so far.
+func (l *lab) counted() places {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	seen := l.places
+	seen.systems, seen.inMemory, seen.inTemporary = maps.Clone(seen.systems), slices.Clone(seen.inMemory), slices.Clone(seen.inTemporary)
+	return seen
 }
 
 // settle returns once the sensor has processed everything that happened so
@@ -313,9 +326,11 @@ type attempt struct {
 	cmd *exec.Cmd
 	// gone receives the exit status of the script when it ends.
 	gone chan int
-	// container is the name of the container the technique runs in, if any.
-	container string
-	output    *os.File
+	// container is the name of the container the technique runs in, if any,
+	// and containerID the id that the engine gave it, once it is known.
+	container   string
+	containerID string
+	output      *os.File
 	// held is the end of the connection that the lab has. It stays open for
 	// as long as the technique runs: many relays end when it is closed.
 	held io.Closer
@@ -365,6 +380,25 @@ func (l *lab) start(t *testing.T, tech *Technique, host string, port int) *attem
 		a.gone <- a.cmd.ProcessState.ExitCode()
 	}()
 	return a
+}
+
+// inContainer reports whether an alert is about a process of the container
+// that the technique runs in. The alerts say the id of a container and the lab
+// chose its name, so the engine is asked for the id, while the container is
+// there. It is asked only for an alert about a file with no name: an implant
+// has the connection on a socket of its own, so the port does not lead to it.
+func (a *attempt) inContainer(alert *detect.Alert) bool {
+	if a.container == "" || alert.Container == "" {
+		return false
+	}
+	if a.containerID == "" {
+		out, err := exec.Command("docker", "inspect", "--format", "{{.Id}}", a.container).Output()
+		if err != nil {
+			return false
+		}
+		a.containerID = strings.TrimSpace(string(out))
+	}
+	return alert.Container == a.containerID
 }
 
 // refused returns why the technique was not tried, if the script has ended
@@ -693,17 +727,29 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 	if tech.Alert && !slices.ContainsFunc(mine, func(alert detect.Alert) bool { return string(alert.Rule) == tech.Rule }) {
 		t.Errorf("no alert of this technique was raised by %s, the detection it names\nalerts: %+v", tech.Rule, mine)
 	}
+	if tech.Also != "" {
+		by := func(rule string) int {
+			return slices.IndexFunc(mine, func(alert detect.Alert) bool { return string(alert.Rule) == rule })
+		}
+		switch first, second := by(tech.Rule), by(tech.Also); {
+		case second < 0:
+			t.Errorf("no alert of this technique was raised by %s, which it also names\nalerts: %+v", tech.Also, mine)
+		case first >= 0 && mine[first].Incident != mine[second].Incident:
+			t.Errorf("%s and %s raised their alerts in two incidents, %d and %d", tech.Rule, tech.Also, mine[first].Incident, mine[second].Incident)
+		}
+	}
 }
 
 // verdict returns what the sensor said about a technique since a mark, in the
 // words a technique declares what it expects, and the alerts that are about
 // it: those about a process on the socket of this run, or about one that
-// descends from the script.
+// descends from the script, or about one in the container of this run.
 func (l *lab) verdict(mark, port int, a *attempt) (string, []detect.Alert) {
 	var mine []detect.Alert
 	var highest detect.Severity
 	for _, alert := range l.since(mark) {
-		if uses(&alert, port) || (l.image == "" && descends(&alert, a.cmd.Process.Pid)) {
+		if uses(&alert, port) || (l.image == "" && descends(&alert, a.cmd.Process.Pid)) ||
+			(alert.Rule == detect.NamelessProgram && a.inContainer(&alert)) {
 			mine = append(mine, alert)
 			highest = max(highest, alert.Severity)
 		}
@@ -784,4 +830,6 @@ func TestTechniques(t *testing.T) {
 		t.Run(tech.Name, func(t *testing.T) { l.try(t, tech) })
 	}
 	l.report(t)
+	seen := l.counted()
+	t.Logf("where the files were that were executed while the techniques ran:\n\n%s", seen.String())
 }

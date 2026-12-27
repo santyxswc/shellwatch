@@ -538,6 +538,61 @@ func TestTheNameOfTheImageFollowsTheProgramAProcessRuns(t *testing.T) {
 	}
 }
 
+// imageExec returns an exec of a file with an identity, an owner and a size,
+// at a time of its own.
+func imageExec(k, parent domain.ProcKey, file, image string, ino uint64, at uint64) domain.Event {
+	ev := namedExec(k, parent, file, image)
+	ev.BootNs = at
+	ev.Exec.Exe, ev.Exec.ExeLayer = domain.FileID{Dev: 8, Ino: ino}, domain.FileID{Dev: 9, Ino: ino + 1}
+	ev.Exec.ExeSize, ev.Exec.ExeOwner, ev.Exec.ExeMode = 100*ino, 1000, 0o100755
+	return ev
+}
+
+func TestTheImageFromBeforeIsTheProgramThatAskedForTheExecution(t *testing.T) {
+	bash := imageExec(shKey, initKey, "/bin/bash", "bash", 5, 100)
+	id := imageExec(shKey, initKey, "/usr/bin/id", "id", 7, 200)
+	wasBash := Image{
+		Exe: domain.FileID{Dev: 8, Ino: 5}, ExeLayer: domain.FileID{Dev: 9, Ino: 6}, ExeSize: 500, ExeOwner: 1000, ExeMode: 0o100755,
+		ExeName: "bash", ExePath: "/bin/bash",
+	}
+	wasID := Image{
+		Exe: domain.FileID{Dev: 8, Ino: 7}, ExeLayer: domain.FileID{Dev: 9, Ino: 8}, ExeSize: 700, ExeOwner: 1000, ExeMode: 0o100755,
+		ExeName: "id", ExePath: "/usr/bin/id",
+	}
+	forked := forkEv(kidKey, shKey)
+	forked.Fork.Process = bash.Exec.Process
+	forked.Fork.Key, forked.Fork.Parent = kidKey, shKey
+	kidRuns := imageExec(kidKey, shKey, "/usr/bin/id", "id", 7, 300)
+	tests := []struct {
+		name   string
+		events []domain.Event
+		of     domain.ProcKey
+		want   Image
+	}{
+		{name: "nothing for the first exec seen", events: []domain.Event{bash}, of: shKey},
+		{name: "the program it ran until then", events: []domain.Event{bash, id}, of: shKey, want: wasBash},
+		{
+			name:   "the latest one only",
+			events: []domain.Event{bash, id, imageExec(shKey, initKey, "/bin/bash", "bash", 5, 400)}, of: shKey, want: wasID,
+		},
+		{name: "the same event a second time changes nothing", events: []domain.Event{bash, id, id}, of: shKey, want: wasBash},
+		{
+			name:   "the same program again, at another time",
+			events: []domain.Event{bash, imageExec(shKey, initKey, "/bin/bash", "bash", 5, 500)}, of: shKey, want: wasBash,
+		},
+		{name: "a child has none until it executes", events: []domain.Event{bash, forked}, of: kidKey},
+		{name: "a child ran what its creator ran", events: []domain.Event{bash, forked, kidRuns}, of: kidKey, want: wasBash},
+		{name: "nothing for a snapshot", events: []domain.Event{snapEv(shKey, initKey, "/bin/bash")}, of: shKey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := must(t, run(Options{}, tt.events...), tt.of).Before; got != tt.want {
+				t.Errorf("Before = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 // credsEv returns a process that was given other user ids.
 func credsEv(k domain.ProcKey, uid, euid uint32) domain.Event {
 	return domain.Event{Kind: domain.KindCreds, Creds: &domain.Creds{

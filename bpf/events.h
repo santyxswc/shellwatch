@@ -39,6 +39,8 @@ enum sw_event_kind {
 #define SW_EXEC_FILENAME_TRUNCATED (1U << 0)
 #define SW_EXEC_ARGS_TRUNCATED	   (1U << 1)
 #define SW_EXEC_HELPER		   (1U << 2) /* the kernel runs it by itself */
+#define SW_EXEC_NO_NAME		   (1U << 3) /* the file of the image has no name in any directory */
+#define SW_EXEC_NO_DIR		   (1U << 4) /* and it never was in one, as a file of memfd_create */
 
 /* Bits of sw_cgroup_event.flags. */
 #define SW_CGROUP_PATH_TRUNCATED (1U << 0)
@@ -143,7 +145,13 @@ struct sw_exec_event {
 	struct sw_event_hdr hdr;
 	struct sw_task task;
 	__u32 flags;
-	__u32 args_len;		    /* bytes of args that are in use */
+	__u32 args_len; /* bytes of args that are in use */
+	/* The file system of the file that is the image, and who controls the directory it is in.
+	 */
+	__u32 exe_fs;	 /* magic number of that file system */
+	__u32 dir_owner; /* uid that owns the directory; unknown when dir_mode is zero */
+	__u32 dir_mode;	 /* its type and permission bits; zero for a file that is in none */
+	__u32 _pad;
 	char filename[SW_PATH_LEN]; /* path as given to execve, NUL terminated */
 	char exe_name[SW_NAME_LEN]; /* name of the file that is the image, in its directory */
 	char args[SW_ARGS_LEN];	    /* the argument vector, each argument NUL terminated */

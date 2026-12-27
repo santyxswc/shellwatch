@@ -82,8 +82,9 @@ func (p *played) said() string {
 }
 
 // declared reports whether an alert is one the scenario says is by design:
-// the first detection about a program that is handed a connection, or the
-// second about a shell that only declared programs drive.
+// the first detection about a program that is handed a connection, the
+// second about a shell that only declared programs drive, or a low one about
+// a file with no name that is a copy of a declared program, asked for by it.
 func declared(sc *Scenario, a *detect.Alert) bool {
 	switch a.Rule {
 	case detect.DirectShell:
@@ -92,6 +93,8 @@ func declared(sc *Scenario, a *detect.Alert) bool {
 		return len(a.Relays) > 0 && !slices.ContainsFunc(a.Relays, func(r detect.Relay) bool {
 			return !slices.Contains(sc.Relays, r.Comm)
 		})
+	case detect.NamelessProgram:
+		return a.Severity == detect.SeverityLow && a.Asker != nil && slices.Contains(sc.Copies, filepath.Base(a.Asker.ExePath))
 	default:
 		return false
 	}
@@ -181,8 +184,12 @@ type exception struct {
 
 // reason says why the exception is there, as its file must.
 func (e *exception) reason() string {
-	if e.rule == detect.RelayedShell {
+	switch e.rule {
+	case detect.NamelessProgram:
+		return fmt.Sprintf("%s runs a copy of itself that has no name, below %s, by design", e.program, filepath.Base(e.below))
+	case detect.RelayedShell:
 		return fmt.Sprintf("%s holds the connection of a session and runs its shell, below %s, by design", e.program, filepath.Base(e.below))
+	default:
 	}
 	return fmt.Sprintf("%s is started below %s with the connection as its standard input, by design", e.program, filepath.Base(e.below))
 }
@@ -228,6 +235,10 @@ func (l *lab) exceptionsFor(t *testing.T, list []Scenario, ran map[string]bool) 
 		}
 		for _, program := range sc.Relays {
 			need(sc, detect.RelayedShell, program+"-relay", program)
+		}
+		// For a file with no name the exception names the program that asked.
+		for _, program := range sc.Copies {
+			need(sc, detect.NamelessProgram, program+"-copy", program)
 		}
 	}
 	sort.Slice(needed, func(i, j int) bool { return needed[i].id < needed[j].id })
@@ -316,9 +327,14 @@ func TestScenarios(t *testing.T) {
 				if len(sc.Relays) > 0 && !by(p.alerts, detect.RelayedShell) && p.worked {
 					t.Errorf("the scenario declares %v as driving a shell, and %s raised nothing", sc.Relays, detect.RelayedShell)
 				}
+				if len(sc.Copies) > 0 && !by(p.alerts, detect.NamelessProgram) && p.worked {
+					t.Errorf("the scenario declares %v as running a copy of itself, and %s raised nothing", sc.Copies, detect.NamelessProgram)
+				}
 			})
 		}
 		needed, loaded = l.exceptionsFor(t, list, ran)
+		seen := l.counted()
+		t.Logf("where the files were that were executed while the scenarios ran:\n\n%s", seen.String())
 	})
 	if loaded == nil {
 		t.Fatal("there are no exceptions to go on with")

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -167,6 +168,18 @@ func unexpectedHelper() detect.Alert {
 	return a
 }
 
+// namelessProgram is a program that python executes from a file in memory.
+func namelessProgram() detect.Alert {
+	a := subject(detect.NamelessProgram)
+	a.Severity = detect.SeverityHigh
+	a.Filename, a.ExeName, a.Args = "/proc/self/fd/3", "memfd:kworker", []string{"kworker"}
+	a.Asker = &proctable.Image{
+		Exe: domain.FileID{Dev: 8, Ino: 700}, ExeLayer: domain.FileID{Dev: 9, Ino: 710}, ExeSize: 14520,
+		ExeName: "python3.14", ExePath: "/usr/bin/python3",
+	}
+	return a
+}
+
 // truncated is a shell of which neither the path nor the arguments fit.
 func truncated() detect.Alert {
 	a := directShell()
@@ -178,7 +191,7 @@ func truncated() detect.Alert {
 func everyRule() []detect.Alert {
 	return []detect.Alert{
 		directShell(), relayedShell(), unearnedPrivilege(), tamperedCredentials(), foreignCode(), untrustedProgram(),
-		unexpectedHelper(), refusedShell(),
+		unexpectedHelper(), namelessProgram(), refusedShell(),
 	}
 }
 
