@@ -31,6 +31,7 @@ enum sw_event_kind {
 	SW_EVENT_REFUSED = 8,
 	SW_EVENT_MODULE = 9,
 	SW_EVENT_BPF = 10,
+	SW_EVENT_ACCOUNT = 11,
 	SW_EVENT_KIND_MAX,
 };
 
@@ -75,6 +76,27 @@ enum sw_event_kind {
 #define SW_MODULE_KEPT	      (1U << 4) /* the file is under modules/<release of this kernel> */
 #define SW_MODULE_SIG_CHECKED (1U << 5) /* this kernel was built to check signatures of modules */
 #define SW_MODULE_SIGNED      (1U << 6) /* and it found a valid one on this module */
+
+/* Which of the directories that are watched a name is in: sw_account_event.dir. */
+#define SW_ACCOUNT_DIR_ETC     1 /* /etc of the machine */
+#define SW_ACCOUNT_DIR_SUDOERS 2 /* /etc/sudoers.d of the machine */
+
+/* How a file of those directories was changed: sw_account_event.how. */
+#define SW_ACCOUNT_OPENED     1 /* opened to be written: told as it is opened */
+#define SW_ACCOUNT_WRITTEN    2 /* opened to be read and written, and then written or mapped */
+#define SW_ACCOUNT_CUT	      3 /* cut to a length by its path, with truncate */
+#define SW_ACCOUNT_RENAMED    4 /* another file was given its name */
+#define SW_ACCOUNT_LINKED     5 /* a file that exists was given this name too */
+#define SW_ACCOUNT_SYMLINKED  6 /* a symbolic link was made with this name */
+#define SW_ACCOUNT_LINKED_OUT 7 /* the file was given another name, outside these directories */
+
+/* Bits of sw_account_event.flags. */
+#define SW_ACCOUNT_CREATED	   (1U << 0) /* the open made the file */
+#define SW_ACCOUNT_WRITE_ONLY	   (1U << 1) /* it was opened only to be written */
+#define SW_ACCOUNT_OTHER_HERE	   (1U << 2) /* the other name is in the same directory */
+#define SW_ACCOUNT_NAME_TRUNCATED  (1U << 3)
+#define SW_ACCOUNT_OTHER_TRUNCATED (1U << 4)
+#define SW_ACCOUNT_MAPPED	   (1U << 5) /* it was mapped to be written through memory */
 
 /* The names of a path that are kept, and the length of each. */
 #define SW_PATH_NAMES	 8
@@ -337,6 +359,30 @@ struct sw_bpf_event {
 	__u32 insns;	   /* how many instructions it has */
 	char name[SW_COMM_LEN];	     /* the name its loader gave it */
 	char attach_to[SW_NAME_LEN]; /* the function of the kernel it is for, when it says one */
+};
+
+/*
+ * A file of /etc or of /etc/sudoers.d of the machine was changed, or made, or given a name. Which
+ * of those files say who may log in and who may become root is decided in user space, and so is
+ * what a change means. An open that is only to read is not reported.
+ */
+struct sw_account_event {
+	struct sw_event_hdr hdr;
+	/* The process that did it. For SW_ACCOUNT_WRITTEN, as it was when it opened the file. */
+	struct sw_task task;
+	__u32 how;
+	__u32 flags;
+	__u32 dir;
+	__u32 nlink; /* how many names the file has */
+	/* The file that has the name now, or is about to. All zero for a symbolic link. */
+	struct sw_file_id file;
+	__u32 owner; /* uid that owns it */
+	__u32 group; /* and gid */
+	__u32 mode;  /* its mode bits */
+	__u32 _pad;
+	__u64 size;		 /* its length in bytes */
+	char name[SW_NAME_LEN];	 /* the name in the directory that is watched */
+	char other[SW_NAME_LEN]; /* the name it had, the one it was given, or where a link leads */
 };
 
 /*

@@ -96,6 +96,11 @@ const ForeignModule Rule = "K1"
 // that can see or change the whole machine.
 const KernelProgram Rule = "K2"
 
+// AccountChange is the detection of a change to a file that says who may log
+// in to the machine or who may become root, made in a way that the tools of a
+// system do not use.
+const AccountChange Rule = "A1"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -169,6 +174,12 @@ func (r Rule) Info() RuleInfo {
 			Name:       "kernel-program",
 			Summary:    "A process loaded a BPF program into the kernel that can see or change the whole machine.",
 			Techniques: []string{"T1014"},
+		}
+	case AccountChange:
+		return RuleInfo{
+			Name:       "account-change",
+			Summary:    "A process changed a file that says who may log in to the machine or who may become root, and not the way the tools of the system do.",
+			Techniques: []string{"T1136.001", "T1098", "T1548.003"},
 		}
 	default:
 		return RuleInfo{}
@@ -314,6 +325,9 @@ type Alert struct {
 	// program that it loaded there, for an alert that comes from one.
 	Module *domain.Module
 	BPF    *domain.BPFProgram
+	// Account is the change to a file of the accounts that the subject made,
+	// for an alert that comes from one.
+	Account *domain.AccountChange
 	// Lineage is the subject and then the processes it descends from, as far
 	// as they are known. Complete says whether it reaches the first process of
 	// the machine.

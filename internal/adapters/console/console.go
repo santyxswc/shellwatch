@@ -147,6 +147,8 @@ func describe(ev domain.Event) (string, error) {
 		return process(ev.Module.Process) + module(ev.Module), nil
 	case ev.Kind == domain.KindBPF && ev.BPF != nil:
 		return process(ev.BPF.Process) + bpfProgram(ev.BPF), nil
+	case ev.Kind == domain.KindAccount && ev.Account != nil:
+		return process(ev.Account.Process) + account(ev.Account), nil
 	case ev.Kind == domain.KindPod && ev.Pod != nil:
 		p := ev.Pod
 		return fmt.Sprintf("cgroup=%d", p.CgroupID) + pod(proctable.Pod{UID: p.UID, Namespace: p.Namespace, Name: p.Name, Container: p.Container}), nil
@@ -410,6 +412,31 @@ func bpfProgram(p *domain.BPFProgram) string {
 		out += " attach_to=" + quote(p.AttachTo)
 	}
 	return out
+}
+
+// account writes a change to a file of the directories where the accounts are:
+// which file, how, the other name when there is one, and whose the file is.
+// The owner and the mode are left out for a symbolic link, which has no file
+// yet.
+func account(c *domain.AccountChange) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, " changed=%s%s how=%s", quote(c.Path()), cut(c.NameTruncated), c.How)
+	if c.Created {
+		b.WriteString(" created")
+	}
+	if c.WriteOnly {
+		b.WriteString(" write-only")
+	}
+	if c.Mapped {
+		b.WriteString(" mapped")
+	}
+	if c.Other != "" {
+		fmt.Fprintf(&b, " other=%s%s", quote(c.Other), cut(c.OtherTruncated))
+	}
+	if !c.File.IsZero() {
+		fmt.Fprintf(&b, " owner=%d group=%d mode=%04o links=%d", c.Owner, c.Group, c.Mode&0o7777, c.Links)
+	}
+	return b.String()
 }
 
 // refusal writes which file a process was not let run, the name of that file

@@ -263,6 +263,8 @@ func (t *Table) Apply(ev domain.Event) {
 	case ev.Kind == domain.KindModule && ev.Module != nil && !ev.Module.Key.IsZero():
 		// Nor what a process puts into the kernel.
 	case ev.Kind == domain.KindBPF && ev.BPF != nil && !ev.BPF.Key.IsZero():
+	case ev.Kind == domain.KindAccount && ev.Account != nil && !ev.Account.Key.IsZero():
+		// Nor a file that a process changes.
 	case ev.Kind == domain.KindPod && ev.Pod != nil && ev.Pod.CgroupID != 0 && t.groups.name(ev.Pod):
 	default:
 		t.stats.Malformed++

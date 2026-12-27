@@ -51,6 +51,7 @@ type record struct {
 	Pod        *podRec           `json:"pod,omitempty"`
 	Module     *moduleRec        `json:"module,omitempty"`
 	BPF        *bpfRec           `json:"bpf,omitempty"`
+	Account    *accountRec       `json:"account,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -310,6 +311,30 @@ type bpfRec struct {
 	Insns      uint32 `json:"insns,omitempty"`
 	Name       text   `json:"name,omitempty"`
 	AttachTo   text   `json:"attach_to,omitempty"`
+}
+
+// accountRec is the recorded form of domain.AccountChange. The process is the
+// one that made the change. File is left out for a symbolic link, which has
+// none yet.
+type accountRec struct {
+	processRec
+	// Dir is the directory, as the kernel side numbers it: 1 is /etc and 2 is
+	// /etc/sudoers.d.
+	Dir           uint8 `json:"dir"`
+	Name          text  `json:"name"`
+	NameTruncated bool  `json:"name_truncated,omitempty"`
+	// How is one of opened, written, cut, renamed, linked, symlinked and
+	// linked-out.
+	How            string       `json:"how"`
+	Created        bool         `json:"created,omitempty"`
+	WriteOnly      bool         `json:"write_only,omitempty"`
+	Mapped         bool         `json:"mapped,omitempty"`
+	Other          text         `json:"other,omitempty"`
+	OtherTruncated bool         `json:"other_truncated,omitempty"`
+	OtherHere      bool         `json:"other_here,omitempty"`
+	File           *codeFileRec `json:"file,omitempty"`
+	Links          uint32       `json:"links,omitempty"`
+	Size           uint64       `json:"size,omitempty"`
 }
 
 // helpersRec is the recorded form of domain.Helpers.
@@ -632,6 +657,14 @@ func toRecord(ev domain.Event) (record, error) {
 				AttachTo:   text(b.AttachTo),
 			}
 		}
+	case domain.KindAccount:
+		if missing = ev.Account == nil; !missing {
+			c, err := fromAccount(ev.Account)
+			if err != nil {
+				return record{}, err
+			}
+			rec.Account = c
+		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
 	}
@@ -687,6 +720,66 @@ func (rec *moduleRec) toModule() (*domain.Module, error) {
 		m.Path, m.PathTruncated = string(rec.Path), rec.PathTruncated
 	}
 	return m, nil
+}
+
+// fromAccount converts a change to a file of the accounts to its recorded
+// form.
+func fromAccount(c *domain.AccountChange) (*accountRec, error) {
+	how := c.How.String()
+	if how == "" {
+		return nil, fmt.Errorf("cannot record a change to a file of kind %d", c.How)
+	}
+	rec := &accountRec{
+		processRec:     fromProcess(c.Process),
+		Dir:            uint8(c.Dir),
+		Name:           text(c.Name),
+		NameTruncated:  c.NameTruncated,
+		How:            how,
+		Created:        c.Created,
+		WriteOnly:      c.WriteOnly,
+		Mapped:         c.Mapped,
+		Other:          text(c.Other),
+		OtherTruncated: c.OtherTruncated,
+		OtherHere:      c.OtherHere,
+		Links:          c.Links,
+		Size:           c.Size,
+	}
+	if !c.File.IsZero() {
+		rec.File = &codeFileRec{exeRec{Dev: c.File.Dev, Ino: c.File.Ino, Owner: c.Owner, Mode: c.Mode}, c.Group}
+	}
+	return rec, nil
+}
+
+// toAccount is the inverse of fromAccount.
+func (rec *accountRec) toAccount() (*domain.AccountChange, error) {
+	p, err := rec.toProcess()
+	if err != nil {
+		return nil, err
+	}
+	how, ok := domain.ParseAccountHow(rec.How)
+	if !ok {
+		return nil, fmt.Errorf("unknown way to change a file %q", rec.How)
+	}
+	c := &domain.AccountChange{
+		Process:        p,
+		Dir:            domain.AccountDir(rec.Dir),
+		Name:           string(rec.Name),
+		NameTruncated:  rec.NameTruncated,
+		How:            how,
+		Created:        rec.Created,
+		WriteOnly:      rec.WriteOnly,
+		Mapped:         rec.Mapped,
+		Other:          string(rec.Other),
+		OtherTruncated: rec.OtherTruncated,
+		OtherHere:      rec.OtherHere,
+		Links:          rec.Links,
+		Size:           rec.Size,
+	}
+	if f := rec.File; f != nil {
+		c.File = domain.FileID{Dev: f.Dev, Ino: f.Ino}
+		c.Owner, c.Group, c.Mode = f.Owner, f.Group, f.Mode
+	}
+	return c, nil
 }
 
 // errClosedHolding is a holding that names no file: the kernel reports only
@@ -937,6 +1030,14 @@ func (rec record) toEvent() (domain.Event, error) {
 				AttachTo:   string(b.AttachTo),
 			}
 		}
+	case domain.KindAccount:
+		if missing = rec.Account == nil; !missing {
+			c, err := rec.Account.toAccount()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Account = c
+		}
 	}
 	if missing {
 		return domain.Event{}, fmt.Errorf("%s event without its %q object", kind, rec.Kind)
@@ -968,6 +1069,8 @@ func processOf(ev domain.Event) *domain.Process {
 		return &ev.Module.Process
 	case ev.BPF != nil:
 		return &ev.BPF.Process
+	case ev.Account != nil:
+		return &ev.Account.Process
 	default:
 		return nil
 	}

@@ -170,6 +170,7 @@ The DaemonSet only reports. `run -block` makes the kernel [refuse a shell on a c
 - The logs of the pods in `/var/log/pods`. A kubelet that was told another place (`podLogsDir`) needs that directory as the `pod-logs` volume of the DaemonSet.
 - The test in CI runs k3s, with containerd and the systemd driver, on Ubuntu. CRI-O, a node with SELinux, and pods with user namespaces were not tried. On a node with SELinux the container will probably need a type that may load BPF programs.
 - A cluster whose nodes are containers, as kind makes them, is not a place for the sensor: the kernel programs report the process ids of the machine, and the pod would see those of the container that plays the node.
+- The [eleventh detection](detections/A1-account-change.md) looks at the `/etc` of the node, and not at that of the pod: it takes the root directory of the first process of the node, which the pod sees because of `hostPID`. The `/etc` of the node is not mounted in the pod, and does not need to be. A pod that is given the `/etc` of the node and changes its accounts is `high`. None of this was tried on a cluster.
 - `kubectl exec` into the pod of the sensor finds no shell to start. `kubectl logs` is how to look at it.
 
 ## Two flags that the DaemonSet uses

@@ -322,6 +322,34 @@ func wantRefused(filename, name, asker string, truncated, byFile, byAsker bool) 
 	return ev
 }
 
+// wireAccount returns the record of a change to a file of /etc.
+func wireAccount(how, flags uint32, name, other string) shellwatchSwAccountEvent {
+	rec := shellwatchSwAccountEvent{
+		Hdr:  wireHdr(shellwatchSwEventKindSW_EVENT_ACCOUNT),
+		Task: wireTask("vipw", 0),
+		How:  how, Flags: flags, Dir: 1, Nlink: 2,
+		File:  shellwatchSwFileId{Ino: 1<<40 + 801, Dev: 802},
+		Owner: 803, Group: 804, Mode: 0o100640, Size: 1 << 33,
+	}
+	fill(rec.Name[:], name)
+	fill(rec.Other[:], other)
+	return rec
+}
+
+// wantAccount is the event that wireAccount should decode to. change says
+// what the flags meant.
+func wantAccount(how domain.AccountHow, name, other string, change func(*domain.AccountChange)) domain.Event {
+	ev := wantEvent(domain.KindAccount)
+	ev.Account = &domain.AccountChange{
+		Process: wantProcess("vipw", false),
+		Dir:     domain.DirEtc, Name: name, How: how, Other: other,
+		File:  domain.FileID{Ino: 1<<40 + 801, Dev: 802},
+		Owner: 803, Group: 804, Mode: 0o100640, Links: 2, Size: 1 << 33,
+	}
+	change(ev.Account)
+	return ev
+}
+
 // wireModule returns the record of a module that the kernel took from a file.
 func wireModule(flags uint32, names ...string) shellwatchSwModuleEvent {
 	rec := shellwatchSwModuleEvent{
@@ -519,6 +547,7 @@ func ringRecords(tb testing.TB) map[string][]byte {
 		"refused": serialise(tb, wireRefused(refusedFile|refusedAsker, "/bin/sh", "dash", "bash")),
 		"module":  serialise(tb, wireModule(moduleFromFile|moduleKept, "lab.ko", "extra")),
 		"bpf":     serialise(tb, wireBPF("hide", "filldir64")),
+		"account": serialise(tb, wireAccount(4, accountOtherHere, "passwd", "passwd+")),
 	}
 }
 
@@ -639,6 +668,26 @@ func TestDecode(t *testing.T) {
 			name: "refused with unrelated flag bits",
 			raw:  serialise(t, wireRefused(^uint32(refusedFile|refusedAsker|refusedTruncated), "/bin/sh", "sh\x00junk", "nc")),
 			want: wantRefused("/bin/sh", "sh", "nc", false, false, false),
+		},
+		{
+			name: "a file that was given a name", raw: serialise(t, wireAccount(4, accountOtherHere, "passwd", "passwd+")),
+			want: wantAccount(domain.AccountRenamed, "passwd", "passwd+", func(c *domain.AccountChange) { c.OtherHere = true }),
+		},
+		{
+			name: "a file that was made and opened only to write",
+			raw:  serialise(t, wireAccount(1, accountCreated|accountWriteOnly, "shadow", "")),
+			want: wantAccount(domain.AccountOpened, "shadow", "", func(c *domain.AccountChange) { c.Created, c.WriteOnly = true, true }),
+		},
+		{
+			name: "a file that was mapped, with names that were cut",
+			raw:  serialise(t, wireAccount(2, accountMapped|accountNameTruncated|accountOtherTruncated, high[1:], "o")),
+			want: wantAccount(domain.AccountWritten, high[1:], "o", func(c *domain.AccountChange) {
+				c.Mapped, c.NameTruncated, c.OtherTruncated = true, true, true
+			}),
+		},
+		{
+			name: "a change in a way that this sensor does not know", raw: serialise(t, wireAccount(99, 1<<31, "group", "")),
+			want: wantAccount(99, "group", "", func(*domain.AccountChange) {}),
 		},
 		{
 			name: "module from a file", raw: serialise(t, wireModule(moduleFromFile, "lab.ko", "x", "tmp")),
@@ -851,7 +900,7 @@ func TestDecodeRejects(t *testing.T) {
 		{
 			name: "kind past the last one",
 			raw:  unknown(uint32(shellwatchSwEventKindSW_EVENT_KIND_MAX)),
-			text: "unknown record kind 11",
+			text: "unknown record kind 12",
 		},
 		{name: "huge kind", raw: unknown(^uint32(0)), text: "unknown record kind 4294967295"},
 	}

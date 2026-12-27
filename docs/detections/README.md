@@ -14,3 +14,4 @@ One sheet for each rule, in the form of the Palantir Alerting and Detection Stra
 | X1 | `nameless-program` | T1620, T1070.004 | low, medium, high | [X1](X1-nameless-program.md) |
 | K1 | `foreign-module` | T1547.006, T1014 | low, medium, high | [K1](K1-foreign-module.md) |
 | K2 | `kernel-program` | T1014 | medium, high | [K2](K2-kernel-program.md) |
+| A1 | `account-change` | T1136.001, T1098, T1548.003 | low, medium, high | [A1](A1-account-change.md) |

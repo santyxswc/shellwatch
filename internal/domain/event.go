@@ -85,6 +85,9 @@ const (
 	KindModule
 	// KindBPF is a BPF program that the kernel took from a process.
 	KindBPF
+	// KindAccount is a change to a file of /etc or of /etc/sudoers.d of the
+	// machine, where the files of the accounts are.
+	KindAccount
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -104,6 +107,7 @@ var kindNames = map[Kind]string{
 	KindPod:        "pod",
 	KindModule:     "module",
 	KindBPF:        "bpf",
+	KindAccount:    "account",
 }
 
 // String returns the name used in logs and recordings.
@@ -149,6 +153,7 @@ type Event struct {
 	Pod        *Pod
 	Module     *Module
 	BPF        *BPFProgram
+	Account    *AccountChange
 }
 
 // Process is what the kernel knows about a process at the instant of an

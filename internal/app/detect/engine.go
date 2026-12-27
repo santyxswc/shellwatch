@@ -124,6 +124,13 @@ type Engine struct {
 	// itself, and each copy is an incident of its own; being refused is told
 	// for the first and counted for the rest.
 	refusing map[domain.ProcKey]struct{}
+	// lockers holds the processes that took a lock of the files of the
+	// accounts, until they exit.
+	lockers map[domain.ProcKey]struct{}
+	// aliases holds the files of the accounts that were seen being given
+	// one more name in their directory. What is written under that name is
+	// written into the file.
+	aliases map[domain.FileID]accountAlias
 
 	lastID    uint64
 	incidents *list.List // of *incident, the most recently active first
@@ -187,6 +194,8 @@ func New(procs Processes, opts Options) *Engine {
 		members:      make(map[domain.ProcKey]*incident),
 		pids:         make(map[uint32]domain.ProcKey),
 		refusing:     make(map[domain.ProcKey]struct{}),
+		lockers:      make(map[domain.ProcKey]struct{}),
+		aliases:      make(map[domain.FileID]accountAlias),
 	}
 }
 
@@ -247,6 +256,7 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 		e.leave(ev.Exit.Proc)
 		e.unwatch(ev.Exit.Proc)
 		delete(e.refusing, ev.Exit.Proc)
+		delete(e.lockers, ev.Exit.Proc)
 	case ev.Kind == domain.KindHoldings && ev.Holdings != nil:
 		alerts = e.answered(ev)
 	case ev.Kind == domain.KindCreds && ev.Creds != nil:
@@ -272,6 +282,9 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 	case ev.Kind == domain.KindBPF && ev.BPF != nil:
 		e.reused(ev.BPF.Key)
 		alerts = e.loaded(ev, &ev.BPF.Process)
+	case ev.Kind == domain.KindAccount && ev.Account != nil:
+		e.reused(ev.Account.Key)
+		alerts = e.changed(ev)
 	}
 	e.look(ev.BootNs)
 	return alerts
@@ -441,6 +454,78 @@ func (e *Engine) loaded(ev domain.Event, p *domain.Process) []Alert {
 		return nil
 	}
 	return e.raise(ev, p, f, line)
+}
+
+// maxLockers bounds how many processes are remembered as holding a lock of the
+// files of the accounts. Past it they are all forgotten, which costs an alert
+// about a tool that did take the lock and never one that is missing.
+const maxLockers = 1024
+
+// maxAliases is how many files of the accounts with a second name are
+// remembered. A machine has none, or one or two that vipw left.
+const maxAliases = 256
+
+// changed runs the rule about a change to a file of the directories where the
+// accounts are, and returns the alert if what it found is news. Most changes
+// there are to other files, and are dropped. A lock of the files of the
+// accounts is remembered for its process.
+func (e *Engine) changed(ev domain.Event) []Alert {
+	c := ev.Account
+	p := &c.Process
+	if p.Key.IsZero() {
+		return nil
+	}
+	known, aliased := e.aliases[c.File]
+	aliased = aliased && !c.File.IsZero()
+	alias, links := aliasOf(c)
+	// A lock is a lock unless it is a name for a file of the accounts.
+	if c.Role() == domain.AccountLock && !links && !aliased {
+		if len(e.lockers) >= maxLockers {
+			clear(e.lockers)
+		}
+		e.lockers[p.Key] = struct{}{}
+		return nil
+	}
+	line := e.procs.Lineage(p.Key)
+	_, locked := e.lockers[p.Key]
+	ctx := accountContext{
+		locked:    locked,
+		contained: len(line) > 0 && (line[0].ContainerID != "" || line[0].Pod.UID != ""),
+		suspect:   e.incidentOf(p.Key, line) != nil,
+	}
+	if aliased {
+		ctx.alias, ctx.aliasRole = known.path, known.role
+	}
+	f, ok := accountChange(c, ctx)
+	e.alias(c, alias, links)
+	if !ok {
+		return nil
+	}
+	if _, excepted := e.except.match(f.rule, p, line); excepted {
+		e.stats.Excepted++
+		return nil
+	}
+	return e.raise(ev, p, f, line)
+}
+
+// alias keeps up what is known about the other names of the files of the
+// accounts. A file that is given one more name is noted down. A name of the
+// accounts that goes to another file leaves the old one behind: what is
+// written into that one no longer reaches the accounts.
+func (e *Engine) alias(c *domain.AccountChange, alias accountAlias, links bool) {
+	switch {
+	case links && !c.File.IsZero():
+		if len(e.aliases) >= maxAliases {
+			clear(e.aliases)
+		}
+		e.aliases[c.File] = alias
+	case listed(c.Role()) && replaces(c):
+		for file, known := range e.aliases {
+			if known.path == c.Path() && file != c.File {
+				delete(e.aliases, file)
+			}
+		}
+	}
 }
 
 // refused takes an execution that the kernel side did not let happen and
@@ -621,7 +706,7 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		a.FilenameTruncated, a.ArgsTruncated = ev.Exec.FilenameTruncated, ev.Exec.ArgsTruncated
 	}
 	a.Creds, a.Code = ev.Creds, ev.Code
-	a.Module, a.BPF = ev.Module, ev.BPF
+	a.Module, a.BPF, a.Account = ev.Module, ev.BPF, ev.Account
 	a.Helper = ev.Exec != nil && ev.Exec.Helper || ev.Code != nil && ev.Code.Helper
 	if len(line) == 0 {
 		return a

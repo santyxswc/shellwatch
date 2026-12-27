@@ -1,6 +1,6 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, with [what refusing it stops](#refusing-the-shell), and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, the [unexpected helper](#the-unexpected-helper) that the kernel starts, the [nameless program](#the-nameless-program), whose file is in no directory, and last [code in the kernel](#code-in-the-kernel), a module or a BPF program. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, with [what refusing it stops](#refusing-the-shell), and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, the [unexpected helper](#the-unexpected-helper) that the kernel starts, the [nameless program](#the-nameless-program), whose file is in no directory, [code in the kernel](#code-in-the-kernel), a module or a BPF program, and last [the files of the accounts](#the-files-of-the-accounts), which say who may log in and who may become root. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
 
 ## The direct shell
 
@@ -312,6 +312,53 @@ The ninth and the tenth detection look at code that is put into the running kern
 | Signs the module with a key that the kernel trusts | **No alert** is expected. The kernels of the lab verify no signatures, so this path never ran | not measured |
 | Loaded the module or the program before the sensor started, or keeps a program pinned and attaches it later | **No alert.** Only a load is looked at | not measured |
 | Writes the code into kernel memory through a bug, with no load | **No alert** from these two | not measured |
+
+## The files of the accounts
+
+The eleventh detection looks at a change to `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`, `/etc/sudoers`, the files of `/etc/sudoers.d` and `/etc/doas.conf` ([ADR 0028](adr/0028-the-files-of-the-accounts-change-the-way-a-system-changes-them.md)). It asks who changed the file and how: the tools of a system are root, run a program of root, give the name to a new file and never write into the old one, and hold the lock of the accounts. No program is named, and the file is never read. Whoever does any of this is root already. The scripts are [the edits](accounts.md), and the kernel tests are in [`accounts_kernel_test.go`](../internal/adapters/ebpfsource/accounts_kernel_test.go).
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Adds an account with user id 0 at the end of `/etc/passwd` with `echo` | Alert, `medium` | [`append-root-account`](../test/corpus/accounts/append-root-account.sh) |
+| Uses no shell: an interpreter opens the file and appends | Alert, the same. No program is named, so there is none to avoid | [`python-append-account`](../test/corpus/accounts/python-append-account.sh) |
+| Changes a user id to 0, empties the password of root, or adds a user to `wheel`, with `sed -i` | Alert, `medium`: the name went to a new file, and no lock was taken | [`sed-in-place`](../test/corpus/accounts/sed-in-place.sh), [`empty-root-password`](../test/corpus/accounts/empty-root-password.sh), [`group-append-wheel`](../test/corpus/accounts/group-append-wheel.sh) |
+| Changes a copy somewhere else and moves it over the file, so that a watch on the old inode sees nothing | Alert, `medium`. The file is found by its name in its directory, after any number of replacements | [`rename-over-shadow`](../test/corpus/accounts/rename-over-shadow.sh), `TestTheSameChangeAgainIsReportedAgain` |
+| Swaps the file with another one with `RENAME_EXCHANGE` | Reported, as two renames | `TestAChangeToAFileOfEtcIsReportedHoweverItIsMade`, `exchange of group` |
+| Gives the file a second name in another directory and writes under that name | Alert, `medium`, for the name. The write under it is not seen | [`hard-link-then-write`](../test/corpus/accounts/hard-link-then-write.sh) |
+| Gives it a second name next to it, in `/etc`, and writes under that | Alert, `medium`, for the name and for the write | `TestAChangeToTheAccountsRaisesAnAlertByHowItWasMade`, `passwd is written under that other name` |
+| Calls that second name `shadow.lock`, so that it passes for a lock | Alert, `medium`. A name is a lock only when it is not a name of a file of the list | `TestANameThatLooksLikeALockIsNotOneWhenItIsOfAFileOfTheAccounts` |
+| Reaches the file through `/proc/self/root`, through another mount of the directory or through a symbolic link to it | Alert, the same | [`proc-root-path`](../test/corpus/accounts/proc-root-path.sh), `TestAFileOfEtcIsFoundByWhereItIsWhateverPathLedThere` |
+| Does it from a process whose root directory is another one, as a container that was given the `/etc` of the host | Reported, with the same path | `TestAFileOfEtcIsFoundByWhereItIsWhateverPathLedThere`; `high` for a container in `TestAChangeFromAContainerIsHigh` |
+| Overwrites a line where it is, so that the length of the file does not change | Alert, `medium` | [`dd-in-place`](../test/corpus/accounts/dd-in-place.sh) |
+| Maps the file and writes to memory, with no write system call | Alert, `medium`, when it is mapped | [`python-mmap-write`](../test/corpus/accounts/python-mmap-write.sh), `mmap of gshadow` |
+| Writes through `io_uring`, with `pwrite`, or has the kernel copy into the file with `copy_file_range` | Reported as written, when the file is closed | `TestAChangeToAFileOfEtcIsReportedHoweverItIsMade` |
+| Cuts the file: `truncate` by path, `ftruncate`, or `O_TRUNC` in the open | Alert, `medium` | [`truncate-shadow`](../test/corpus/accounts/truncate-shadow.sh), `truncate of passwd`, `ftruncate of sudoers`, `open-truncate of passwd` |
+| Adds a rule at the end of `/etc/sudoers`, or of a file that was already in `sudoers.d` | Alert, `medium` | [`sudoers-append`](../test/corpus/accounts/sudoers-append.sh), [`sudoers-drop-in-append`](../test/corpus/accounts/sudoers-drop-in-append.sh) |
+| Makes `/etc/doas.conf` a symbolic link to a file of their own | Alert, `medium` | [`doas-symlink`](../test/corpus/accounts/doas-symlink.sh) |
+| Does any of it from a shell on a connection | Alert. It joins the incident of the shell, and says that it came through a connection | [`shell-on-a-connection`](../test/corpus/accounts/shell-on-a-connection.sh), `TestAChangeToTheAccountsOnAConnectionJoinsItsIncident` |
+| Does everything as the tools do, lock and all, from a shell on a connection or below one | Alert, in the incident of the shell | `TestAChangeToTheAccountsOnAConnectionJoinsItsIncident`, `TestAChangeUnderTheLockByAProcessOfAnIncidentJoinsIt` |
+| Takes the lock and renames, with a program that is a file of an ordinary user | Alert, `high` | `TestAChangeToTheAccountsRaisesAnAlertByHowItWasMade`, `a new passwd under the lock, by a program that is not only root's` |
+| Writes to a file of the accounts as an ordinary user, on a machine where its mode was left open | Alert, `high` | the same test, `passwd is written by an ordinary user that it was opened to` |
+| Does any of it while the sensor runs with `-block` | Alert, the same. Nothing is refused | `TestASensorThatRefusesLetsTheAccountsBeChanged` |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Is root at a terminal and adds the account with the tool of the system: `useradd -o -u 0` | **No alert.** It is what an administrator does. The sensor knows who changed the file and how, and does not read what it says | [`useradd-second-root`](../test/corpus/accounts/useradd-second-root.sh) |
+| Writes a program that takes the lock of the accounts and gives the name to a new file, and runs it as root from a file of root | **No alert**, for the same reason | `TestAChangeToTheAccountsRaisesAnAlertByHowItWasMade`, `a new passwd is given the name, under the lock of the accounts` |
+| Writes the rule for `sudo` somewhere else and moves it into `sudoers.d`, or makes a new file there | Alert, and only `low`: it is what `visudo` and a package do | [`sudoers-drop-in-by-rename`](../test/corpus/accounts/sudoers-drop-in-by-rename.sh), [`sudoers-drop-in`](../test/corpus/accounts/sudoers-drop-in.sh) |
+| Adds a key to the `authorized_keys` of root | **No alert.** The file is not on the list | [`root-authorized-key`](../test/corpus/accounts/root-authorized-key.sh) |
+| Puts `pam_permit` at the top of a file of `/etc/pam.d` | **No alert.** The directory is not looked at | [`pam-permit`](../test/corpus/accounts/pam-permit.sh) |
+| Opens the file to read and write, writes without changing its length, and puts the time of the file back | **No alert.** Such a write is found by the time and the length of the file when it is closed | `TestAWriteThatPutsTheTimeBackIsMissed` |
+| Opens the file to read and write, writes, and never closes it | **No alert** until the process ends or closes the file | `TestAFileThatIsHeldOpenIsReportedWhenItIsClosed` |
+| Gave the file a name in another directory, or opened it for writing, before the sensor started | **No alert.** Only what happens while the sensor watches is followed | not measured |
+| Has a tool that is named by an exception make the change | **No alert.** An exception covers everything that the program changes in that place | `TestAnExceptionForTheProgramSilencesAChangeToTheAccounts` |
+| Changes a file of `sudoers.d` under a name that `sudo` does not read, and renames it later | No alert for the first, and `low` for the rename | `TestAChangeToTheAccountsRaisesAnAlertByHowItWasMade`, `a file that sudo does not read is made in sudoers.d`, and `TestWhichChangesToTheAccountsAreAFinding` |
+| Changes the accounts on a machine whose `/etc` is a mount of its own, or from a sensor that cannot see the first process of the machine | **No alert** is expected: the directory is not recognised | not measured |
+| Changes the disk from another system, or the image that the machine is built from | **No alert.** Nothing happens on the machine that is watched | not measured |
 
 ## Not an evasion, but worth knowing
 

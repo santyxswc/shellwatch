@@ -61,6 +61,9 @@ func (c *Writer) Alert(a detect.Alert) error {
 	if a.BPF != nil {
 		b.WriteString(bpfProgram(a.BPF))
 	}
+	if a.Account != nil {
+		b.WriteString(account(a.Account))
+	}
 	if len(a.Lineage) > 0 {
 		names := make([]string, len(a.Lineage))
 		for i := range a.Lineage {

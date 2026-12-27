@@ -291,6 +291,39 @@ func bpfEvent() domain.Event {
 	return ev
 }
 
+// accountEvent returns a file of the accounts that was given to a new file.
+func accountEvent() domain.Event {
+	ev := event(domain.KindAccount)
+	ev.Account = &domain.AccountChange{
+		Process: process("useradd"),
+		Dir:     domain.DirEtc, Name: "passwd", How: domain.AccountRenamed, Other: "passwd+", OtherHere: true,
+		File: domain.FileID{Dev: 8, Ino: 960}, Owner: 0, Group: 0, Mode: 0o100644, Links: 1, Size: 2048,
+	}
+	return ev
+}
+
+// sudoersEvent returns a file of sudoers.d that was made and opened only to
+// write, with a name that is not UTF-8.
+func sudoersEvent(name string) domain.Event {
+	ev := event(domain.KindAccount)
+	ev.Account = &domain.AccountChange{
+		Process: process("sh"),
+		Dir:     domain.DirSudoers, Name: name, NameTruncated: true, How: domain.AccountOpened, Created: true, WriteOnly: true,
+		File: domain.FileID{Dev: 8, Ino: 961}, Owner: 0, Group: 0, Mode: 0o100440, Links: 1,
+	}
+	return ev
+}
+
+// linkEvent returns a file of the accounts that became a symbolic link, of
+// which there is no file to tell about.
+func linkEvent() domain.Event {
+	ev := event(domain.KindAccount)
+	ev.Account = &domain.AccountChange{
+		Process: process("ln"), Dir: domain.DirEtc, Name: "doas.conf", How: domain.AccountSymlinked, Other: "/tmp/x", OtherTruncated: true,
+	}
+	return ev
+}
+
 // helpersEvent returns what the kernel is set up to start.
 func helpersEvent(paths ...string) domain.Event {
 	ev := event(domain.KindHelpers)
@@ -498,6 +531,21 @@ func TestRoundTrip(t *testing.T) {
 			name: "bpf program", ev: bpfEvent(),
 			contains: []string{`"id":61,"type":26,"attach_type":24,"insns":212,"name":"hide","attach_to":"filldir64"}}`},
 		},
+		{
+			name: "account file", ev: accountEvent(),
+			contains: []string{`"dir":1,"name":"passwd","how":"renamed","other":"passwd+","other_here":true,` +
+				`"file":{"dev":8,"ino":960,"owner":0,"mode":33188,"group":0},"links":1,"size":2048}}`},
+		},
+		{
+			name: "account file with a name that is not UTF-8", ev: sudoersEvent(notUTF8),
+			contains: []string{`"dir":2,"name":{"b64":`, `"name_truncated":true,"how":"opened","created":true,"write_only":true,`},
+		},
+		{name: "account file with a hostile name", ev: sudoersEvent(hostile)},
+		{
+			name: "account file that became a link", ev: linkEvent(),
+			contains: []string{`"dir":1,"name":"doas.conf","how":"symlinked","other":"/tmp/x","other_truncated":true}}`},
+		},
+		{name: "account file with descriptors", ev: withStdio(accountEvent(), tcp4FD, tcp4FD, pipeFD)},
 		{name: "creds of a program with a path that is not UTF-8", ev: oddProgram, contains: []string{`"program_path":{"b64":`}},
 		{
 			name: "helpers", ev: helpersEvent("/sbin/modprobe", "/opt/my tools/x"),
@@ -1062,6 +1110,13 @@ func pinned() []struct {
 				`"id":61,"type":26,"attach_type":24,"insns":212,"name":"hide","attach_to":"filldir64"}}`,
 		},
 		{
+			name: "account",
+			ev:   accountEvent(),
+			line: `{"v":7,"kind":"account",` + head + `"account":{` + who + `"comm":"useradd",` + where + `,` + closedStdio + `,` +
+				`"dir":1,"name":"passwd","how":"renamed","other":"passwd+","other_here":true,` +
+				`"file":{"dev":8,"ino":960,"owner":0,"mode":33188,"group":0},"links":1,"size":2048}}`,
+		},
+		{
 			name: "helpers",
 			ev:   helpersEvent("/sbin/modprobe", "\xff\xfe"),
 			line: `{"v":7,"kind":"helpers",` + head + `"helpers":{"paths":["/sbin/modprobe",{"b64":"//4="}]}}`,
@@ -1154,7 +1209,7 @@ func FuzzReader(f *testing.F) {
 	f.Add([]byte(strings.Replace(validLine, `"ls"`, `null`, 1)))
 	f.Add([]byte(strings.Replace(validLine, `05Z`, `05.123456789+05:30`, 1)))
 	f.Add([]byte("{}"))
-	for _, ev := range []domain.Event{credsEvent(), codeEvent(), helpersEvent("/sbin/modprobe", ""), refusedEvent(), moduleEvent(), memoryModuleEvent(), bpfEvent()} {
+	for _, ev := range []domain.Event{credsEvent(), codeEvent(), helpersEvent("/sbin/modprobe", ""), refusedEvent(), moduleEvent(), memoryModuleEvent(), bpfEvent(), accountEvent(), linkEvent()} {
 		var buf bytes.Buffer
 		if err := NewWriter(&buf).Emit(ev); err != nil {
 			f.Fatalf("Emit: %v", err)

@@ -60,6 +60,12 @@ const (
 	moduleKept            = 1 << 4
 	moduleSigChecked      = 1 << 5
 	moduleSigned          = 1 << 6
+	accountCreated        = 1 << 0
+	accountWriteOnly      = 1 << 1
+	accountOtherHere      = 1 << 2
+	accountNameTruncated  = 1 << 3
+	accountOtherTruncated = 1 << 4
+	accountMapped         = 1 << 5
 )
 
 // wireKinds maps the kinds of the wire format to the domain ones.
@@ -74,6 +80,7 @@ var wireKinds = map[shellwatchSwEventKind]domain.Kind{
 	shellwatchSwEventKindSW_EVENT_REFUSED:      domain.KindRefused,
 	shellwatchSwEventKindSW_EVENT_MODULE:       domain.KindModule,
 	shellwatchSwEventKindSW_EVENT_BPF:          domain.KindBPF,
+	shellwatchSwEventKindSW_EVENT_ACCOUNT:      domain.KindAccount,
 }
 
 // errShortRecord is returned for a record smaller than its kind requires.
@@ -151,6 +158,8 @@ func decode(raw []byte, clock bootClock) (domain.Event, error) {
 		return decodeModule(raw, clock)
 	case shellwatchSwEventKindSW_EVENT_BPF:
 		return decodeBPF(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_ACCOUNT:
+		return decodeAccount(raw, clock)
 	default:
 		return domain.Event{}, fmt.Errorf("unknown record kind %d", wire)
 	}
@@ -337,6 +346,36 @@ func decodeBPF(raw []byte, clock bootClock) (domain.Event, error) {
 		Insns:      rec.Insns,
 		Name:       cString(rec.Name[:]),
 		AttachTo:   cString(rec.AttachTo[:]),
+	}
+	return ev, nil
+}
+
+// decodeAccount parses the record of a change to a file of the directories
+// where the accounts are.
+func decodeAccount(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwAccountEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindAccount, rec.Hdr.TsNs)
+	ev.Account = &domain.AccountChange{
+		Process:        process(&rec.Task),
+		Dir:            domain.AccountDir(rec.Dir), //nolint:gosec // one of two small numbers
+		Name:           cString(rec.Name[:]),
+		NameTruncated:  rec.Flags&accountNameTruncated != 0,
+		How:            domain.AccountHow(rec.How), //nolint:gosec // one of seven small numbers
+		Created:        rec.Flags&accountCreated != 0,
+		WriteOnly:      rec.Flags&accountWriteOnly != 0,
+		Mapped:         rec.Flags&accountMapped != 0,
+		Other:          cString(rec.Other[:]),
+		OtherTruncated: rec.Flags&accountOtherTruncated != 0,
+		OtherHere:      rec.Flags&accountOtherHere != 0,
+		File:           domain.FileID{Dev: rec.File.Dev, Ino: rec.File.Ino},
+		Owner:          rec.Owner,
+		Group:          rec.Group,
+		Mode:           rec.Mode,
+		Links:          rec.Nlink,
+		Size:           rec.Size,
 	}
 	return ev, nil
 }

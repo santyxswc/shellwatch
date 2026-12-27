@@ -205,6 +205,20 @@ func kernelProgram() detect.Alert {
 	return a
 }
 
+// accountChange is a line that a shell adds to the file of the users, where
+// the file is.
+func accountChange() detect.Alert {
+	a := subject(detect.AccountChange)
+	a.Severity, a.Trigger = detect.SeverityMedium, domain.KindAccount
+	a.Filename, a.ExeName, a.Args = "/usr/bin/dash", "dash", []string{"sh", "-c", "echo 'lab::0:0::/:/bin/sh' >> /etc/passwd"}
+	a.Process.UID, a.Process.EUID = 0, 0
+	a.Account = &domain.AccountChange{
+		Dir: domain.DirEtc, Name: "passwd", How: domain.AccountOpened, WriteOnly: true,
+		File: domain.FileID{Dev: 8, Ino: 960}, Owner: 0, Group: 0, Mode: 0o100644, Links: 1, Size: 2048,
+	}
+	return a
+}
+
 // truncated is a shell of which neither the path nor the arguments fit.
 func truncated() detect.Alert {
 	a := directShell()
@@ -216,7 +230,7 @@ func truncated() detect.Alert {
 func everyRule() []detect.Alert {
 	return []detect.Alert{
 		directShell(), relayedShell(), unearnedPrivilege(), tamperedCredentials(), foreignCode(), untrustedProgram(),
-		unexpectedHelper(), namelessProgram(), foreignModule(), kernelProgram(), refusedShell(),
+		unexpectedHelper(), namelessProgram(), foreignModule(), kernelProgram(), accountChange(), refusedShell(),
 	}
 }
 

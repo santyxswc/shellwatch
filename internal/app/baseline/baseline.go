@@ -138,6 +138,14 @@ func (c *Collector) judge(a *detect.Alert, line []proctable.Entry) *Finding {
 		}
 		return refuse("it puts code into the kernel: an exception names the program that loads it, and is written by hand")
 	}
+	if a.Rule == detect.AccountChange {
+		// An administrator changes these files by hand, and so does an
+		// intruder. Which one this is, only a person can say.
+		if len(line) > 0 {
+			f.Executable, f.File = line[0].ExePath, line[0].Exe
+		}
+		return refuse("it changes the files of the accounts: an exception names the program that does it, and is written by hand")
+	}
 	if a.Rule != detect.DirectShell && a.Rule != detect.RelayedShell {
 		return refuse("no program of a system is known to need an exception for this rule")
 	}

@@ -199,6 +199,8 @@ type ownFields struct {
 	// BPF program that was loaded there.
 	Module     *alertline.Module     `json:"module,omitempty"`
 	BPFProgram *alertline.BPFProgram `json:"bpf_program,omitempty"`
+	// Account is the change to a file of the accounts.
+	Account *alertline.Account `json:"account,omitempty"`
 }
 
 type ancestor struct {
@@ -373,12 +375,18 @@ func (w *Writer) subject(a *detect.Alert) *process {
 
 // fileOf returns the file that an alert is about: the one with the code that
 // the process is going to run, the program that gave it its privileges, the
-// one that it was not let run, or the one that a module was read from.
+// one that it was not let run, the one that a module was read from, or the file
+// of the accounts that was changed.
 func fileOf(a *detect.Alert) *file {
 	switch {
 	case a.Module != nil && a.Module.FromFile:
 		m := a.Module
 		return &file{Path: alertline.Absolute(m.Path, m.PathTruncated), Inode: alertline.Inode(m.File), UID: alertline.ID(m.Owner), GID: alertline.ID(m.Group), Mode: alertline.Mode(m.Mode)}
+	case a.Account != nil:
+		// A symbolic link that is being made has no file yet: the numbers
+		// are zero.
+		c := a.Account
+		return &file{Path: alertline.AccountPath(c), Inode: alertline.Inode(c.File), UID: alertline.ID(c.Owner), GID: alertline.ID(c.Group), Mode: alertline.Mode(c.Mode)}
 	case a.Code != nil:
 		c := a.Code
 		return &file{Path: alertline.Absolute(c.Path, c.PathTruncated), Inode: alertline.Inode(c.File), UID: alertline.ID(c.Owner), GID: alertline.ID(c.Group), Mode: alertline.Mode(c.Mode)}
@@ -450,6 +458,7 @@ func (w *Writer) own(a *detect.Alert) ownFields {
 	out.Refused = alertline.RefusedOf(a)
 	out.AskedBy = alertline.AskedByOf(a)
 	out.Module, out.BPFProgram = alertline.ModuleOf(a), alertline.BPFProgramOf(a)
+	out.Account = alertline.AccountOf(a)
 	if a.Creds != nil {
 		out.Credentials = alertline.CredentialsOf(a.Creds)
 		if a.Creds.InExec && !a.Creds.ProgramUnknown {

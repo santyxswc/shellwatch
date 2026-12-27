@@ -160,7 +160,7 @@ jobs:
   kernel:
     name: Kernel (${{ matrix.kernel }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

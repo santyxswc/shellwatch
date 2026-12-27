@@ -4,7 +4,7 @@ What shellwatch protects, from whom, what it trusts to do it, and what an attack
 
 ## What it is for
 
-It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It also tells of one thing that is done to leave no trace: a program that runs from a file with no name in any directory. And of what an intruder who is root does to stay and to hide: code of their own put into the running kernel, as a module or as a BPF program. It watches and reports, and it is no replacement for updates. It stops one thing, and only when asked to with `run -block`: [the execution of a shell whose standard input and output are a connection](detections/R1-direct-shell.md#refusing-the-shell). Everything else it only tells about.
+It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It also tells of one thing that is done to leave no trace: a program that runs from a file with no name in any directory. And of what an intruder who is root does to stay and to hide: code of their own put into the running kernel, as a module or as a BPF program, and a change to the files that say who may log in and who may become root. It watches and reports, and it is no replacement for updates. It stops one thing, and only when asked to with `run -block`: [the execution of a shell whose standard input and output are a connection](detections/R1-direct-shell.md#refusing-the-shell). Everything else it only tells about.
 
 ## Who the attacker is
 
@@ -13,7 +13,7 @@ It tells somebody that a machine was broken into, at two moments that most intru
 | **Remote, with code execution in a service** | Run programs as the user of the service, in a container or out of it, and open connections | The main case. The shell is reported, with the program it came from and the other end of the connection. With `run -block` the most direct ones do not start, and the attacker still has the code execution they began with |
 | **Local, with no privileges** | Run anything as an ordinary user, choose every name, path and argument, make user namespaces, keep the machine busy | The escalation is reported. They cannot stop the sensor or read what it sees |
 | **Local, with a bug of the kernel** | Write to kernel memory for a moment | What they do to become root is reported, if it is one of the steps in [escalations.md](escalations.md) |
-| **Root, or anyone who can load BPF programs or modules** | Everything | **Out of reach.** They can stop the sensor, or make it lie. What was said before that is what remains, if it left the machine in time. The load of a module or of a BPF program is itself reported ([K1](detections/K1-foreign-module.md), [K2](detections/K2-kernel-program.md)): it is the last line to believe |
+| **Root, or anyone who can load BPF programs or modules** | Everything | **Out of reach.** They can stop the sensor, or make it lie. What was said before that is what remains, if it left the machine in time. The load of a module or of a BPF program is itself reported ([K1](detections/K1-foreign-module.md), [K2](detections/K2-kernel-program.md)): it is the last line to believe. So is a change to the files of the accounts ([A1](detections/A1-account-change.md)), when it is not made the way the tools of the system make it |
 
 ## What it trusts
 

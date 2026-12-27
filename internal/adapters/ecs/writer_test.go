@@ -645,3 +645,19 @@ func TestABPFProgramIsWrittenWithItsTypeAndWhatItIsFor(t *testing.T) {
 		"shellwatch.module":      "null",
 	})
 }
+
+func TestAChangeToTheAccountsIsWrittenWithTheFileAndHowItWasChanged(t *testing.T) {
+	expect(t, written(t, origin(), accountChange()), map[string]string{
+		"rule.id":                          `"A1"`,
+		"rule.name":                        `"account-change"`,
+		"threat.technique.id":              `["T1136","T1098","T1548"]`,
+		"threat.technique.subtechnique.id": `["T1136.001","T1548.003"]`,
+		"file.path":                        `"/etc/passwd"`,
+		"file.inode":                       `"960"`,
+		"file.uid":                         `"0"`,
+		"shellwatch.account":               `{"how":"opened","path":"/etc/passwd","write_only":true}`,
+		"shellwatch.module":                "null",
+	})
+	// An alert about something else says nothing of it.
+	expect(t, written(t, origin(), directShell()), map[string]string{"shellwatch.account": "null"})
+}

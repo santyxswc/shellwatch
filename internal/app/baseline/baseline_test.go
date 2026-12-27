@@ -163,3 +163,15 @@ func TestKernelCodeIsNotProposedAndIsListedUnderTheProgramThatLoads(t *testing.T
 		}
 	}
 }
+
+func TestAChangeToTheAccountsIsNotProposedAndIsListedUnderTheProgramThatMakesIt(t *testing.T) {
+	line := []proctable.Entry{program(9, "/usr/bin/ansible", "/system.slice/ansible.service")}
+	a := &detect.Alert{Rule: detect.AccountChange, ExePath: "/usr/bin/ansible"}
+	f := New(proctable.New(proctable.Options{})).judge(a, line)
+	if f.Refused == "" || f.Cgroup != "" || f.DescendsFrom != "" || f.Executable != "/usr/bin/ansible" || f.File != line[0].Exe {
+		t.Errorf("proposed %+v", f)
+	}
+	if f := New(proctable.New(proctable.Options{})).judge(a, nil); f.Refused == "" || f.Executable != "/usr/bin/ansible" {
+		t.Errorf("with a process that is not known: proposed %+v", f)
+	}
+}

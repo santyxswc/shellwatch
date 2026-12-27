@@ -29,9 +29,9 @@ exceptions:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
-| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), `P4`, the [untrusted program](#exceptions-for-an-untrusted-program), `X1`, the [nameless program](#exceptions-for-a-nameless-program), or `K1` and `K2`, the [foreign module and the kernel program](#exceptions-for-kernel-code). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
+| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), `P4`, the [untrusted program](#exceptions-for-an-untrusted-program), `X1`, the [nameless program](#exceptions-for-a-nameless-program), `K1` and `K2`, the [foreign module and the kernel program](#exceptions-for-kernel-code), or `A1`, the [account change](#exceptions-for-the-files-of-the-accounts). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
 | `reason` | yes | Why this is legitimate, in one line |
-| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege, for `P4` the one that gives root, for `X1` the one that asked for the execution, for `K1` and `K2` the one that loaded the module or the BPF program |
+| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege, for `P4` the one that gives root, for `X1` the one that asked for the execution, for `K1` and `K2` the one that loaded the module or the BPF program, for `A1` the one that changed the file |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
 | `cgroup` | one of the two | The control group it must be in: a path, or a path followed by `/*` for every group below it |
 
@@ -181,6 +181,28 @@ The ninth and the tenth detection raise their alerts about the process that put 
 - **The program must be one that root controls.** For `K2` a loader that somebody else can change is the `high` finding, and no exception applies to it.
 - **One exception is for one rule.** A tool that loads both a module and BPF programs needs two.
 - **`baseline` proposes none.** It lists the program that loaded and says that the exception is written by hand: a tool that watches the machine and an implant load the same things.
+
+## Exceptions for the files of the accounts
+
+The eleventh detection raises its alerts about the process that changed a file that says who may log in or who may become root. An exception names the program that process runs, by the identity of its file as everywhere else, and where it runs:
+
+```yaml
+  - id: sudoers-from-configuration-management
+    rule: A1
+    reason: the configuration management writes the rules of sudo for the administrators
+    executable: /usr/bin/visudo
+    cgroup: /system.slice/config-management.service
+  - id: users-of-the-image
+    rule: A1
+    reason: the provisioning script edits passwd at the first boot
+    executable: /usr/bin/sed
+    descends_from: /usr/bin/cloud-init
+```
+
+- **It covers every change that the program makes there**, to any file of the list and in any way. The sensor does not read what was written. An exception for `sed`, a shell or an interpreter covers whatever somebody tells them to write in that place, so name the service or the tool that runs them, and never a login shell above them.
+- **Most machines need none.** The tools of the system raise nothing, and `visudo` and a package raise `low`, which is counted after the third.
+- **The program must be one that root controls.** A program that somebody else can change is the `high` finding, and no exception applies to it.
+- **`baseline` proposes none.** It lists the program that made the change and says that the exception is written by hand: a tool that manages the accounts and an intruder change the same files.
 
 ## The unexpected helper takes none
 
