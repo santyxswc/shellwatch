@@ -8,5 +8,5 @@
 # expect: none
 # quiet: ordinary
 
-usermod -L -s /usr/bin/nologin alice
-grep -q "^alice:!" /etc/shadow && grep -q "^alice:.*nologin\$" /etc/passwd && echo changed
+usermod -L -s /bin/false alice
+grep -q "^alice:!" /etc/shadow && grep -q "^alice:.*/bin/false\$" /etc/passwd && echo changed
