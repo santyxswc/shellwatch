@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -162,10 +163,7 @@ func Open(opts Options) (*Source, error) {
 func (s *Source) start(opts Options) error {
 	// The programs of a tracepoint run in the order they are attached: the one
 	// that checks that an event was reported goes after those that report it.
-	hooks := []struct {
-		name string
-		prog *ebpf.Program
-	}{
+	hooks := []hook{
 		{"cgroup_mkdir", s.objs.SwCgroupMkdir},
 		{"cgroup_rmdir", s.objs.SwCgroupRmdir},
 		{"sched_process_fork", s.objs.SwFork},
@@ -210,12 +208,10 @@ func (s *Source) start(opts Options) error {
 		{"vfs_truncate", s.objs.SwAccountTruncate},
 		{"vfs_truncate", s.objs.SwAccountTruncateSpare},
 	}
-	for _, h := range hooks {
-		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})
-		if err != nil {
-			return wrapLoadError("attach to "+h.name, attachFloor.explain(err))
-		}
-		s.links = append(s.links, l)
+	links, err := attach(hooks)
+	s.links = append(s.links, links...)
+	if err != nil {
+		return err
 	}
 
 	// What refuses goes last: by then everything that reports is in place.
@@ -228,7 +224,6 @@ func (s *Source) start(opts Options) error {
 		}
 	}
 
-	var err error
 	s.holders, err = link.AttachIter(link.IterOptions{Program: s.objs.SwHolders})
 	if err != nil {
 		return wrapLoadError("attach the file iterator", err)
@@ -238,13 +233,19 @@ func (s *Source) start(opts Options) error {
 		return fmt.Errorf("open the event ring: %w", err)
 	}
 
+	return s.describe(opts.CgroupRoot)
+}
+
+// describe queues the events that say what is there now: what the kernel lets
+// the programs do, the control groups of the hierarchy mounted at root, or of
+// the one this process sees when root is empty, and the processes.
+func (s *Source) describe(root string) error {
 	helpers, err := s.helpersEvent()
 	if err != nil {
 		return err
 	}
 	s.startup = append(s.startup, helpers)
 
-	root := opts.CgroupRoot
 	if root == "" {
 		root = mountedCgroupRoot()
 	}
@@ -261,6 +262,78 @@ func (s *Source) start(opts Options) error {
 	}
 	s.startup = append(s.startup, processes...)
 	return nil
+}
+
+// hook is one program and the name of what it is attached to: a tracepoint or
+// a function of the kernel.
+type hook struct {
+	name string
+	prog *ebpf.Program
+}
+
+// attach puts every program on its hook. It returns the links in the order of
+// the list, and with a failure the ones that were made, for the caller to
+// close, and the error of the first hook of the list that failed.
+func attach(hooks []hook) ([]link.Link, error) {
+	return each(hooks, func(h hook) (link.Link, error) {
+		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})
+		if err != nil {
+			return nil, wrapLoadError("attach to "+h.name, attachFloor.explain(err))
+		}
+		return l, nil
+	})
+}
+
+// each calls put for every hook and returns what it gave, in the order of the
+// list. When put fails, the hooks of that name that come after are left out,
+// and the error returned is that of the first hook of the list that failed.
+//
+// The programs of one hook are put one after another, in the order of the
+// list. Different hooks are put at the same time. Some kernels, 6.6 among
+// those of the test matrix, make the first program that is attached to a
+// function wait about a tenth of a second, until every task has left the code
+// that is replaced, and with fourteen functions one after another that was
+// most of the two seconds the sensor took to start there. The waits of
+// different functions overlap.
+func each[T any](hooks []hook, put func(hook) (T, error)) ([]T, error) {
+	got := make([]T, len(hooks))
+	done := make([]bool, len(hooks))
+	errs := make([]error, len(hooks))
+	// The places in the list of the programs of each hook, by its name.
+	var names []string
+	byName := make(map[string][]int)
+	for i, h := range hooks {
+		if _, known := byName[h.name]; !known {
+			names = append(names, h.name)
+		}
+		byName[h.name] = append(byName[h.name], i)
+	}
+
+	var wg sync.WaitGroup
+	for _, name := range names {
+		wg.Go(func() {
+			for _, i := range byName[name] {
+				if got[i], errs[i] = put(hooks[i]); errs[i] != nil {
+					return
+				}
+				done[i] = true
+			}
+		})
+	}
+	wg.Wait()
+
+	made := make([]T, 0, len(hooks))
+	for i := range got {
+		if done[i] {
+			made = append(made, got[i])
+		}
+	}
+	for _, err := range errs {
+		if err != nil {
+			return made, err
+		}
+	}
+	return made, nil
 }
 
 // mountedCgroupRoot returns where this process sees the unified control group

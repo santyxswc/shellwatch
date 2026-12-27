@@ -288,7 +288,7 @@ $ make generate              # rebuild the kernel object after touching bpf/
 $ make lint
 ```
 
-`make test-vm` uses [vimto](https://github.com/go-vimto/vimto) and QEMU to boot the requested kernel over the host file system; with KVM a run takes a few seconds. `make generate` and the C formatting check run inside the builder image in `build/`, so they need Docker and nothing else. See [CONTRIBUTING.md](CONTRIBUTING.md).
+`make test-vm` uses [vimto](https://github.com/go-vimto/vimto) and QEMU to boot the requested kernel over the host file system; with KVM a run takes a few minutes. `make generate` and the C formatting check run inside the builder image in `build/`, so they need Docker and nothing else. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Responsible use
 

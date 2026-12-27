@@ -108,7 +108,7 @@ The last three were written for this corpus to get past the second detection, an
 
 ## What was measured
 
-The 58 techniques: 52 expect an alert, 42 from the first detection, 9 from the second and 1 from the eighth, and 6 expect nothing. Two of the 42 expect one from the eighth as well, in the same incident. An alert counts when it has the expected severity and comes from the expected detection.
+The 58 techniques: 53 expect an alert, 42 from the first detection, 10 from the second and 1 from the eighth, and 5 expect nothing. Two of the 42 expect one from the eighth as well, in the same incident. An alert counts when it has the expected severity and comes from the expected detection.
 
 These are the results of the Lab workflow on 23 December 2026, for the 56 techniques there were that day. `python-unlinked-shell` and `memfd-implant` came later, with the eighth detection:
 

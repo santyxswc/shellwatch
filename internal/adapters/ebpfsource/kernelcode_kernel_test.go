@@ -434,7 +434,7 @@ func TestAModuleThatTheKernelRefusesIsNotReported(t *testing.T) {
 func TestTheSameModuleLoadedAgainIsReportedAgain(t *testing.T) {
 	requireModules(t)
 	file := built(t, rootDir(t), false)
-	r := record(t, Options{})
+	r := recordAlone(t)
 	// One process loads and unloads it three times: the kernel may well put
 	// it in the same place every time.
 	script := fmt.Sprintf("for i in 1 2 3; do insmod %s && rmmod %s || exit 1; done", file, testModule)
@@ -539,7 +539,7 @@ func TestAskingForAProgramThatIsThereIsNotALoad(t *testing.T) {
 
 func TestTheProgramsOfTheSensorItselfAreNotReported(t *testing.T) {
 	requireKernel(t)
-	r := record(t, Options{})
+	r := recordAlone(t)
 
 	// A second sensor in this same process, which loads every program again,
 	// and one that refuses, where the kernel can.

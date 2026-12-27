@@ -229,7 +229,7 @@ func TestWhatAHelperExecutesIsNotTheChoiceOfTheKernel(t *testing.T) {
 
 func TestWhatTheKernelWouldStartIsTheFirstThingReported(t *testing.T) {
 	requireKernel(t)
-	r := record(t, Options{})
+	r := recordAlone(t)
 	ev := r.wait("list of helpers", func(ev domain.Event) bool { return ev.Kind == domain.KindHelpers })
 	want, err := os.ReadFile(modprobePath)
 	if err != nil {

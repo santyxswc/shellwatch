@@ -90,6 +90,47 @@ func asRoot(t *testing.T, script string, args ...string) (pid int, printed strin
 	return cmd.Process.Pid, strings.TrimSpace(string(out))
 }
 
+// memoryOfGuest says how much memory the machine has free, in pieces of which
+// sizes, and what its kernel wrote about memory that it could not give. A
+// script that fails with "Cannot allocate memory" in a virtual machine has its
+// reason there, and nowhere else once the machine is gone.
+func memoryOfGuest() string {
+	var said strings.Builder
+	if info, err := os.ReadFile("/proc/meminfo"); err == nil {
+		for line := range strings.Lines(string(info)) {
+			if strings.HasPrefix(line, "MemFree:") || strings.HasPrefix(line, "MemAvailable:") || strings.HasPrefix(line, "Shmem:") {
+				said.WriteString(strings.Join(strings.Fields(line), " ") + "; ")
+			}
+		}
+	}
+	// One column for each size of a free piece, from one page up, each twice
+	// the one before.
+	if pieces, err := os.ReadFile("/proc/buddyinfo"); err == nil {
+		said.WriteString("\nfree pieces by size:\n" + string(pieces))
+	}
+	// The log of the kernel, as far as it goes: a read never waits for more.
+	log, err := unix.Open("/dev/kmsg", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return said.String()
+	}
+	defer unix.Close(log) //nolint:errcheck // read-only
+	record := make([]byte, 8192)
+	for {
+		n, err := unix.Read(log, record)
+		if errors.Is(err, unix.EPIPE) || errors.Is(err, unix.EINTR) {
+			// A record that was written over while it was read: the next one.
+			continue
+		}
+		if err != nil || n <= 0 {
+			break
+		}
+		if line := string(record[:n]); strings.Contains(line, "allocation failure") || strings.Contains(line, "Out of memory") {
+			said.WriteString("kernel: " + strings.TrimSpace(line) + "\n")
+		}
+	}
+	return said.String()
+}
+
 func TestLoads(t *testing.T) {
 	requireKernel(t)
 	list, err := Loads()
@@ -121,7 +162,7 @@ func TestLoads(t *testing.T) {
 			pid, printed := asRoot(t, filepath.Join(l.dir, load.Name+".sh"), file, tree)
 			l.settle(t)
 			if printed != "loaded" {
-				t.Fatalf("the load did not work: it printed %q", printed)
+				t.Fatalf("the load did not work: it printed %q\n%s", printed, memoryOfGuest())
 			}
 
 			measured, why := "none", ""

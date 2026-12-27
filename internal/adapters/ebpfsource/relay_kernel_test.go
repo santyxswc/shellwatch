@@ -276,7 +276,7 @@ func TestShellAlreadyRelayedWhenTheSensorStartsIsFound(t *testing.T) {
 	_, outW := pipe(t)
 	pid := shell(t, inR, outW)
 
-	w := watch(t)
+	w := watchAlone(t)
 	w.until("snapshot of the shell", func(ev domain.Event) bool {
 		return ev.Kind == domain.KindSnapshot && ev.Snapshot.Key.PID == pidOf(pid)
 	})

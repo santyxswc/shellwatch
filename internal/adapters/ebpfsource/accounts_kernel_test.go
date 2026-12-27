@@ -969,7 +969,7 @@ func TestASensorThatRefusesLetsTheAccountsBeChanged(t *testing.T) {
 
 func TestTheRealEtcIsWatchedWhenNoTreeIsGiven(t *testing.T) {
 	requireKernel(t)
-	r := record(t, Options{})
+	r := recordAlone(t)
 	// Nothing is changed: the address of the root directory is read back, and
 	// it must be there for the first process of the machine.
 	var root uint64
