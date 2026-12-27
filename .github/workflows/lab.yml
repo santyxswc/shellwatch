@@ -97,7 +97,9 @@ jobs:
   # virtual machines of arm64, so the escalations, which need one, do not run.
   host-arm64:
     name: Corpus (runner, arm64)
-    runs-on: ubuntu-24.04-arm
+    # The same release of the system as the corpus on x86-64: the scenarios
+    # name the programs that its OpenSSH is made of.
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
