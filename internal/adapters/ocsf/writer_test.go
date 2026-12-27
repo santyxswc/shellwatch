@@ -464,6 +464,8 @@ func TestEveryTechniqueOfEveryRuleHasItsNameAndItsTactic(t *testing.T) {
 			`{"tactic":{"name":"Privilege Escalation","uid":"TA0004"},"technique":{"name":"Exploitation for Privilege Escalation","uid":"T1068"}}]`,
 		detect.UnexpectedHelper: `[{"tactic":{"name":"Privilege Escalation","uid":"TA0004"},"technique":{"name":"Exploitation for Privilege Escalation","uid":"T1068"}},` +
 			`{"tactic":{"name":"Privilege Escalation","uid":"TA0004"},"technique":{"name":"Escape to Host","uid":"T1611"}}]`,
+		detect.NamelessProgram: `[{"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Reflective Code Loading","uid":"T1620"}},` +
+			`{"sub_technique":{"name":"File Deletion","uid":"T1070.004"},"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Indicator Removal","uid":"T1070"}}]`,
 	}
 	for _, a := range everyRule() {
 		for _, id := range a.Rule.Info().Techniques {
@@ -477,6 +479,16 @@ func TestEveryTechniqueOfEveryRuleHasItsNameAndItsTactic(t *testing.T) {
 	if len(want) != len(everyRule()) {
 		t.Errorf("%d rules are checked and there are %d", len(want), len(everyRule()))
 	}
+}
+
+func TestAProgramWithNoNameIsWrittenWithTheProgramThatAsked(t *testing.T) {
+	expect(t, written(t, origin(), namelessProgram()), map[string]string{
+		"finding_info.analytic.uid": `"X1"`,
+		"unmapped.image":            `"memfd:kworker"`,
+		"unmapped.asked_by":         `{"executable":"/usr/bin/python3","inode":"700","layer_inode":"710","name":"python3.14"}`,
+	})
+	// A finding about something else says nothing of it.
+	expect(t, written(t, origin(), directShell()), map[string]string{"unmapped.asked_by": "null"})
 }
 
 func TestATechniqueThatTheTableDoesNotHaveIsWrittenWithItsID(t *testing.T) {

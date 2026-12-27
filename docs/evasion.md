@@ -1,6 +1,6 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, with [what refusing it stops](#refusing-the-shell), and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, and last the [unexpected helper](#the-unexpected-helper) that the kernel starts. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, with [what refusing it stops](#refusing-the-shell), and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, the [unexpected helper](#the-unexpected-helper) that the kernel starts, and last the [nameless program](#the-nameless-program), whose file is in no directory. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
 
 ## The direct shell
 
@@ -248,7 +248,38 @@ The seventh detection compares each program that the kernel starts by itself wit
 | Leaves the program as it was and changes the words after it: `modprobe` can be told to load a module from any directory | **No alert.** Only the path is compared | not measured |
 | Has a helper of the system do it, with a configuration that it changed | **No alert.** What a helper executes is its own choice | `TestWhatAHelperExecutesIsNotTheChoiceOfTheKernel` |
 
+## The nameless program
+
+The eighth detection reads one thing when a program is executed: how many names its file has, in any directory ([ADR 0026](adr/0026-a-program-that-runs-is-a-file-with-a-name.md)). The path that was asked for, the name of the process and the place of the file are not what decides.
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Puts a program in an anonymous file of `memfd_create` and executes it through `/proc/self/fd` | Alert, `high` | [`memfd-implant`](../test/corpus/shells/memfd-implant.sh), [`python-memfd`](../test/corpus/shells/python-memfd.sh) |
+| Executes that file by its descriptor with `execveat` and an empty path, so that no path is ever written | Alert, `high`. No path is read | `TestAProgramWithNoNameIsFoundWhenItIsExecuted`, `memory-empty` |
+| Gives the anonymous file an empty name, or one that looks like something else, and forges the arguments | Alert, `high`. The name of an anonymous file is a label, and it is shown and not trusted | [`memfd-implant`](../test/corpus/shells/memfd-implant.sh) |
+| Writes the program to a file, opens it, removes it and executes it by the descriptor | Alert, `medium` | [`python-unlinked-shell`](../test/corpus/shells/python-unlinked-shell.sh), `TestAProgramWithNoNameIsFoundWhenItIsExecuted`, `removed` and `removed-path` |
+| Creates the file with `O_TMPFILE`, which never gives it a name | Alert, `medium` | the same test, `unnamed` |
+| Starts the program and removes its file at once | Alert, `medium`, some of the time: in 4 to 20 of 20 tries, by kernel and by run. The names are counted when the execution ends, a little after the kernel tells whoever asked that it has begun | `TestAFileRemovedWhileItIsBeingExecutedIsSeenWithANameOrAsRemoved` |
+| Does any of it for a shell on a connection | One incident with both alerts, not two | [`python-memfd`](../test/corpus/shells/python-memfd.sh), `TestAProgramWithNoNameOnAConnectionIsOneIncident` |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Keeps the script in memory and hands it to an interpreter: a file of `memfd_create` that starts with `#!`, or a script on the standard input of `python3` or `sh` | **No alert.** What is executed is the interpreter, and it has a name. What an interpreter reads is not seen | `TestWhatRunsFromMemoryWithoutBeingExecutedRaisesNothing`, `script` |
+| Executes the dynamic loader, which has a name, and tells it to load the program from the anonymous file | **No alert.** Only the file that `execve` is given is asked about | the same test, `loader` |
+| Executes nothing: a process that already runs maps the anonymous file as code and jumps to it | **No alert.** Nothing is read when a file is mapped | the same test, `mapped` |
+| Waits until the program runs and removes the file then | **No alert.** The names are counted once, when the execution ends | `TestAProgramWithNoNameIsFoundWhenItIsExecuted`, `then-removed` |
+| Leaves the file in a directory that lives in memory, such as `/dev/shm` or `/tmp`, with its name | **No alert.** The file has a name, and somebody could go and look at it. [ADR 0026](adr/0026-a-program-that-runs-is-a-file-with-a-name.md) says why the place alone is not reported | `TestAProgramInADirectoryOfEverybodyRaisesNothing` |
+| Gives the file a second name somewhere before removing the first | **No alert.** It still has a name | `TestAProgramWithNoNameIsFoundWhenItIsExecuted`, `other-name` |
+| Makes the program as long as the one that asks for it, when that one is a program of root | Alert, and only `low`: it passes for a program that runs a copy of itself. From a program that is not of root it stays `high` | `TestACopyOfTheProgramThatAskedIsLow` |
+| Was already running from a file with no name when the sensor started | **No alert.** What is read at start does not say how many names the file has | not measured |
+
 ## Not an evasion, but worth knowing
+
+- **A program whose file is removed the instant it starts is reported, and one whose file is removed a moment later is not.** An installer that unpacks a helper, starts it and deletes it gets a `medium` alert from the eighth detection, or none, depending on which of the two came first. Both answers are true of the instant the kernel was asked.
 
 - **A crash handler that is installed while the sensor runs is an unexpected one.** The settings are read once. Start the sensor again after changing `core_pattern` or `modprobe`, or the next crash raises an alert.
 

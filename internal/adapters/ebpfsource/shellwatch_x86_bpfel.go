@@ -96,6 +96,10 @@ type shellwatchSwExecEvent struct {
 	Task     shellwatchSwTask
 	Flags    uint32
 	ArgsLen  uint32
+	ExeFs    uint32
+	DirOwner uint32
+	DirMode  uint32
+	Pad      uint32
 	Filename [256]int8
 	ExeName  [64]int8
 	Args     [512]int8

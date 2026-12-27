@@ -61,6 +61,13 @@ func alike(a *Alert, f finding, line []proctable.Entry) (likeness, bool) {
 		a.ArgsTruncated || a.FilenameTruncated || parent.ArgsTruncated {
 		return likeness{}, false
 	}
+	// A copy that a program runs of itself is another file every time. What is
+	// the same is the program that asked for it, which the copy has the size
+	// of. Any other file with no name stays the file it is.
+	file := a.Process.Exe
+	if f.rule == NamelessProgram && f.severity == SeverityLow && f.asker != nil {
+		file = f.asker.Exe
+	}
 	relays := make([]string, len(a.Relays))
 	for i := range a.Relays {
 		relays[i] = a.Relays[i].Comm + "\x00" + a.Relays[i].ExePath + "\x00" + a.Relays[i].Socket.Remote.String()
@@ -71,7 +78,7 @@ func alike(a *Alert, f finding, line []proctable.Entry) (likeness, bool) {
 	}
 	return sha256.Sum256(fmt.Appendf(nil, "%q", []any{
 		string(f.rule), a.Rules, f.severity.String(), a.Severity.String(), a.Change.String(), a.Trigger.String(), a.Reasons,
-		fmt.Sprint(a.Process.Exe), a.Process.Comm, a.Filename, a.Args, fmt.Sprint(a.Process.UID, a.Process.EUID),
+		fmt.Sprint(file), a.Process.Comm, a.Filename, a.Args, fmt.Sprint(a.Process.UID, a.Process.EUID),
 		above, parent.Args,
 		a.Cgroup, a.Peer.String(), relays,
 	})), true

@@ -110,12 +110,29 @@ type Entry struct {
 	ContainerID string
 	// Pod is the pod of Kubernetes that the group belongs to, when it is one.
 	Pod Pod
+	// Before is the image that the process ran until its latest exec: the
+	// program that asked for the one it runs now. It is zero when the process
+	// was not seen to run anything before.
+	Before Image
 	// Exited is set once the process is known to be over. Such an entry is
 	// kept only while a held process was created by it.
 	Exited bool
 	// ExitCode is the wait status of an exited process. It is zero when the
 	// exit was never seen and was inferred from the reuse of the pid.
 	ExitCode uint32
+}
+
+// Image is a file that a process ran: its identity, who controls it, and what
+// it is called. The names are chosen by the watched system and are for display
+// only.
+type Image struct {
+	Exe      domain.FileID
+	ExeLayer domain.FileID
+	ExeSize  uint64
+	ExeOwner uint32
+	ExeMode  uint32
+	ExeName  string
+	ExePath  string
 }
 
 // Stats counts what happened to the table that its entries do not show, so
@@ -147,6 +164,11 @@ type node struct {
 	args     []string
 	exeName  string
 	exePath  string
+	// before is the image that the process ran until its latest exec.
+	// execSeen says that one was seen, and execAt when it was.
+	before   Image
+	execSeen bool
+	execAt   uint64
 	// filenameCut and argsCut are set when those did not fit in the record.
 	filenameCut bool
 	argsCut     bool
@@ -216,7 +238,7 @@ func (t *Table) Apply(ev domain.Event) {
 	case ev.Kind == domain.KindFork && ev.Fork != nil && !ev.Fork.Key.IsZero():
 		t.fork(ev.Fork)
 	case ev.Kind == domain.KindExec && ev.Exec != nil && !ev.Exec.Key.IsZero():
-		t.exec(ev.Exec)
+		t.exec(ev.Exec, ev.BootNs)
 	case ev.Kind == domain.KindExit && ev.Exit != nil && !ev.Exit.Proc.IsZero():
 		t.exit(ev.Exit)
 	case ev.Kind == domain.KindSnapshot && ev.Snapshot != nil && !ev.Snapshot.Key.IsZero():
@@ -314,6 +336,7 @@ func (t *Table) entry(n *node) Entry {
 
 		ExeName:     n.exeName,
 		ExePath:     n.exePath,
+		Before:      n.before,
 		Cgroup:      cgroup,
 		ContainerID: container,
 		Pod:         pod,
@@ -352,7 +375,11 @@ func (t *Table) snapshot(s *domain.Snapshot) {
 	t.insert(&node{proc: s.Process, origin: OriginSnapshot, exePath: s.ExePath, args: slices.Clone(s.Args), argsCut: s.ArgsTruncated})
 }
 
-func (t *Table) exec(e *domain.Exec) {
+// exec notes the program that a process runs from now on. at is when the
+// kernel said so. An event that is applied a second time changes nothing, and
+// the time is how the second one is told: the image that the process ran before
+// must stay the one from before the first.
+func (t *Table) exec(e *domain.Exec, at uint64) {
 	n := t.nodes[e.Key]
 	if n != nil {
 		if other := t.live[e.Key.PID]; other != nil && other.proc.Key.StartNs < e.Key.StartNs {
@@ -374,7 +401,7 @@ func (t *Table) exec(e *domain.Exec) {
 	if n == nil {
 		t.insert(&node{
 			proc: e.Process, origin: OriginExec, filename: e.Filename, args: args, exeName: e.ExeName, exePath: exePath,
-			filenameCut: e.FilenameTruncated, argsCut: e.ArgsTruncated,
+			filenameCut: e.FilenameTruncated, argsCut: e.ArgsTruncated, execSeen: true, execAt: at,
 		})
 		return
 	}
@@ -383,6 +410,13 @@ func (t *Table) exec(e *domain.Exec) {
 		t.groups.join(e.CgroupID)
 	}
 	creator := n.proc.Parent
+	if !n.execSeen || n.execAt != at {
+		n.before = Image{
+			Exe: n.proc.Exe, ExeLayer: n.proc.ExeLayer, ExeSize: n.proc.ExeSize, ExeOwner: n.proc.ExeOwner, ExeMode: n.proc.ExeMode,
+			ExeName: n.exeName, ExePath: n.exePath,
+		}
+		n.execSeen, n.execAt = true, at
+	}
 	n.proc = e.Process
 	n.proc.Parent = creator
 	n.filename, n.args, n.exeName, n.exePath = e.Filename, args, e.ExeName, exePath

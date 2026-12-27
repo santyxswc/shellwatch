@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -59,6 +60,9 @@ type finding struct {
 	// refused says that the finding is about an execution that the kernel
 	// side did not let happen.
 	refused bool
+	// asker is the program that asked for the execution, for a rule that is
+	// about the file that was executed.
+	asker *proctable.Image
 }
 
 // directShell checks R1 on the descriptors a process had at the instant of an

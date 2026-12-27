@@ -28,6 +28,7 @@ type named struct {
 var (
 	execution           = named{UID: "TA0002", Name: "Execution"}
 	privilegeEscalation = named{UID: "TA0004", Name: "Privilege Escalation"}
+	stealth             = named{UID: "TA0005", Name: "Stealth"}
 )
 
 // techniques are the names of the techniques that a rule can have, and of the
@@ -41,10 +42,13 @@ var techniques = map[string]struct {
 	"T1059":     {name: "Command and Scripting Interpreter", tactic: &execution},
 	"T1059.004": {name: "Unix Shell", tactic: &execution},
 	"T1068":     {name: "Exploitation for Privilege Escalation", tactic: &privilegeEscalation},
+	"T1070":     {name: "Indicator Removal", tactic: &stealth},
+	"T1070.004": {name: "File Deletion", tactic: &stealth},
 	"T1548":     {name: "Abuse Elevation Control Mechanism", tactic: &privilegeEscalation},
 	"T1548.001": {name: "Setuid and Setgid", tactic: &privilegeEscalation},
 	"T1574":     {name: "Hijack Execution Flow", tactic: &privilegeEscalation},
 	"T1611":     {name: "Escape to Host", tactic: &privilegeEscalation},
+	"T1620":     {name: "Reflective Code Loading", tactic: &stealth},
 }
 
 // attacksOf returns the techniques of a rule. One that is not in the table is

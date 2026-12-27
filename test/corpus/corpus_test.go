@@ -80,6 +80,26 @@ func TestEveryFieldOfAHeaderIsReadAsWritten(t *testing.T) {
 	}
 }
 
+func TestATechniqueCanNameTheNamelessProgramAloneOrWithAnotherDetection(t *testing.T) {
+	tests := []struct {
+		name, verdict, rule, also string
+	}{
+		{"alone", "# expect: alert\n# rule: X1\n# severity: high\n", RuleNameless, ""},
+		{"after the first detection", "# expect: alert\n# rule: R1\n# severity: high\n# also: X1\n", RuleDirect, RuleNameless},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parse(sampleFile, []byte(sample(tt.verdict)))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if !got.Alert || got.Rule != tt.rule || got.Also != tt.also || got.Expected() != "alert, high" {
+				t.Errorf("alert %v by %q and %q, expected %q", got.Alert, got.Rule, got.Also, got.Expected())
+			}
+		})
+	}
+}
+
 func TestATechniqueThatExpectsNothingKeepsItsGap(t *testing.T) {
 	for _, gap := range []string{GapMoments, GapImplant, GapName, GapArguments, GapChain} {
 		t.Run(gap, func(t *testing.T) {
@@ -168,6 +188,10 @@ func TestAHeaderThatIsWrongIsRefused(t *testing.T) {
 			`no severity "urgent"`},
 		{"an alert with no rule", "# expect: alert\n# severity: high\n", "", "", `the rule is ""`},
 		{"an alert with an unknown rule", "# expect: alert\n# rule: R9\n# severity: high\n", "", "", `the rule is "R9"`},
+		{"an alert that also names the same rule", alertVerdict + "# also: R1\n", "", "", `also is "R1"`},
+		{"an alert that also names an unknown rule", alertVerdict + "# also: X9\n", "", "", `also is "X9"`},
+		{"nothing expected with a second rule", noneVerdict + "# also: X1\n", "", "",
+			"nothing is expected and a severity or a rule is given"},
 		{"an alert with a gap", alertVerdict + "# gap: moments\n", "", "", "an alert is expected and a gap is given"},
 		{"nothing expected and no gap", "# expect: none\n", "", "", `the gap is ""`},
 		{"nothing expected and an unknown gap", "# expect: none\n# gap: R3\n", "", "", `the gap is "R3"`},
@@ -321,13 +345,18 @@ func TestTheTableHasARowForEachTechniqueInWords(t *testing.T) {
 		{Name: "three", Brief: "Third.", Source: "a book", Mode: ReverseUDP, Alert: true, Rule: RuleRelayed, Severity: "high"},
 		{Name: "four", Brief: "Fourth.", Source: "a talk", Mode: BindTCP, Gap: GapMoments},
 		{Name: "five", Brief: "Fifth.", Source: "a tool", Mode: ReverseTCP, Gap: GapImplant},
+		{
+			Name: "six", Brief: "Sixth.", Source: "a page", Mode: ReverseTCP, Alert: true, Rule: RuleDirect, Also: RuleNameless,
+			Severity: "high",
+		},
 	}
 	want := tableHeader +
 		"| [`one`](../test/corpus/shells/one.sh) | First. | here | connecting out, TCP | alert, critical, by R1 |\n" +
 		"| [`two`](../test/corpus/shells/two.sh) | Second. | there | connecting out, TCP over IPv6 | alert, low, by R1 |\n" +
 		"| [`three`](../test/corpus/shells/three.sh) | Third. | a book | sending out, UDP | alert, high, by R2 |\n" +
 		"| [`four`](../test/corpus/shells/four.sh) | Fourth. | a talk | listening, TCP | none (nothing is started) |\n" +
-		"| [`five`](../test/corpus/shells/five.sh) | Fifth. | a tool | connecting out, TCP | none (no shell) |\n"
+		"| [`five`](../test/corpus/shells/five.sh) | Fifth. | a tool | connecting out, TCP | none (no shell) |\n" +
+		"| [`six`](../test/corpus/shells/six.sh) | Sixth. | a page | connecting out, TCP | alert, high, by R1 and X1 |\n"
 
 	if got := Table(list); got != want {
 		t.Errorf("Table =\n%s\nwant\n%s", got, want)

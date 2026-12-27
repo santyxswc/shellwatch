@@ -39,7 +39,7 @@ func scenario(exception string) string {
 
 func TestEveryFieldOfAScenarioIsReadAsWrittenInTheOrderOfTheNames(t *testing.T) {
 	plain := replaced(t, scenario(""), scenarioFile, "alpha.sh")
-	excepted := replaced(t, scenario("# excepted:  a   b \n# relays:  d \n# below: c\n"), scenarioFile, "zeta.sh")
+	excepted := replaced(t, scenario("# excepted:  a   b \n# relays:  d \n# copies:  e \n# below: c\n"), scenarioFile, "zeta.sh")
 	fsys := fstest.MapFS{
 		"benign/zeta.sh":  {Data: []byte(excepted)},
 		"benign/alpha.sh": {Data: []byte(plain)},
@@ -57,6 +57,7 @@ func TestEveryFieldOfAScenarioIsReadAsWrittenInTheOrderOfTheNames(t *testing.T) 
 			Needs:    []string{"ssh", "sshd"},
 			Excepted: []string{},
 			Relays:   []string{},
+			Copies:   []string{},
 		},
 		{
 			Name:     "zeta",
@@ -65,6 +66,7 @@ func TestEveryFieldOfAScenarioIsReadAsWrittenInTheOrderOfTheNames(t *testing.T) 
 			Needs:    []string{"ssh", "sshd"},
 			Excepted: []string{"a", "b"},
 			Relays:   []string{"d"},
+			Copies:   []string{"e"},
 			Below:    "c",
 		},
 	}
@@ -88,9 +90,11 @@ func TestAScenarioHeaderThatIsWrongIsRefused(t *testing.T) {
 		{"a brief with no full stop", "is run.", "is run", "@brief must be a sentence"},
 		{"a brief with a vertical bar", "is run.", "is | run.", "must not contain a vertical bar"},
 		{"no needs", "# needs:  ssh   sshd \n", "", "needs is empty"},
-		{"excepted without below", "# below: c\n", "", "excepted or relays is given and below is not"},
-		{"relays without below", exception, "# relays: d\n", "excepted or relays is given and below is not"},
-		{"below without excepted or relays", "# excepted: a b\n", "", "below is given and neither excepted nor relays is"},
+		{"excepted without below", "# below: c\n", "", "excepted, relays or copies is given and below is not"},
+		{"relays without below", exception, "# relays: d\n", "excepted, relays or copies is given and below is not"},
+		{"copies without below", exception, "# copies: d\n", "excepted, relays or copies is given and below is not"},
+		{"below with nothing declared", "# excepted: a b\n", "", "below is given and none of excepted, relays and copies is"},
+		{"a copy that is a path", "# below: c", "# copies: /usr/bin/d\n# below: c", `"/usr/bin/d" is not the name of a program`},
 		{"a relay that is a path", "# below: c", "# relays: /usr/lib/d\n# below: c", `"/usr/lib/d" is not the name of a program`},
 		{"below with two programs", "# below: c", "# below: c d", "below names more than one program"},
 		{"below that is a path", "# below: c", "# below: /usr/sbin/c", `"/usr/sbin/c" is not the name of a program`},
@@ -138,8 +142,8 @@ func TestOnlyTheScriptsOfTheScenarioDirectoryAreLoaded(t *testing.T) {
 }
 
 // scenarioTableHeader is the two rows every table of scenarios starts with.
-const scenarioTableHeader = "| Scenario | What it does | Handed a connection by design | Drives a shell by design |\n" +
-	"| --- | --- | --- | --- |\n"
+const scenarioTableHeader = "| Scenario | What it does | Handed a connection by design | Drives a shell by design | Runs a copy of itself by design |\n" +
+	"| --- | --- | --- | --- | --- |\n"
 
 func TestTheTableOfNoScenariosIsOnlyItsHeader(t *testing.T) {
 	if got := ScenarioTable(nil); got != scenarioTableHeader {
@@ -153,12 +157,14 @@ func TestTheTableHasARowForEachScenarioWithWhatIsHandedAConnection(t *testing.T)
 		{Name: "two", Brief: "Second.", Excepted: []string{"a"}, Below: "c"},
 		{Name: "three", Brief: "Third.", Excepted: []string{"a", "b"}, Relays: []string{"b"}, Below: "c"},
 		{Name: "four", Brief: "Fourth.", Relays: []string{"d", "e"}, Below: "f"},
+		{Name: "five", Brief: "Fifth.", Copies: []string{"g"}, Below: "h"},
 	}
 	want := scenarioTableHeader +
-		"| [`one`](../test/corpus/benign/one.sh) | First. | nothing | nothing |\n" +
-		"| [`two`](../test/corpus/benign/two.sh) | Second. | `a`, below `c` | nothing |\n" +
-		"| [`three`](../test/corpus/benign/three.sh) | Third. | `a`, `b`, below `c` | `b`, below `c` |\n" +
-		"| [`four`](../test/corpus/benign/four.sh) | Fourth. | nothing | `d`, `e`, below `f` |\n"
+		"| [`one`](../test/corpus/benign/one.sh) | First. | nothing | nothing | nothing |\n" +
+		"| [`two`](../test/corpus/benign/two.sh) | Second. | `a`, below `c` | nothing | nothing |\n" +
+		"| [`three`](../test/corpus/benign/three.sh) | Third. | `a`, `b`, below `c` | `b`, below `c` | nothing |\n" +
+		"| [`four`](../test/corpus/benign/four.sh) | Fourth. | nothing | `d`, `e`, below `f` | nothing |\n" +
+		"| [`five`](../test/corpus/benign/five.sh) | Fifth. | nothing | nothing | `g`, below `h` |\n"
 
 	if got := ScenarioTable(list); got != want {
 		t.Errorf("ScenarioTable =\n%s\nwant\n%s", got, want)

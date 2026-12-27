@@ -2,7 +2,7 @@
 
 The [attack corpus](corpus.md) and the [benign suite](benign.md) of this repository, run next to Falco, Tracee and Tetragon. **Both were written for shellwatch, by its author.** That is an advantage no configuration takes away, so read this as what each design sees of one family of attacks, and not as which tool is better. The other three do a great deal that shellwatch does not.
 
-Measured in December 2026 on kernel 6.12.123, in a virtual machine, once for each configuration. Privilege escalations were not compared. Since then shellwatch learned to tell a copy of a shell by its size, so `socat-renamed-shell` raises an alert today. The tables are left as they were measured, for all the tools at the same time.
+Measured in December 2026 on kernel 6.12.123, in a virtual machine, once for each configuration. Privilege escalations were not compared. Since then shellwatch learned to tell a copy of a shell by its size, so `socat-renamed-shell` raises an alert today. It also got a detection for a program whose file has no name, and with it two techniques and three ordinary scenarios that these tables do not have; one of the scenarios, a program that runs a copy of itself from memory, is a `low` alert of shellwatch until it has an exception. The tables are left as they were measured, for all the tools at the same time.
 
 ## Who was measured, and how
 

@@ -60,8 +60,8 @@ func reviewed(t *testing.T) map[string][]byte {
 
 func TestTheDocumentsAreTheReviewedOnes(t *testing.T) {
 	lines := reviewed(t)
-	if len(lines) != 9 {
-		t.Fatalf("%d documents, want one of each of the seven rules, a refusal and a loss", len(lines))
+	if len(lines) != 10 {
+		t.Fatalf("%d documents, want one of each of the eight rules, a refusal and a loss", len(lines))
 	}
 	for name, line := range lines {
 		t.Run(name, func(t *testing.T) {
@@ -86,8 +86,8 @@ func TestTheDocumentsAreTheReviewedOnes(t *testing.T) {
 // writes now: one that was changed by hand has to be of the schema too.
 func TestTheReviewedDocumentsAreOfTheSchema(t *testing.T) {
 	files, err := filepath.Glob("testdata/golden/*.json")
-	if err != nil || len(files) != 9 {
-		t.Fatalf("%d documents in testdata/golden, want 9 (%v)", len(files), err)
+	if err != nil || len(files) != 10 {
+		t.Fatalf("%d documents in testdata/golden, want 10 (%v)", len(files), err)
 	}
 	for _, file := range files {
 		t.Run(filepath.Base(file), func(t *testing.T) {

@@ -39,6 +39,8 @@ const (
 	execFilenameTruncated = 1 << 0
 	execArgsTruncated     = 1 << 1
 	execHelper            = 1 << 2
+	execNoName            = 1 << 3
+	execNoDir             = 1 << 4
 	cgroupPathTruncated   = 1 << 0
 	credMapsRoot          = 1 << 0
 	credsInExec           = 1 << 0
@@ -156,6 +158,11 @@ func decodeExec(raw []byte, clock bootClock) (domain.Event, error) {
 		Args:              argv(rec.Args[:], rec.ArgsLen),
 		ArgsTruncated:     rec.Flags&execArgsTruncated != 0,
 		Helper:            rec.Flags&execHelper != 0,
+		Nameless:          rec.Flags&execNoName != 0,
+		Anonymous:         rec.Flags&execNoDir != 0,
+		ExeFS:             rec.ExeFs,
+		DirOwner:          rec.DirOwner,
+		DirMode:           rec.DirMode,
 	}
 	return ev, nil
 }

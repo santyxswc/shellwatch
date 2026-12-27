@@ -77,6 +77,21 @@ func TestTheFieldsOfADirectShell(t *testing.T) {
 	})
 }
 
+func TestAProgramWithNoNameIsWrittenWithTheProgramThatAsked(t *testing.T) {
+	expect(t, written(t, origin(), namelessProgram()), map[string]string{
+		"rule.id":                          `"X1"`,
+		"rule.name":                        `"nameless-program"`,
+		"threat.technique.id":              `["T1620","T1070"]`,
+		"threat.technique.subtechnique.id": `["T1070.004"]`,
+		"process.executable":               `"/proc/self/fd/3"`,
+		"shellwatch.file":                  `"/proc/self/fd/3"`,
+		"shellwatch.image":                 `"memfd:kworker"`,
+		"shellwatch.asked_by":              `{"executable":"/usr/bin/python3","inode":"700","layer_inode":"710","name":"python3.14"}`,
+	})
+	// An alert about something else says nothing of it.
+	expect(t, written(t, origin(), directShell()), map[string]string{"shellwatch.asked_by": "null"})
+}
+
 func TestAnExecutionThatWasRefusedIsSaidToBeDenied(t *testing.T) {
 	expect(t, written(t, origin(), refusedShell()), map[string]string{
 		"event.type":          `["denied"]`,

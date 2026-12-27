@@ -9,6 +9,7 @@
 # expect: alert
 # rule: R1
 # severity: high
+# also: X1
 
 exec python3 -c 'import socket,os,sys
 s=socket.socket();s.connect((sys.argv[1],int(sys.argv[2])))

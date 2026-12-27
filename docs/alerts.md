@@ -56,6 +56,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.file`, `shellwatch.image` | The path that was executed, as it was given, and the name of the file it led to |
 | `shellwatch.file_truncated`, `shellwatch.args_truncated` | The path, or the arguments, did not fit. `process.args` and `process.command_line` are then not complete, and there is no `process.args_count`. A rule that looks for something that is *not* in the arguments has to look at this field as well: whoever is watched can make them as long as they like |
 | `shellwatch.refused` | The execution that was refused with `run -block`: the path that the process gave (`file`, and `file_truncated` when it did not fit), the name of the file it led to (`image`), and why. `by_file` says that the file is named like a shell, and `by_asker` that the program that asked is. The process of the alert is the one that asked, and it goes on running |
+| `shellwatch.asked_by` | In an alert of X1, the program that asked for the execution of the file with no name: the one that the process ran until then. `name` is the name of its file, `executable` its path when one is known, `inode` its inode, and `layer_inode` the inode of the file in its layer when it is on an overlay. It is the program that an [exception](exceptions.md#exceptions-for-a-nameless-program) names. It is missing when the process was not seen to run anything before. The file with no name is in `shellwatch.file` and `shellwatch.image`: the path is what the process gave, such as `/proc/self/fd/3`, and the image is what the kernel calls the file, such as `memfd:name` |
 | `shellwatch.started_by_kernel` | Nobody asked for the program. The kernel started it |
 | `shellwatch.trigger` | The kind of event that the rule was checked on |
 | `shellwatch.cgroup` | The control group of the process |
@@ -68,7 +69,7 @@ A health check that trips a rule does so every few seconds, and hundreds of equa
 It is made so that nobody can hide in it:
 
 - **An alert of high or critical severity is always written.**
-- **Equal means equal in everything the sensor knows**: the rule and its reasons, the file that runs, its arguments and its user, every program it descends from, the arguments of the one that started it, the control group, and the address and port it is connected to. Another argument or another address is another alert.
+- **Equal means equal in everything the sensor knows**: the rule and its reasons, the file that runs, its arguments and its user, every program it descends from, the arguments of the one that started it, the control group, and the address and port it is connected to. Another argument or another address is another alert. One thing is read differently: a copy that a program runs of itself from a file with no name is another file every time, so for that `low` alert of X1 the file is the program that asked.
 - An alert with something unknown or cut is always written.
 - What was not written is in `alerts_repeated`. If a held back incident gets worse, that is written.
 
@@ -162,6 +163,7 @@ What the schema has no attribute for. The names are the ones of the [fields of t
 | `unmapped.file`, `unmapped.image`, `unmapped.file_truncated`, `unmapped.args_truncated` | As in the other format |
 | `unmapped.credentials`, `unmapped.program`, `unmapped.started_by_kernel` | As in the other format |
 | `unmapped.refused` | As `shellwatch.refused`: what the process asked to run, the name of the file it led to, and whether it was refused by the file or by the program that asked |
+| `unmapped.asked_by` | As `shellwatch.asked_by`: the program that asked for the execution of a file with no name |
 | `unmapped.lineage_complete`, `unmapped.lineage_left_out`, `unmapped.relays_left_out` | As in the other format. The lineage itself is in `evidences[0].process.ancestry` |
 | `unmapped.lineage` | Only the processes of the lineage whose program is on an overlay, each with its `entity_id` and its `layer_inode` |
 | `unmapped.relays` | For each relay, in the order of the evidence: its `entity_id`, which is the `process.uid` of its evidence, whether the shell reads from it and writes to it, through which processes, and its `layer_inode` |

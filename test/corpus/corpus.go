@@ -59,7 +59,13 @@ const (
 	// RuleRelayed is the relayed shell: another process carries the bytes
 	// between the connection and the shell.
 	RuleRelayed = "R2"
+	// RuleNameless is the nameless program: the file that runs had no name
+	// in any directory when it was executed.
+	RuleNameless = "X1"
 )
+
+// rules are the detections that a technique can name.
+var rules = []string{RuleDirect, RuleRelayed, RuleNameless}
 
 // Reasons why a technique is expected to raise nothing.
 const (
@@ -113,6 +119,9 @@ type Technique struct {
 	// the detection that is expected to raise it.
 	Alert bool
 	Rule  string
+	// Also is a second detection that is expected to raise an alert about the
+	// technique, in the same incident. It is empty when one is expected alone.
+	Also string
 	// Severity is the highest severity expected among the alerts.
 	Severity string
 	// Gap is why nothing is expected, when nothing is.
@@ -231,7 +240,7 @@ func (t *Technique) fill(file string, fields map[string]string) error {
 	}
 	t.Brief, t.Source, t.Mode = take("@brief"), take("source"), Mode(take("mode"))
 	t.Needs = strings.Fields(take("needs"))
-	t.Severity, t.Gap, t.Rule = take("severity"), take("gap"), take("rule")
+	t.Severity, t.Gap, t.Rule, t.Also = take("severity"), take("gap"), take("rule"), take("also")
 	command, expect := take("command"), take("expect")
 	for key := range fields {
 		return fmt.Errorf("%q is not a field of a technique", key)
@@ -268,8 +277,11 @@ func (t *Technique) fill(file string, fields map[string]string) error {
 		default:
 			return fmt.Errorf("there is no severity %q", t.Severity)
 		}
-		if t.Rule != RuleDirect && t.Rule != RuleRelayed {
-			return fmt.Errorf("an alert is expected and the rule is %q: say which with %s or %s", t.Rule, RuleDirect, RuleRelayed)
+		if !slices.Contains(rules, t.Rule) {
+			return fmt.Errorf("an alert is expected and the rule is %q: say which with one of %s", t.Rule, strings.Join(rules, ", "))
+		}
+		if t.Also != "" && (t.Also == t.Rule || !slices.Contains(rules, t.Also)) {
+			return fmt.Errorf("also is %q: it names another one of %s", t.Also, strings.Join(rules, ", "))
 		}
 		if t.Gap != "" {
 			return errors.New("an alert is expected and a gap is given")
@@ -278,7 +290,7 @@ func (t *Technique) fill(file string, fields map[string]string) error {
 		if gaps[t.Gap] == "" {
 			return fmt.Errorf("nothing is expected and the gap is %q: say why with one of %s", t.Gap, strings.Join(slices.Sorted(maps.Keys(gaps)), ", "))
 		}
-		if t.Severity != "" || t.Rule != "" {
+		if t.Severity != "" || t.Rule != "" || t.Also != "" {
 			return errors.New("nothing is expected and a severity or a rule is given")
 		}
 	default:
@@ -295,9 +307,12 @@ func Table(list []Technique) string {
 	for i := range list {
 		t := &list[i]
 		expected := t.Expected()
-		if t.Alert {
+		switch {
+		case t.Alert && t.Also != "":
+			expected += ", by " + t.Rule + " and " + t.Also
+		case t.Alert:
 			expected += ", by " + t.Rule
-		} else {
+		default:
 			expected += " (" + gapName(t.Gap) + ")"
 		}
 		fmt.Fprintf(&b, "| [`%s`](../test/corpus/shells/%s.sh) | %s | %s | %s | %s |\n",

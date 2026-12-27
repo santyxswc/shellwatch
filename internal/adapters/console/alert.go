@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 )
 
 // Alert prints one alert. It is printed whatever kinds of event were chosen
@@ -50,6 +51,9 @@ func (c *Writer) Alert(a detect.Alert) error {
 	}
 	if a.Refused != nil {
 		b.WriteString(refusal(a.Refused))
+	}
+	if a.Asker != nil {
+		b.WriteString(askedBy(a.Asker))
 	}
 	if len(a.Lineage) > 0 {
 		names := make([]string, len(a.Lineage))
@@ -101,4 +105,15 @@ func relays(list []detect.Relay) string {
 		parts[i] = b.String()
 	}
 	return " relays=[" + strings.Join(parts, "; ") + "]"
+}
+
+// askedBy writes the program that asked for the execution of a file with no
+// name: its path when one is known, or else the name of its file, and its
+// inode, which is what an exception goes by.
+func askedBy(was *proctable.Image) string {
+	name := was.ExePath
+	if name == "" {
+		name = was.ExeName
+	}
+	return fmt.Sprintf(" asked_by=%s asked_by_inode=%d", quote(name), was.Exe.Ino)
 }

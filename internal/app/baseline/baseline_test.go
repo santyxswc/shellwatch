@@ -75,6 +75,19 @@ func TestWhatIsProposed(t *testing.T) {
 	}
 }
 
+func TestAFileWithNoNameIsNotProposedAndIsListedUnderTheProgramThatAsked(t *testing.T) {
+	line := []proctable.Entry{program(9, "/proc/self/fd/3", "/system.slice/docker.service")}
+	a := &detect.Alert{Rule: detect.NamelessProgram, ExePath: "/proc/self/fd/3"}
+	if f := New(proctable.New(proctable.Options{})).judge(a, line); f.Refused == "" || f.Cgroup != "" || f.Executable != "/proc/self/fd/3" {
+		t.Errorf("with nobody known to have asked: proposed %+v", f)
+	}
+	a.Asker = &proctable.Image{Exe: domain.FileID{Dev: 1, Ino: 70}, ExePath: "/usr/bin/runc"}
+	f := New(proctable.New(proctable.Options{})).judge(a, line)
+	if f.Refused == "" || f.Cgroup != "" || f.DescendsFrom != "" || f.Executable != "/usr/bin/runc" || f.File != a.Asker.Exe {
+		t.Errorf("proposed %+v", f)
+	}
+}
+
 func TestWhatWasRefusedIsNotProposed(t *testing.T) {
 	// Without the refusal this is the service of the first case above.
 	const unit = "/system.slice/ftp.service"

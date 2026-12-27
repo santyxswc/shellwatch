@@ -239,6 +239,7 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 		if f, ok := unexpectedHelper(ev.Exec, e.helpers); ok {
 			alerts = append(alerts, e.judged(ev, &ev.Exec.Process, f)...)
 		}
+		alerts = append(alerts, e.executed(ev)...)
 	case ev.Kind == domain.KindSnapshot && ev.Snapshot != nil:
 		e.reused(ev.Snapshot.Key)
 		alerts = e.check(ev, &ev.Snapshot.Process, ev.Snapshot.ExePath, ev.Snapshot.Args, true)
@@ -378,6 +379,34 @@ func (e *Engine) judged(ev domain.Event, p *domain.Process, f finding) []Alert {
 	if _, excepted := e.except.match(f.rule, p, line); excepted {
 		e.stats.Excepted++
 		return nil
+	}
+	return e.raise(ev, p, f, line)
+}
+
+// executed runs the rule that reads which file an execution runs, and returns
+// the alert if what it found is news. An exception for it names the program
+// that asked for the execution: the file that runs has no name to go by.
+func (e *Engine) executed(ev domain.Event) []Alert {
+	p := &ev.Exec.Process
+	if p.Key.IsZero() || !ev.Exec.Nameless {
+		return nil
+	}
+	line := e.procs.Lineage(p.Key)
+	var was proctable.Image
+	if len(line) > 0 {
+		was = line[0].Before
+	}
+	f, ok := nameless(ev.Exec, &was)
+	if !ok {
+		return nil
+	}
+	if !was.Exe.IsZero() {
+		f.asker = &was
+		asker := asking(p, &was)
+		if _, excepted := e.except.match(f.rule, &asker, line); excepted {
+			e.stats.Excepted++
+			return nil
+		}
 	}
 	return e.raise(ev, p, f, line)
 }
@@ -553,6 +582,7 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		Signals:  inc.signals,
 		Refused:  ev.Refused,
 		Refusals: inc.refusals,
+		Asker:    f.asker,
 	}
 	if ev.Exec != nil {
 		a.Filename, a.Args, a.ExeName = ev.Exec.Filename, ev.Exec.Args, ev.Exec.ExeName

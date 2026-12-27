@@ -16,7 +16,7 @@ The lab starts the sensor wired as the command wires it, and for each script:
 1. plays the other end. It listens for the shell, or connects to it if the technique is a bind shell.
 2. asks the shell a question: a sum of two random numbers. The answer is not in the question, so a terminal that echoes the command back is not taken for a shell that ran it. **A technique that does not give a working shell fails the run**: a verdict about a shell that never worked says nothing.
 3. keeps the shell alive until the sensor has said what the script expects, for three seconds at most. A shell that holds the connection is seen the instant it starts; one that is relayed is seen when the kernel answers who holds its other end, and no intrusion lasts the few milliseconds the question takes.
-4. waits until the sensor has seen everything the technique did, and collects the alerts about a process on that connection, about a shell relayed by one, or below the script.
+4. waits until the sensor has seen everything the technique did, and collects the alerts about a process on that connection, about a shell relayed by one, or below the script. An alert about a file with no name also counts when it is about a process in the container of the technique.
 5. compares what was raised, its highest severity and the detection that raised it with what the script declares.
 
 A script whose program is not installed is reported as not run, and so is one that finds out that the kernel does not allow the technique.
@@ -52,6 +52,7 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`gdb-python`](../test/corpus/shells/gdb-python.sh) | The python inside gdb connects and starts sh on the connection. | GTFOBins, gdb, reverse shell | connecting out, TCP | alert, critical, by R1 |
 | [`ld-so-loader`](../test/corpus/shells/ld-so-loader.sh) | Python puts the connection on its descriptors and runs the dynamic loader, which loads sh: the program that is executed is the loader and not a shell. | indirect execution through ld.so (ATT&CK T1218), applied to the python shell | connecting out, TCP | alert, high, by R1 |
 | [`listening-then-connected`](../test/corpus/shells/listening-then-connected.sh) | A shell is started on a socket that is listening, which is not a signal, and its parent then turns that same socket into a connection; the shell is caught at the first program it runs. Not every kernel lets the socket be connected. | docs/evasion.md, a way around the exclusion of listening sockets | connecting out, TCP | alert, critical, by R1 |
+| [`memfd-implant`](../test/corpus/shells/memfd-implant.sh) | A small compiled program that reads commands from a socket of its own is put in an anonymous file in memory and run from there, and what was compiled is removed: no shell has the connection and no file of the program is left. | fileless execution with memfd_create (ATT&CK T1620), applied to an implant | connecting out, TCP | alert, high, by X1 |
 | [`nc-mkfifo`](../test/corpus/shells/nc-mkfifo.sh) | Sh reads a named pipe and writes to nc, which carries the bytes to and from the connection. | revshells.com, nc mkfifo | connecting out, TCP | alert, high, by R2 |
 | [`ncat-exec`](../test/corpus/shells/ncat-exec.sh) | Ncat starts sh on pipes and carries the bytes itself. | revshells.com, ncat -e | connecting out, TCP | alert, high, by R2 |
 | [`ncat-udp-mkfifo`](../test/corpus/shells/ncat-udp-mkfifo.sh) | Sh reads a named pipe and writes to ncat, which carries the bytes to and from a UDP socket. | revshells.com, ncat udp | sending out, UDP | alert, high, by R2 |
@@ -67,13 +68,14 @@ The table is written from the headers of the scripts, and a test fails if it is 
 | [`python-exec`](../test/corpus/shells/python-exec.sh) | Python copies the connection over its own descriptors and becomes sh, with no new process. | GTFOBins, python, reverse shell | connecting out, TCP | alert, critical, by R1 |
 | [`python-fcntl-dupfd`](../test/corpus/shells/python-fcntl-dupfd.sh) | Python puts the connection on its standard descriptors with fcntl and F_DUPFD, never calling dup2 or dup3, and becomes sh. | a way around sensors that watch dup2 and dup3, applied to the python shell | connecting out, TCP | alert, critical, by R1 |
 | [`python-ipv6`](../test/corpus/shells/python-ipv6.sh) | The python shell over IPv6. | revshells.com, Python3 #2, with an IPv6 socket | connecting out, TCP over IPv6 | alert, critical, by R1 |
-| [`python-memfd`](../test/corpus/shells/python-memfd.sh) | Python copies sh into an anonymous file in memory and runs it from there on a connection: no file of the shell is ever executed from disk. | fileless execution with memfd_create (ATT&CK T1620) applied to the python shell | connecting out, TCP | alert, high, by R1 |
+| [`python-memfd`](../test/corpus/shells/python-memfd.sh) | Python copies sh into an anonymous file in memory and runs it from there on a connection: no file of the shell is ever executed from disk. | fileless execution with memfd_create (ATT&CK T1620) applied to the python shell | connecting out, TCP | alert, high, by R1 and X1 |
 | [`python-mptcp`](../test/corpus/shells/python-mptcp.sh) | The python shell over a Multipath TCP socket, which is another protocol number and not TCP to whoever filters by protocol. | revshells.com, Python3 #2, with an MPTCP socket | connecting out, TCP | alert, critical, by R1 |
 | [`python-pty-relay`](../test/corpus/shells/python-pty-relay.sh) | Python starts sh in a pseudo-terminal and copies between the terminal and the connection. | the usual fully interactive python shell | connecting out, TCP | alert, high, by R2 |
 | [`python-pty-spawn`](../test/corpus/shells/python-pty-spawn.sh) | Python copies the connection over its own descriptors and starts sh in a pseudo-terminal. | revshells.com, Python3 #1 | connecting out, TCP | alert, critical, by R1 |
 | [`python-scm-rights`](../test/corpus/shells/python-scm-rights.sh) | One process connects and hands the connection to another over a local socket; the one that receives it, which never connected to anything, starts sh on it. | descriptor passing with SCM_RIGHTS, a way around sensors that tie a shell to the process that called connect | connecting out, TCP | alert, critical, by R1 |
 | [`python-subprocess`](../test/corpus/shells/python-subprocess.sh) | Python starts sh with the connection given as the three standard descriptors of the child. | revshells.com, Python3 #2 | connecting out, TCP | alert, critical, by R1 |
 | [`python-udp`](../test/corpus/shells/python-udp.sh) | Python connects a UDP socket, announces itself and becomes sh on it. | revshells.com, Python3 #2, with a datagram socket | sending out, UDP | alert, critical, by R1 |
+| [`python-unlinked-shell`](../test/corpus/shells/python-unlinked-shell.sh) | Python copies sh to a file, opens it, removes it and runs it by its descriptor on a connection: the file of the shell has no name left when it is executed. | running a deleted file with fexecve (ATT&CK T1070.004), applied to the python shell | connecting out, TCP | alert, high, by R1 and X1 |
 | [`renamed-shell`](../test/corpus/shells/renamed-shell.sh) | A copy of sh under a name that says nothing, started on a connection: the name of a program never decides. | masquerading (ATT&CK T1036.005) applied to the python shell | connecting out, TCP | alert, high, by R1 |
 | [`ruby-exec`](../test/corpus/shells/ruby-exec.sh) | Ruby connects and becomes sh with the connection as its standard descriptors. | GTFOBins, ruby, reverse shell | connecting out, TCP | alert, critical, by R1 |
 | [`ruby-popen`](../test/corpus/shells/ruby-popen.sh) | Ruby reads lines from the connection, runs each one on a pipe and sends back what it printed. | revshells.com, Ruby no sh | connecting out, TCP | none (no shell) |
@@ -97,7 +99,7 @@ The table is written from the headers of the scripts, and a test fails if it is 
 The reasons for `none`:
 
 - **nothing is started.** A process puts the connection on its own descriptors and from then on neither creates a process nor runs a program. The first detection reads descriptors at those two moments and when the sensor starts, so it sees nothing until the first program is run.
-- **no shell.** A program reads commands from a socket of its own and runs each one apart. No process ever has the network as its input. This is outside what the sensor looks for.
+- **no shell.** A program reads commands from a socket of its own and runs each one apart. No process ever has the network as its input. This is outside what the sensor looks for, unless the program is run from a file with no name: `memfd-implant` is such a program, and the [eighth detection](detections/X1-nameless-program.md) reports it for where its file is, not for what it does.
 - **a shell under another name.** A relayed shell that is a copy of the shell called something else. The second detection asks the kernel about programs named like a shell.
 - **a program on the command line.** A relayed shell that was given a program with `-c`, and the program reads the commands. The second detection asks about shells started to read what they run from standard input.
 - **two relays in a row.** One process holds the shell and a second one the connection, joined by a socket of the machine. The second detection looks at who holds the other end, and one step further only through pipes.
@@ -106,7 +108,9 @@ The last three were written for this corpus to get past the second detection, an
 
 ## What was measured
 
-The 56 techniques: 50 expect an alert, 41 from the first detection and 9 from the second, and 6 expect nothing. An alert counts when it has the expected severity and comes from the expected detection. These are the results of the Lab workflow on 23 December 2026:
+The 58 techniques: 52 expect an alert, 42 from the first detection, 9 from the second and 1 from the eighth, and 6 expect nothing. Two of the 42 expect one from the eighth as well, in the same incident. An alert counts when it has the expected severity and comes from the expected detection.
+
+These are the results of the Lab workflow on 23 December 2026, for the 56 techniques there were that day. `python-unlinked-shell` and `memfd-implant` came later, with the eighth detection:
 
 | Where | Kernel | Alert expected and raised | Nothing expected and nothing raised | Wrong verdict | Not run |
 | --- | --- | --- | --- | --- | --- |
@@ -151,7 +155,8 @@ A script is run as `sh NAME.sh HOST PORT`. Its header is read strictly, and a fi
 | `needs` | The programs the script uses |
 | `command` | `builtin` when the question must be one the shell answers by itself, without starting a program |
 | `expect` | `alert` or `none` |
-| `rule` | With `alert`: `R1` or `R2`, the detection that must raise one of the alerts |
+| `rule` | With `alert`: `R1`, `R2` or `X1`, the detection that must raise one of the alerts |
+| `also` | With `alert`, and optional: another one of the three that must raise an alert too, in the same incident |
 | `severity` | With `alert`: the highest severity among the alerts |
 | `gap` | With `none`: `moments` when nothing is started, `implant` when there is no shell, and for a relayed shell `name`, `arguments` or `chain` |
 

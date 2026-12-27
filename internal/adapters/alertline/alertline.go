@@ -286,6 +286,30 @@ func RefusedOf(a *detect.Alert) *Refused {
 	return &Refused{File: Text(r.Filename), FileTruncated: r.FilenameTruncated, Image: Text(r.Name), ByFile: r.ByFile, ByAsker: r.ByAsker}
 }
 
+// AskedBy is the program that asked for the execution that an alert is about:
+// the one that the process ran until then. The file that was executed has no
+// name, and this is the one that an exception names.
+type AskedBy struct {
+	Name       Text   `json:"name,omitempty"`
+	Executable Text   `json:"executable,omitempty"`
+	Inode      string `json:"inode"`
+	// LayerInode is that of the file in its layer, for a program on an overlay.
+	LayerInode string `json:"layer_inode,omitempty"`
+}
+
+// AskedByOf returns the program that asked for the execution that an alert is
+// about, or nil when the alert is about something else or it is not known.
+func AskedByOf(a *detect.Alert) *AskedBy {
+	if a.Asker == nil {
+		return nil
+	}
+	out := &AskedBy{Name: Text(a.Asker.ExeName), Executable: Image(a.Asker.ExePath), Inode: Inode(a.Asker.Exe)}
+	if !a.Asker.ExeLayer.IsZero() {
+		out.LayerInode = Inode(a.Asker.ExeLayer)
+	}
+	return out
+}
+
 // RefusedPath returns the path of the file that was refused, or nothing when
 // the process gave one that is relative or cut: written as a path it would
 // name another file.

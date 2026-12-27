@@ -29,5 +29,6 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0023](0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md) | A shell on a connection can be refused before it runs |
 | [0024](0024-alerts-are-also-written-as-detection-findings-of-ocsf.md) | Alerts are also written as Detection Findings of OCSF |
 | [0025](0025-a-pod-is-named-from-the-files-of-its-node.md) | A pod is named from the files of its node |
+| [0026](0026-a-program-that-runs-is-a-file-with-a-name.md) | A program that runs is a file with a name |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

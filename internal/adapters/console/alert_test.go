@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -431,6 +432,26 @@ func TestAlertLineShowsWhatWasRefused(t *testing.T) {
 	}
 	if plain := printed(t, sampleAlert()); strings.Contains(plain, "refused") {
 		t.Errorf("line = %q says that something was refused", plain)
+	}
+}
+
+func TestAlertLineShowsWhoAskedForAFileWithNoName(t *testing.T) {
+	a := sampleAlert()
+	a.Rule, a.Rules = detect.NamelessProgram, []detect.Rule{detect.NamelessProgram}
+	a.Asker = &proctable.Image{Exe: domain.FileID{Dev: 8, Ino: 700}, ExeName: "python3.14", ExePath: "/usr/bin/python3"}
+	if got, want := printed(t, a), ` rule=X1 name=nameless-program `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	if got, want := printed(t, a), ` asked_by="/usr/bin/python3" asked_by_inode=700 lineage=`; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	// Without a path it is the name of the file, which the watched system chose.
+	a.Asker.ExePath, a.Asker.ExeName = "", "py\x1b[2Jthon"
+	if got, want := printed(t, a), ` asked_by="py\x1b[2Jthon" asked_by_inode=700 `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	if plain := printed(t, sampleAlert()); strings.Contains(plain, "asked_by") {
+		t.Errorf("line = %q says that somebody asked", plain)
 	}
 }
 

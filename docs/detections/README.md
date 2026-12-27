@@ -11,3 +11,4 @@ One sheet for each rule, in the form of the Palantir Alerting and Detection Stra
 | P3 | `foreign-code` | T1548.001, T1574 | critical | [P3](P3-foreign-code.md) |
 | P4 | `untrusted-program` | T1548.001, T1068 | high, critical | [P4](P4-untrusted-program.md) |
 | P5 | `unexpected-helper` | T1068, T1611 | high, critical | [P5](P5-unexpected-helper.md) |
+| X1 | `nameless-program` | T1620, T1070.004 | low, medium, high | [X1](X1-nameless-program.md) |
