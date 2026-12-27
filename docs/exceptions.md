@@ -29,9 +29,9 @@ exceptions:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Name of the exception in what the sensor reports. Lower-case letters, digits, `-` and `_`, at most 63, unique in the file |
-| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), `P4`, the [untrusted program](#exceptions-for-an-untrusted-program), or `X1`, the [nameless program](#exceptions-for-a-nameless-program). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
+| `rule` | yes | The rule it applies to: `R1`, the direct shell, `R2`, the [relayed shell](#exceptions-for-a-relayed-shell), `P1` and `P2`, the [unearned privilege and the tampered credentials](#exceptions-for-an-unearned-privilege), `P3`, the [foreign code](#exceptions-for-foreign-code), `P4`, the [untrusted program](#exceptions-for-an-untrusted-program), `X1`, the [nameless program](#exceptions-for-a-nameless-program), or `K1` and `K2`, the [foreign module and the kernel program](#exceptions-for-kernel-code). `P5`, the unexpected helper, [takes none](#the-unexpected-helper-takes-none) |
 | `reason` | yes | Why this is legitimate, in one line |
-| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege, for `P4` the one that gives root, for `X1` the one that asked for the execution |
+| `executable` | yes | Absolute path of the program: for `R1` the one that has the connection on its standard descriptors, for `R2` the one that holds the connection and drives the shell, for `P1`, `P2` and `P3` the one whose process has the privilege, for `P4` the one that gives root, for `X1` the one that asked for the execution, for `K1` and `K2` the one that loaded the module or the BPF program |
 | `descends_from` | one of the two | Absolute path of a program that one of the processes it descends from must be running |
 | `cgroup` | one of the two | The control group it must be in: a path, or a path followed by `/*` for every group below it |
 
@@ -159,6 +159,28 @@ Everything above holds for it: the program that asked is matched by the identity
 - **It covers every file with no name that the program runs**, not only a copy of itself. The sensor cannot tell one from another by more than its size. Name a program that does this and nothing else, in the place where it does it. An exception that names an interpreter covers every script that somebody feeds it.
 - **A process that the sensor has not seen execute anything has nobody to name.** Its alert says no `asked_by`, and no exception applies to it. That is a process that was created before the sensor started, or whose creation was lost.
 - **Few programs need one.** A copy of the program that asked is reported as `low` already, and the counting of [equal alerts](adr/0020-equal-alerts-are-counted-after-the-third.md) keeps it to a few lines. Write the exception when those lines are in the way.
+
+## Exceptions for kernel code
+
+The ninth and the tenth detection raise their alerts about the process that put a module or a BPF program into the kernel. An exception names the program that process runs, by the identity of its file as everywhere else, and where it runs:
+
+```yaml
+  - id: falco-probes
+    rule: K2
+    reason: Falco loads its probes when it starts
+    executable: /usr/bin/falco
+    cgroup: /system.slice/falco.service
+  - id: dkms-drivers
+    rule: K1
+    reason: the graphics driver that DKMS builds is loaded at boot
+    executable: /usr/bin/kmod
+    descends_from: /usr/lib/systemd/systemd-udevd
+```
+
+- **It covers everything that the program loads there**, and not one module or one program. The sensor does not know what the code does. An exception for `kmod`, `bpftool` or `bpftrace` covers whatever somebody tells them to load in that place, so name the service that runs them, and never a shell above them.
+- **The program must be one that root controls.** For `K2` a loader that somebody else can change is the `high` finding, and no exception applies to it.
+- **One exception is for one rule.** A tool that loads both a module and BPF programs needs two.
+- **`baseline` proposes none.** It lists the program that loaded and says that the exception is written by hand: a tool that watches the machine and an implant load the same things.
 
 ## The unexpected helper takes none
 

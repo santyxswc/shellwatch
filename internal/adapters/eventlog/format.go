@@ -49,6 +49,8 @@ type record struct {
 	Helpers    *helpersRec       `json:"helpers,omitempty"`
 	Refused    *refusedRec       `json:"refused,omitempty"`
 	Pod        *podRec           `json:"pod,omitempty"`
+	Module     *moduleRec        `json:"module,omitempty"`
+	BPF        *bpfRec           `json:"bpf,omitempty"`
 }
 
 // procRec is the recorded form of domain.ProcKey.
@@ -275,6 +277,39 @@ type dirRec struct {
 	Owner uint32 `json:"owner"`
 	Group uint32 `json:"group"`
 	Mode  uint32 `json:"mode"`
+}
+
+// moduleRec is the recorded form of domain.Module. The process is the one that
+// asked for the load. File, Dir and the path are left out for a module that
+// was not read from a file.
+type moduleRec struct {
+	processRec
+	Name       text         `json:"name"`
+	Release    text         `json:"release,omitempty"`
+	Taints     uint64       `json:"taints,omitempty"`
+	SigChecked bool         `json:"sig_checked,omitempty"`
+	Signed     bool         `json:"signed,omitempty"`
+	FromMemory bool         `json:"from_memory,omitempty"`
+	File       *codeFileRec `json:"file,omitempty"`
+	Dir        *dirRec      `json:"dir,omitempty"`
+	Nameless   bool         `json:"nameless,omitempty"`
+	Anonymous  bool         `json:"anonymous,omitempty"`
+	Kept       bool         `json:"kept,omitempty"`
+	Path       text         `json:"path,omitempty"`
+	// PathTruncated says that the path did not fit in the record.
+	PathTruncated bool `json:"path_truncated,omitempty"`
+}
+
+// bpfRec is the recorded form of domain.BPFProgram. The process is the one
+// that asked for the load.
+type bpfRec struct {
+	processRec
+	ID         uint32 `json:"id"`
+	Type       uint32 `json:"type"`
+	AttachType uint32 `json:"attach_type,omitempty"`
+	Insns      uint32 `json:"insns,omitempty"`
+	Name       text   `json:"name,omitempty"`
+	AttachTo   text   `json:"attach_to,omitempty"`
 }
 
 // helpersRec is the recorded form of domain.Helpers.
@@ -580,6 +615,23 @@ func toRecord(ev domain.Event) (record, error) {
 			p := ev.Pod
 			rec.Pod = &podRec{CgroupID: p.CgroupID, UID: text(p.UID), Namespace: text(p.Namespace), Name: text(p.Name), Container: text(p.Container)}
 		}
+	case domain.KindModule:
+		if missing = ev.Module == nil; !missing {
+			rec.Module = fromModule(ev.Module)
+		}
+	case domain.KindBPF:
+		if missing = ev.BPF == nil; !missing {
+			b := ev.BPF
+			rec.BPF = &bpfRec{
+				processRec: fromProcess(b.Process),
+				ID:         b.ID,
+				Type:       b.Type,
+				AttachType: b.AttachType,
+				Insns:      b.Insns,
+				Name:       text(b.Name),
+				AttachTo:   text(b.AttachTo),
+			}
+		}
 	default:
 		return record{}, fmt.Errorf("cannot record an event of kind %s", ev.Kind)
 	}
@@ -587,6 +639,54 @@ func toRecord(ev domain.Event) (record, error) {
 		return record{}, fmt.Errorf("%s %w", ev.Kind, errNoPayload)
 	}
 	return rec, nil
+}
+
+// fromModule converts a module that the kernel took to its recorded form.
+func fromModule(m *domain.Module) *moduleRec {
+	rec := &moduleRec{
+		processRec: fromProcess(m.Process),
+		Name:       text(m.Name),
+		Release:    text(m.Release),
+		Taints:     m.Taints,
+		SigChecked: m.SigChecked,
+		Signed:     m.Signed,
+		FromMemory: m.FromMemory,
+	}
+	if m.FromFile {
+		rec.File = &codeFileRec{exeRec{Dev: m.File.Dev, Ino: m.File.Ino, Owner: m.Owner, Mode: m.Mode}, m.Group}
+		rec.Dir = &dirRec{Owner: m.DirOwner, Group: m.DirGroup, Mode: m.DirMode}
+		rec.Nameless, rec.Anonymous, rec.Kept = m.Nameless, m.Anonymous, m.Kept
+		rec.Path, rec.PathTruncated = text(m.Path), m.PathTruncated
+	}
+	return rec
+}
+
+// toModule is the inverse of fromModule.
+func (rec *moduleRec) toModule() (*domain.Module, error) {
+	p, err := rec.toProcess()
+	if err != nil {
+		return nil, err
+	}
+	m := &domain.Module{
+		Process:    p,
+		Name:       string(rec.Name),
+		Release:    string(rec.Release),
+		Taints:     rec.Taints,
+		SigChecked: rec.SigChecked,
+		Signed:     rec.Signed,
+		FromFile:   rec.File != nil,
+		FromMemory: rec.FromMemory && rec.File == nil,
+	}
+	if f := rec.File; f != nil {
+		m.File = domain.FileID{Dev: f.Dev, Ino: f.Ino}
+		m.Owner, m.Group, m.Mode = f.Owner, f.Group, f.Mode
+		if d := rec.Dir; d != nil {
+			m.DirOwner, m.DirGroup, m.DirMode = d.Owner, d.Group, d.Mode
+		}
+		m.Nameless, m.Anonymous, m.Kept = rec.Nameless, rec.Anonymous, rec.Kept
+		m.Path, m.PathTruncated = string(rec.Path), rec.PathTruncated
+	}
+	return m, nil
 }
 
 // errClosedHolding is a holding that names no file: the kernel reports only
@@ -812,6 +912,31 @@ func (rec record) toEvent() (domain.Event, error) {
 			p := rec.Pod
 			ev.Pod = &domain.Pod{CgroupID: p.CgroupID, UID: string(p.UID), Namespace: string(p.Namespace), Name: string(p.Name), Container: string(p.Container)}
 		}
+	case domain.KindModule:
+		if missing = rec.Module == nil; !missing {
+			m, err := rec.Module.toModule()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.Module = m
+		}
+	case domain.KindBPF:
+		if missing = rec.BPF == nil; !missing {
+			b := rec.BPF
+			p, err := b.toProcess()
+			if err != nil {
+				return domain.Event{}, err
+			}
+			ev.BPF = &domain.BPFProgram{
+				Process:    p,
+				ID:         b.ID,
+				Type:       b.Type,
+				AttachType: b.AttachType,
+				Insns:      b.Insns,
+				Name:       string(b.Name),
+				AttachTo:   string(b.AttachTo),
+			}
+		}
 	}
 	if missing {
 		return domain.Event{}, fmt.Errorf("%s event without its %q object", kind, rec.Kind)
@@ -839,6 +964,10 @@ func processOf(ev domain.Event) *domain.Process {
 		return &ev.Code.Process
 	case ev.Refused != nil:
 		return &ev.Refused.Process
+	case ev.Module != nil:
+		return &ev.Module.Process
+	case ev.BPF != nil:
+		return &ev.BPF.Process
 	default:
 		return nil
 	}

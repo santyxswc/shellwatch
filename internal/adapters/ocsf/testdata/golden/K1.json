@@ -1,0 +1,181 @@
+{
+  "activity_id": 1,
+  "activity_name": "Create",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "class_uid": 2004,
+  "class_name": "Detection Finding",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create",
+  "time": 1767323045000,
+  "time_dt": "2026-01-02T03:04:05.000006789Z",
+  "severity_id": 4,
+  "severity": "High",
+  "status_id": 1,
+  "status": "New",
+  "is_alert": true,
+  "message": "foreign-module: bash (pid 42): first reason; second reason",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "shellwatch",
+      "vendor_name": "shellwatch",
+      "version": "1.2.3"
+    },
+    "profiles": [
+      "host",
+      "datetime"
+    ],
+    "uid": "RUN42-1",
+    "sequence": 1
+  },
+  "finding_info": {
+    "uid": "RUN42-incident-1",
+    "title": "foreign-module: bash (pid 42)",
+    "desc": "first reason; second reason",
+    "created_time": 1767323045000,
+    "analytic": {
+      "type_id": 1,
+      "type": "Rule",
+      "uid": "K1",
+      "name": "foreign-module",
+      "desc": "A process put a module into the kernel that is not one of the kernel's own, or that did not come from where its modules are kept."
+    },
+    "attacks": [
+      {
+        "tactic": {
+          "uid": "TA0003",
+          "name": "Persistence"
+        },
+        "technique": {
+          "uid": "T1547",
+          "name": "Boot or Logon Autostart Execution"
+        },
+        "sub_technique": {
+          "uid": "T1547.006",
+          "name": "Kernel Modules and Extensions"
+        }
+      },
+      {
+        "tactic": {
+          "uid": "TA0005",
+          "name": "Stealth"
+        },
+        "technique": {
+          "uid": "T1014",
+          "name": "Rootkit"
+        }
+      }
+    ]
+  },
+  "device": {
+    "hostname": "web-01",
+    "boot_uid": "0b5c1f9e-1111-2222-3333-444455556666",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "actor": {
+    "process": {
+      "pid": 42,
+      "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+      "name": "bash"
+    },
+    "user": {
+      "uid": "0"
+    }
+  },
+  "evidences": [
+    {
+      "name": "subject",
+      "process": {
+        "pid": 42,
+        "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+        "name": "bash",
+        "cmd_line": "insmod /tmp/.x/diamorphine.ko",
+        "created_time": 1767322985000,
+        "created_time_dt": "2026-01-02T03:03:05.000006789Z",
+        "file": {
+          "name": "insmod",
+          "path": "/usr/bin/insmod",
+          "type_id": 1
+        },
+        "user": {
+          "uid": "0"
+        },
+        "parent_process": {
+          "pid": 7,
+          "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+          "name": "sshd",
+          "path": "/usr/sbin/sshd"
+        },
+        "ancestry": [
+          {
+            "pid": 7,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+            "name": "sshd",
+            "path": "/usr/sbin/sshd"
+          },
+          {
+            "pid": 1,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-1-0",
+            "name": "systemd",
+            "path": "/usr/lib/systemd/systemd"
+          }
+        ]
+      },
+      "file": {
+        "name": "diamorphine.ko",
+        "path": "/tmp/.x/diamorphine.ko",
+        "type_id": 1,
+        "uid": "950",
+        "owner": {
+          "uid": "1000"
+        }
+      },
+      "container": {
+        "uid": "3f2a9c1d3f2a"
+      }
+    }
+  ],
+  "unmapped": {
+    "incident": {
+      "id": 1,
+      "change": "opened",
+      "rules": [
+        "K1"
+      ],
+      "signals": 1,
+      "root_entity_id": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000"
+    },
+    "reasons": [
+      "first reason",
+      "second reason"
+    ],
+    "trigger": "module",
+    "file": "/usr/bin/insmod",
+    "image": "kmod",
+    "stdio": [
+      "closed",
+      "closed",
+      "closed"
+    ],
+    "cgroup": "/system.slice/ssh.service",
+    "lineage_complete": true,
+    "module": {
+      "name": "diamorphine",
+      "from": "file",
+      "taints": [
+        "out-of-tree",
+        "unsigned"
+      ],
+      "signature": "none",
+      "kernel_release": "6.12.0"
+    },
+    "args": [
+      "insmod",
+      "/tmp/.x/diamorphine.ko"
+    ],
+    "file_gid": "1000",
+    "file_mode": "0644"
+  }
+}

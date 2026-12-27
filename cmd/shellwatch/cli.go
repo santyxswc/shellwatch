@@ -70,7 +70,7 @@ Usage:
 
 Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, holdings,
-creds, code, helpers, refused, pod, loss, or all. Without -show it shows losses
+creds, code, helpers, refused, pod, module, bpf, loss, or all. Without -show it shows losses
 only. ecs and ocsf output are for the tools that collect logs: alerts and losses,
 one JSON object per line, with the names of the Elastic Common Schema or in the
 form of the Open Cybersecurity Schema Framework. See docs/alerts.md. jsonl output and

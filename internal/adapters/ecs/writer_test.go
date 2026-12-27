@@ -619,3 +619,29 @@ func FuzzAlert(f *testing.F) {
 		}
 	})
 }
+
+func TestAModuleIsWrittenWithItsFileAndWhatTheKernelHoldsAgainstIt(t *testing.T) {
+	expect(t, written(t, origin(), foreignModule()), map[string]string{
+		"rule.id":                          `"K1"`,
+		"rule.name":                        `"foreign-module"`,
+		"threat.technique.id":              `["T1547","T1014"]`,
+		"threat.technique.subtechnique.id": `["T1547.006"]`,
+		"file.path":                        `"/tmp/.x/diamorphine.ko"`,
+		"file.inode":                       `"950"`,
+		"file.uid":                         `"1000"`,
+		"shellwatch.module":                `{"from":"file","kernel_release":"6.12.0","name":"diamorphine","signature":"none","taints":["out-of-tree","unsigned"]}`,
+		"shellwatch.bpf_program":           "null",
+	})
+	// An alert about something else says nothing of it.
+	expect(t, written(t, origin(), directShell()), map[string]string{"shellwatch.module": "null", "shellwatch.bpf_program": "null"})
+}
+
+func TestABPFProgramIsWrittenWithItsTypeAndWhatItIsFor(t *testing.T) {
+	expect(t, written(t, origin(), kernelProgram()), map[string]string{
+		"rule.id":                `"K2"`,
+		"rule.name":              `"kernel-program"`,
+		"threat.technique.id":    `["T1014"]`,
+		"shellwatch.bpf_program": `{"attach_to":"filldir64","id":61,"instructions":212,"name":"hide_entries","type":"tracing"}`,
+		"shellwatch.module":      "null",
+	})
+}

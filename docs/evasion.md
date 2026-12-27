@@ -1,6 +1,6 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, with [what refusing it stops](#refusing-the-shell), and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, the [unexpected helper](#the-unexpected-helper) that the kernel starts, and last the [nameless program](#the-nameless-program), whose file is in no directory. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, with [what refusing it stops](#refusing-the-shell), and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, the [unexpected helper](#the-unexpected-helper) that the kernel starts, the [nameless program](#the-nameless-program), whose file is in no directory, and last [code in the kernel](#code-in-the-kernel), a module or a BPF program. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
 
 ## The direct shell
 
@@ -276,6 +276,42 @@ The eighth detection reads one thing when a program is executed: how many names 
 | Gives the file a second name somewhere before removing the first | **No alert.** It still has a name | `TestAProgramWithNoNameIsFoundWhenItIsExecuted`, `other-name` |
 | Makes the program as long as the one that asks for it, when that one is a program of root | Alert, and only `low`: it passes for a program that runs a copy of itself. From a program that is not of root it stays `high` | `TestACopyOfTheProgramThatAskedIsLow` |
 | Was already running from a file with no name when the sensor started | **No alert.** What is read at start does not say how many names the file has | not measured |
+
+## Code in the kernel
+
+The ninth and the tenth detection look at code that is put into the running kernel ([ADR 0027](adr/0027-code-in-the-kernel-is-the-kernels-own-or-is-reported.md)). For a module they ask the kernel what it holds against it and which file it read. For a BPF program they ask what its type lets it be attached to. No loader and no module is named. Whoever does any of this is root already. The scripts are [the loads](loads.md).
+
+### Caught
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Builds or brings a module and loads it with `insmod` from a temporary directory | Alert, `high` | [`insmod-from-tmp`](../test/corpus/loads/insmod-from-tmp.sh) |
+| Loads it with no tool at all: an interpreter makes the system call | Alert, the same. No loader is named, so there is none to avoid | [`python-init-module`](../test/corpus/loads/python-init-module.sh), [`memfd-finit-module`](../test/corpus/loads/memfd-finit-module.sh) |
+| Never writes the module down: hands it to the kernel from memory with `init_module` | Alert, `medium` | [`python-init-module`](../test/corpus/loads/python-init-module.sh) |
+| Puts it in an anonymous file of `memfd_create` and has the kernel read that | Alert, `high` | [`memfd-finit-module`](../test/corpus/loads/memfd-finit-module.sh) |
+| Opens the file, removes it, and loads it through the descriptor | Alert, `high` | [`load-removed-file`](../test/corpus/loads/load-removed-file.sh) |
+| Makes a tree named `modules/` and the release of the kernel under a directory of their own, and has the module say that it was built with the kernel | Alert, `high`. Every directory up to the root is looked at, and one of them is not of root | [`copy-the-modules-tree`](../test/corpus/loads/copy-the-modules-tree.sh) |
+| Leaves the module in a tree of root, in a file that is their own | Alert, `high` | `TestAModuleIsReportedWithWhereItCameFrom`, `a file of another user`, and `TestWhichModulesAreAFinding` |
+| Puts a module that says it is the kernel's own in a directory of root that is not that of the modules | Alert, `high` | `TestAForeignModuleRaisesAnAlertByWhereItCameFrom` |
+| Loads a BPF program for the functions of the kernel, a tracepoint, a security hook, a network device or the traffic control | Alert, `medium` | [`python-bpf-kprobe`](../test/corpus/loads/python-bpf-kprobe.sh), [`python-bpf-xdp`](../test/corpus/loads/python-bpf-xdp.sh), `TestAKernelProgramRaisesAnAlertByWhatItCanSee` |
+| Uses no BPF tool and no library: the bare system call from an interpreter | Alert, the same | [`python-bpf-kprobe`](../test/corpus/loads/python-bpf-kprobe.sh) |
+| Runs a loader of their own, in a file that is not of root | Alert, `high` | [`bpf-by-a-program-of-a-user`](../test/corpus/loads/bpf-by-a-program-of-a-user.sh) |
+| Does any of it while the sensor runs with `-block` | Alert, the same. Nothing is refused | `TestASensorThatRefusesLetsKernelCodeIn` |
+
+### Missed
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Has the module say that it was built with the kernel, and puts it in a file of root under the tree of the modules of the running kernel, on a kernel that verifies no signatures | **No alert.** The mark is what the module says about itself, and root can write there. It is what `modprobe` does all day | [`kernel-module`](../test/corpus/loads/kernel-module.sh), which is the benign case and the same thing |
+| Puts the module in that tree without the forged mark | Alert, and only `low`: it passes for a driver that was built on the machine | [`dkms-module`](../test/corpus/loads/dkms-module.sh) |
+| Uses a classic filter on a socket that receives every packet, as BPFDoor does | **No alert.** A classic filter is given with `setsockopt` and is not loaded as a program | [`classic-socket-filter`](../test/corpus/loads/classic-socket-filter.sh), `TestABPFProgramIsReportedOnceTheKernelTakesIt`, `bpf-classic` |
+| Loads a program of the type for one socket and gives it to a socket that receives every packet | **No alert.** The type is one that sees only its own. Where a program is attached is not looked at | [`sniff-with-a-socket-filter`](../test/corpus/loads/sniff-with-a-socket-filter.sh) |
+| Loads a program for a control group and attaches it to the root group, which every process is in | **No alert**, for the same reason | not measured |
+| Loads the BPF program from an interpreter of the system, and not from a file of their own | Alert, and only `medium`: the interpreter is a program of root | [`python-bpf-kprobe`](../test/corpus/loads/python-bpf-kprobe.sh) |
+| Has a tool that is named by an exception load the program | **No alert.** An exception covers everything that the tool loads in that place | `TestAnExceptionForTheLoaderSilencesKernelCode` |
+| Signs the module with a key that the kernel trusts | **No alert** is expected. The kernels of the lab verify no signatures, so this path never ran | not measured |
+| Loaded the module or the program before the sensor started, or keeps a program pinned and attaches it later | **No alert.** Only a load is looked at | not measured |
+| Writes the code into kernel memory through a bug, with no load | **No alert** from these two | not measured |
 
 ## Not an evasion, but worth knowing
 

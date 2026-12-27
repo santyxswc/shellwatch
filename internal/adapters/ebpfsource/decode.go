@@ -53,6 +53,13 @@ const (
 	refusedFile           = 1 << 0
 	refusedAsker          = 1 << 1
 	refusedTruncated      = 1 << 2
+	moduleFromFile        = 1 << 0
+	moduleFromMemory      = 1 << 1
+	moduleNoName          = 1 << 2
+	moduleNoDir           = 1 << 3
+	moduleKept            = 1 << 4
+	moduleSigChecked      = 1 << 5
+	moduleSigned          = 1 << 6
 )
 
 // wireKinds maps the kinds of the wire format to the domain ones.
@@ -65,6 +72,8 @@ var wireKinds = map[shellwatchSwEventKind]domain.Kind{
 	shellwatchSwEventKindSW_EVENT_CREDS:        domain.KindCreds,
 	shellwatchSwEventKindSW_EVENT_CODE:         domain.KindCode,
 	shellwatchSwEventKindSW_EVENT_REFUSED:      domain.KindRefused,
+	shellwatchSwEventKindSW_EVENT_MODULE:       domain.KindModule,
+	shellwatchSwEventKindSW_EVENT_BPF:          domain.KindBPF,
 }
 
 // errShortRecord is returned for a record smaller than its kind requires.
@@ -138,6 +147,10 @@ func decode(raw []byte, clock bootClock) (domain.Event, error) {
 		return decodeCode(raw, clock)
 	case shellwatchSwEventKindSW_EVENT_REFUSED:
 		return decodeRefused(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_MODULE:
+		return decodeModule(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_BPF:
+		return decodeBPF(raw, clock)
 	default:
 		return domain.Event{}, fmt.Errorf("unknown record kind %d", wire)
 	}
@@ -276,6 +289,54 @@ func decodeRefused(raw []byte, clock bootClock) (domain.Event, error) {
 		Asker:             cString(rec.Asker[:]),
 		ByFile:            rec.Flags&refusedFile != 0,
 		ByAsker:           rec.Flags&refusedAsker != 0,
+	}
+	return ev, nil
+}
+
+// decodeModule parses the record of a module that the kernel took.
+func decodeModule(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwModuleEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindModule, rec.Hdr.TsNs)
+	m := &domain.Module{
+		Process:    process(&rec.Task),
+		Name:       cString(rec.Name[:]),
+		Taints:     rec.Taints,
+		SigChecked: rec.Flags&moduleSigChecked != 0,
+		Signed:     rec.Flags&moduleSigned != 0,
+		FromFile:   rec.Flags&moduleFromFile != 0,
+		FromMemory: rec.Flags&moduleFromFile == 0 && rec.Flags&moduleFromMemory != 0,
+		Release:    cString(rec.Release[:]),
+	}
+	if m.FromFile {
+		m.File = domain.FileID{Dev: rec.File.Dev, Ino: rec.File.Ino}
+		m.Owner, m.Group, m.Mode = rec.Owner, rec.Group, rec.Mode
+		m.Nameless, m.Anonymous = rec.Flags&moduleNoName != 0, rec.Flags&moduleNoDir != 0
+		m.Kept = rec.Flags&moduleKept != 0
+		m.DirOwner, m.DirGroup, m.DirMode = rec.DirOwner, rec.DirGroup, rec.DirMode
+		m.Path, m.PathTruncated = pathOf(&rec.Path)
+	}
+	ev.Module = m
+	return ev, nil
+}
+
+// decodeBPF parses the record of a BPF program that the kernel took.
+func decodeBPF(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwBpfEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindBPF, rec.Hdr.TsNs)
+	ev.BPF = &domain.BPFProgram{
+		Process:    process(&rec.Task),
+		ID:         rec.Id,
+		Type:       rec.Type,
+		AttachType: rec.AttachType,
+		Insns:      rec.Insns,
+		Name:       cString(rec.Name[:]),
+		AttachTo:   cString(rec.AttachTo[:]),
 	}
 	return ev, nil
 }

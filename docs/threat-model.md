@@ -4,7 +4,7 @@ What shellwatch protects, from whom, what it trusts to do it, and what an attack
 
 ## What it is for
 
-It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It also tells of one thing that is done to leave no trace: a program that runs from a file with no name in any directory. It watches and reports, and it is no replacement for updates. It stops one thing, and only when asked to with `run -block`: [the execution of a shell whose standard input and output are a connection](detections/R1-direct-shell.md#refusing-the-shell). Everything else it only tells about.
+It tells somebody that a machine was broken into, at two moments that most intrusions go through: a shell that is driven over the network, and an ordinary user who becomes root in a way that nothing allowed. It also tells of one thing that is done to leave no trace: a program that runs from a file with no name in any directory. And of what an intruder who is root does to stay and to hide: code of their own put into the running kernel, as a module or as a BPF program. It watches and reports, and it is no replacement for updates. It stops one thing, and only when asked to with `run -block`: [the execution of a shell whose standard input and output are a connection](detections/R1-direct-shell.md#refusing-the-shell). Everything else it only tells about.
 
 ## Who the attacker is
 
@@ -13,7 +13,7 @@ It tells somebody that a machine was broken into, at two moments that most intru
 | **Remote, with code execution in a service** | Run programs as the user of the service, in a container or out of it, and open connections | The main case. The shell is reported, with the program it came from and the other end of the connection. With `run -block` the most direct ones do not start, and the attacker still has the code execution they began with |
 | **Local, with no privileges** | Run anything as an ordinary user, choose every name, path and argument, make user namespaces, keep the machine busy | The escalation is reported. They cannot stop the sensor or read what it sees |
 | **Local, with a bug of the kernel** | Write to kernel memory for a moment | What they do to become root is reported, if it is one of the steps in [escalations.md](escalations.md) |
-| **Root, or anyone who can load BPF programs or modules** | Everything | **Out of reach.** They can stop the sensor, or make it lie. What was said before that is what remains, if it left the machine in time |
+| **Root, or anyone who can load BPF programs or modules** | Everything | **Out of reach.** They can stop the sensor, or make it lie. What was said before that is what remains, if it left the machine in time. The load of a module or of a BPF program is itself reported ([K1](detections/K1-foreign-module.md), [K2](detections/K2-kernel-program.md)): it is the last line to believe |
 
 ## What it trusts
 
@@ -51,6 +51,7 @@ Everything on the left can be chosen by an attacker, except the file of exceptio
 | **Give a pod the name of another**, or of none | The uid of the pod and the id of the container come from the kernel. A name that Kubernetes would not allow is not shown, and two claims for one uid give no name ([ADR 0025](adr/0025-a-pod-is-named-from-the-files-of-its-node.md)) | Root on the node, and a pod that may write to `/var/log` of the node, can make a directory with any allowed name. The names say where to look |
 | **Take the sensor over** through a mistake in what it reads | It has no capabilities by then, no network, and no program it may execute but itself | The files it has open: whoever takes it over can blind it, and read what it sees. On a node of Kubernetes one of them is the directory of the logs of the pods, which gives the names of the pods of the node and not their logs |
 | **Turn the refusal on what should run**, when `run -block` is on | A process is refused for what it holds itself: its own descriptors, and the name of the file it asks for. Nobody can have the process of somebody else refused. Only what the first detection calls critical is refused, and a program named by an exception never is ([ADR 0023](adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md)) | A service that is by design a shell on an accepted connection does not start until an exception names it |
+| **Blind it from the kernel**, with a module or a BPF program of their own | The load is reported when the kernel takes the code. For a module that is before any of its code runs | Only root can do it, and the line has to leave the machine before the code hides it. What the code does afterwards, to the hooks of the sensor or to anything else, is not seen. The sensor says nothing about its own process, so a loader that gets inside it is not reported |
 | **Stop it** | An ordinary user cannot. If it ends for another reason, systemd starts it again, and so does the kubelet | Root can, and so can whoever may delete the DaemonSet |
 
 ## What follows for whoever runs it

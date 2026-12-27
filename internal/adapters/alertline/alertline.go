@@ -310,6 +310,96 @@ func AskedByOf(a *detect.Alert) *AskedBy {
 	return out
 }
 
+// Module is a module that a process put into the kernel. Where the file it was
+// read from is, and who it belongs to, is in the file of the alert.
+type Module struct {
+	Name Text `json:"name"`
+	// From is where the kernel got it: file, memory, or unknown when the
+	// sensor did not see it.
+	From string `json:"from"`
+	// File says what kind of file it was, when that says something: kept,
+	// with the modules of the running kernel, nameless, with no name in any
+	// directory, or anonymous, never in one.
+	File string `json:"file,omitempty"`
+	// Taints is what the kernel holds against the module: out-of-tree,
+	// unsigned and forced by name, and the rest of its bits as one number.
+	Taints []string `json:"taints,omitempty"`
+	// Signature is valid when the kernel verified one, none when it checks
+	// them and found none, and left out on a kernel that does not check.
+	Signature string `json:"signature,omitempty"`
+	// Release is that of the running kernel.
+	Release Text `json:"kernel_release,omitempty"`
+}
+
+// ModuleOf returns the module that an alert is about, or nil when it is about
+// something else.
+func ModuleOf(a *detect.Alert) *Module {
+	m := a.Module
+	if m == nil {
+		return nil
+	}
+	out := &Module{Name: Text(m.Name), From: "unknown", Release: Text(m.Release)}
+	switch {
+	case m.FromFile:
+		out.From = "file"
+		switch {
+		case m.Anonymous:
+			out.File = "anonymous"
+		case m.Nameless:
+			out.File = "nameless"
+		case m.Kept:
+			out.File = "kept"
+		}
+	case m.FromMemory:
+		out.From = "memory"
+	}
+	rest := m.Taints
+	for _, t := range []struct {
+		bit  uint64
+		name string
+	}{{domain.TaintOutOfTree, "out-of-tree"}, {domain.TaintUnsigned, "unsigned"}, {domain.TaintForced, "forced"}} {
+		if rest&t.bit != 0 {
+			out.Taints = append(out.Taints, t.name)
+			rest &^= t.bit
+		}
+	}
+	if rest != 0 {
+		out.Taints = append(out.Taints, fmt.Sprintf("%#x", rest))
+	}
+	switch {
+	case m.Signed:
+		out.Signature = "valid"
+	case m.SigChecked:
+		out.Signature = "none"
+	}
+	return out
+}
+
+// BPFProgram is a BPF program that a process loaded into the kernel.
+type BPFProgram struct {
+	ID uint32 `json:"id"`
+	// Type is the name of its type, or type(N) for one that has none here.
+	Type string `json:"type"`
+	Name Text   `json:"name,omitempty"`
+	// AttachTo is the function of the kernel that it is for, when it said one.
+	AttachTo     Text   `json:"attach_to,omitempty"`
+	Instructions uint32 `json:"instructions,omitempty"`
+}
+
+// BPFProgramOf returns the BPF program that an alert is about, or nil when it
+// is about something else.
+func BPFProgramOf(a *detect.Alert) *BPFProgram {
+	p := a.BPF
+	if p == nil {
+		return nil
+	}
+	kind := domain.BPFTypeName(p.Type)
+	if kind == "" {
+		kind = fmt.Sprintf("type(%d)", p.Type)
+	}
+	return &BPFProgram{ID: p.ID, Type: kind, Name: Text(p.Name), AttachTo: Text(p.AttachTo), Instructions: p.Insns}
+}
+
 // RefusedPath returns the path of the file that was refused, or nothing when
 // the process gave one that is relative or cut: written as a path it would
 // name another file.

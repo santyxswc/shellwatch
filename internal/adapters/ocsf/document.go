@@ -283,6 +283,10 @@ type unmapped struct {
 	// AskedBy is the program that asked for the execution of a file with no
 	// name.
 	AskedBy *alertline.AskedBy `json:"asked_by,omitempty"`
+	// Module is the module that was put into the kernel, and BPFProgram the
+	// BPF program that was loaded there.
+	Module     *alertline.Module     `json:"module,omitempty"`
+	BPFProgram *alertline.BPFProgram `json:"bpf_program,omitempty"`
 	// Args are the arguments one by one, which the command line does not tell
 	// apart when one has a space in it.
 	Args []text `json:"args,omitempty"`
@@ -489,10 +493,13 @@ func programOf(name text) *file {
 }
 
 // fileOf returns the file that an alert is about: the one with the code that
-// the process is going to run, the program that gave it its privileges, or the
-// one that it was not let run.
+// the process is going to run, the program that gave it its privileges, the
+// one that it was not let run, or the one that a module was read from.
 func fileOf(a *detect.Alert) *file {
 	switch {
+	case a.Module != nil && a.Module.FromFile:
+		m := a.Module
+		return described(alertline.Absolute(m.Path, m.PathTruncated), m.File, m.Owner)
 	case a.Code != nil:
 		c := a.Code
 		return described(alertline.Absolute(c.Path, c.PathTruncated), c.File, c.Owner)
@@ -522,6 +529,8 @@ func described(name text, id domain.FileID, owner uint32) *file {
 // is about, which the file of the schema has no attribute for.
 func groupAndMode(a *detect.Alert) (gid, mode string) {
 	switch {
+	case a.Module != nil && a.Module.FromFile:
+		return alertline.ID(a.Module.Group), alertline.Mode(a.Module.Mode)
 	case a.Code != nil:
 		return alertline.ID(a.Code.Group), alertline.Mode(a.Code.Mode)
 	case a.Creds != nil && a.Rule == detect.UntrustedProgram:
@@ -623,6 +632,7 @@ func (w *Writer) unmapped(a *detect.Alert) unmapped {
 	out.FileGID, out.FileMode = groupAndMode(a)
 	out.Refused = alertline.RefusedOf(a)
 	out.AskedBy = alertline.AskedByOf(a)
+	out.Module, out.BPFProgram = alertline.ModuleOf(a), alertline.BPFProgramOf(a)
 	out.Orchestrator = orchestratorOf(a)
 	for i := range a.Lineage {
 		if l := &a.Lineage[i]; !l.ExeLayer.IsZero() {

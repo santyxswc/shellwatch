@@ -260,6 +260,9 @@ func (t *Table) Apply(ev domain.Event) {
 		// Nor what the kernel would start.
 	case ev.Kind == domain.KindRefused && ev.Refused != nil && !ev.Refused.Key.IsZero():
 		// Nor an execution that did not happen: the process runs what it ran.
+	case ev.Kind == domain.KindModule && ev.Module != nil && !ev.Module.Key.IsZero():
+		// Nor what a process puts into the kernel.
+	case ev.Kind == domain.KindBPF && ev.BPF != nil && !ev.BPF.Key.IsZero():
 	case ev.Kind == domain.KindPod && ev.Pod != nil && ev.Pod.CgroupID != 0 && t.groups.name(ev.Pod):
 	default:
 		t.stats.Malformed++

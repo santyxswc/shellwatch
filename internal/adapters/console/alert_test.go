@@ -477,3 +477,46 @@ func TestAlertLineMarksWhatDidNotFit(t *testing.T) {
 		})
 	}
 }
+
+func TestAlertLineShowsTheModuleThatWasLoaded(t *testing.T) {
+	a := sampleAlert()
+	a.Rule, a.Rules = detect.ForeignModule, []detect.Rule{detect.ForeignModule}
+	a.Module = &domain.Module{
+		Name: "lab", Taints: domain.TaintOutOfTree | 1<<15, FromFile: true, Owner: 1000, Group: 100, Mode: 0o100644,
+		Path: "/tmp/x/lab.ko",
+	}
+	if got, want := printed(t, a), ` rule=K1 name=foreign-module `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	if got, want := printed(t, a), ` module="lab" from="/tmp/x/lab.ko" owner=1000 group=100 mode=0644 taints=out-of-tree,0x8000 lineage=`; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	// The name is what the module says, and the path what the watched system chose.
+	a.Module = &domain.Module{Name: "la\x1b[2Jb", FromMemory: true, SigChecked: true, Signed: true}
+	if got, want := printed(t, a), ` module="la\x1b[2Jb" from=memory signature=valid `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	a.Module = &domain.Module{Name: "lab", FromFile: true, Nameless: true, Anonymous: true, SigChecked: true}
+	if got, want := printed(t, a), ` file=anonymous signature=none `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	if plain := printed(t, sampleAlert()); strings.Contains(plain, "module=") || strings.Contains(plain, "bpf=") {
+		t.Errorf("line = %q says that something was loaded", plain)
+	}
+}
+
+func TestAlertLineShowsTheBPFProgramThatWasLoaded(t *testing.T) {
+	a := sampleAlert()
+	a.Rule, a.Rules = detect.KernelProgram, []detect.Rule{detect.KernelProgram}
+	a.BPF = &domain.BPFProgram{ID: 61, Type: domain.BPFTracing, Name: "hi\x1b[2Jde", AttachTo: "filldir64"}
+	if got, want := printed(t, a), ` rule=K2 name=kernel-program `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	if got, want := printed(t, a), ` bpf=61 type=tracing name="hi\x1b[2Jde" attach_to="filldir64" lineage=`; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	a.BPF = &domain.BPFProgram{ID: 7, Type: 99}
+	if got, want := printed(t, a), ` bpf=7 type=type(99) lineage=`; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+}

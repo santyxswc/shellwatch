@@ -266,6 +266,12 @@ func (e *Engine) Apply(ev domain.Event) []Alert {
 	case ev.Kind == domain.KindRefused && ev.Refused != nil:
 		e.reused(ev.Refused.Key)
 		alerts = e.refused(ev)
+	case ev.Kind == domain.KindModule && ev.Module != nil:
+		e.reused(ev.Module.Key)
+		alerts = e.loaded(ev, &ev.Module.Process)
+	case ev.Kind == domain.KindBPF && ev.BPF != nil:
+		e.reused(ev.BPF.Key)
+		alerts = e.loaded(ev, &ev.BPF.Process)
 	}
 	e.look(ev.BootNs)
 	return alerts
@@ -407,6 +413,32 @@ func (e *Engine) executed(ev domain.Event) []Alert {
 			e.stats.Excepted++
 			return nil
 		}
+	}
+	return e.raise(ev, p, f, line)
+}
+
+// loaded runs the rule about what a process put into the kernel, a module or
+// a BPF program, and returns the alert if what it found is news. Whether the
+// process is in a container comes from its control group, as in every alert.
+func (e *Engine) loaded(ev domain.Event, p *domain.Process) []Alert {
+	if p.Key.IsZero() {
+		return nil
+	}
+	line := e.procs.Lineage(p.Key)
+	contained := len(line) > 0 && (line[0].ContainerID != "" || line[0].Pod.UID != "")
+	var f finding
+	var ok bool
+	if ev.Module != nil {
+		f, ok = foreignModule(ev.Module, contained)
+	} else {
+		f, ok = kernelProgram(ev.BPF, contained)
+	}
+	if !ok {
+		return nil
+	}
+	if _, excepted := e.except.match(f.rule, p, line); excepted {
+		e.stats.Excepted++
+		return nil
 	}
 	return e.raise(ev, p, f, line)
 }
@@ -589,6 +621,7 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		a.FilenameTruncated, a.ArgsTruncated = ev.Exec.FilenameTruncated, ev.Exec.ArgsTruncated
 	}
 	a.Creds, a.Code = ev.Creds, ev.Code
+	a.Module, a.BPF = ev.Module, ev.BPF
 	a.Helper = ev.Exec != nil && ev.Exec.Helper || ev.Code != nil && ev.Code.Helper
 	if len(line) == 0 {
 		return a

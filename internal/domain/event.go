@@ -81,6 +81,10 @@ const (
 	// KindPod is which pod of Kubernetes a control group belongs to, as the
 	// files of the node say. The sensor makes it, not the kernel.
 	KindPod
+	// KindModule is a module that the kernel took from a process.
+	KindModule
+	// KindBPF is a BPF program that the kernel took from a process.
+	KindBPF
 )
 
 // kindNames maps each kind to the name used in logs and recordings.
@@ -98,6 +102,8 @@ var kindNames = map[Kind]string{
 	KindHelpers:    "helpers",
 	KindRefused:    "refused",
 	KindPod:        "pod",
+	KindModule:     "module",
+	KindBPF:        "bpf",
 }
 
 // String returns the name used in logs and recordings.
@@ -141,6 +147,8 @@ type Event struct {
 	Helpers    *Helpers
 	Refused    *Refused
 	Pod        *Pod
+	Module     *Module
+	BPF        *BPFProgram
 }
 
 // Process is what the kernel knows about a process at the instant of an

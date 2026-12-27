@@ -88,6 +88,14 @@ const UnexpectedHelper Rule = "P5"
 // removed.
 const NamelessProgram Rule = "X1"
 
+// ForeignModule is the detection of a module that the kernel took and that is
+// not one of its own, or that did not come from where its modules are kept.
+const ForeignModule Rule = "K1"
+
+// KernelProgram is the detection of a BPF program that the kernel took and
+// that can see or change the whole machine.
+const KernelProgram Rule = "K2"
+
 // RuleInfo describes a rule to whoever reads its alerts.
 type RuleInfo struct {
 	// Name is a short name in words.
@@ -149,6 +157,18 @@ func (r Rule) Info() RuleInfo {
 			Name:       "nameless-program",
 			Summary:    "A process runs a program whose file had no name in any directory when it was executed.",
 			Techniques: []string{"T1620", "T1070.004"},
+		}
+	case ForeignModule:
+		return RuleInfo{
+			Name:       "foreign-module",
+			Summary:    "A process put a module into the kernel that is not one of the kernel's own, or that did not come from where its modules are kept.",
+			Techniques: []string{"T1547.006", "T1014"},
+		}
+	case KernelProgram:
+		return RuleInfo{
+			Name:       "kernel-program",
+			Summary:    "A process loaded a BPF program into the kernel that can see or change the whole machine.",
+			Techniques: []string{"T1014"},
 		}
 	default:
 		return RuleInfo{}
@@ -290,6 +310,10 @@ type Alert struct {
 	// the file that was executed. It is nil for the others, and when the
 	// subject was not seen to run anything before.
 	Asker *proctable.Image
+	// Module is the module that the subject put into the kernel, and BPF the
+	// program that it loaded there, for an alert that comes from one.
+	Module *domain.Module
+	BPF    *domain.BPFProgram
 	// Lineage is the subject and then the processes it descends from, as far
 	// as they are known. Complete says whether it reaches the first process of
 	// the machine.

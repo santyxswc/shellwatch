@@ -149,3 +149,17 @@ func TestARelayedShellProposesTheRelay(t *testing.T) {
 		t.Errorf("finding = %+v", f)
 	}
 }
+
+func TestKernelCodeIsNotProposedAndIsListedUnderTheProgramThatLoads(t *testing.T) {
+	line := []proctable.Entry{program(9, "/usr/bin/falco", "/system.slice/falco.service")}
+	for _, rule := range []detect.Rule{detect.ForeignModule, detect.KernelProgram} {
+		a := &detect.Alert{Rule: rule, ExePath: "/usr/bin/falco"}
+		f := New(proctable.New(proctable.Options{})).judge(a, line)
+		if f.Refused == "" || f.Cgroup != "" || f.DescendsFrom != "" || f.Executable != "/usr/bin/falco" || f.File != line[0].Exe {
+			t.Errorf("%s: proposed %+v", rule, f)
+		}
+		if f := New(proctable.New(proctable.Options{})).judge(a, nil); f.Refused == "" || f.Executable != "/usr/bin/falco" {
+			t.Errorf("%s with a process that is not known: proposed %+v", rule, f)
+		}
+	}
+}

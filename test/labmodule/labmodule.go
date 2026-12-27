@@ -90,7 +90,7 @@ func Load(dir string) (*Module, error) {
 	if err := Throwaway(); err != nil {
 		return nil, err
 	}
-	object, err := build(dir)
+	object, err := build(dir, Variant{})
 	if err != nil {
 		return nil, fmt.Errorf("build the module of the lab: %w", err)
 	}
@@ -149,9 +149,38 @@ func Throwaway() error {
 	return nil
 }
 
+// Variant is another build of the module, for the tests that look at how a
+// module gets into the kernel and not at what it does there.
+type Variant struct {
+	// Name is the name that the module has in the kernel, and that of its
+	// file. Empty means the one of the lab.
+	Name string
+	// InTree has the module say of itself that it was built with the kernel,
+	// as the ones that come with a kernel do.
+	InTree bool
+}
+
+// Build compiles a variant of the module in dir for the running kernel and
+// returns the path of the object. It loads nothing. Like Load it refuses, and
+// touches nothing, outside the throwaway machines of the tests.
+func Build(dir string, v Variant) (string, error) {
+	if err := Throwaway(); err != nil {
+		return "", err
+	}
+	object, err := build(dir, v)
+	if err != nil {
+		return "", fmt.Errorf("build the module of the lab: %w", err)
+	}
+	return object, nil
+}
+
 // build compiles the module for the running kernel and returns the path of
 // the object.
-func build(dir string) (string, error) {
+func build(dir string, v Variant) (string, error) {
+	name := name
+	if v.Name != "" {
+		name = v.Name
+	}
 	magic, err := vermagic()
 	if err != nil {
 		return "", err
@@ -175,6 +204,9 @@ func build(dir string) (string, error) {
 		"-fcf-protection=branch",
 		fmt.Sprintf("-DMODULE_NAME=%q", name),
 		fmt.Sprintf("-DVERMAGIC=%q", magic),
+	}
+	if v.InTree {
+		args = append(args, "-DINTREE")
 	}
 	out, err := exec.Command("gcc", append(args, layout...)...).CombinedOutput() //nolint:gosec // nothing here comes from outside the test
 	if err != nil {
