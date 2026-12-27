@@ -414,6 +414,26 @@ func TestAlertLineShowsTheFileOfCode(t *testing.T) {
 	}
 }
 
+func TestAlertLineShowsWhatWasRefused(t *testing.T) {
+	a := sampleAlert()
+	a.Change, a.Trigger = detect.Refused, domain.KindRefused
+	a.Refused = refusedEvent("/bin/sh", "dash", true, false).Refused
+	a.Reasons = append(a.Reasons, "the execution was refused")
+	got := printed(t, a)
+	for _, want := range []string{
+		" change=refused ",
+		` peer=10.0.0.9:4444 refused="/bin/sh" image="dash" because=file lineage=`,
+		`"the execution was refused"]`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("line = %q\nwant it to hold %q", got, want)
+		}
+	}
+	if plain := printed(t, sampleAlert()); strings.Contains(plain, "refused") {
+		t.Errorf("line = %q says that something was refused", plain)
+	}
+}
+
 func TestAlertLineMarksWhatDidNotFit(t *testing.T) {
 	tests := []struct {
 		name            string

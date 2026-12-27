@@ -54,6 +54,35 @@ func TestWhichPathIsThatOfTheProgram(t *testing.T) {
 	}
 }
 
+func TestWhatIsSaidOfAnExecutionThatWasRefused(t *testing.T) {
+	if RefusedOf(&detect.Alert{}) != nil {
+		t.Error("an alert that refused nothing says that something was refused")
+	}
+	a := detect.Alert{Refusals: 2, Refused: &domain.Refused{Filename: "/bin/sh", Name: "dash", ByFile: true}}
+	out, err := json.Marshal(RefusedOf(&a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), `{"file":"/bin/sh","image":"dash","by_file":true,"by_asker":false}`; got != want {
+		t.Errorf("refused = %s, want %s", got, want)
+	}
+	if got := (Origin{}).IncidentOf(&a).Refusals; got != 2 {
+		t.Errorf("refusals of the incident = %d, want 2", got)
+	}
+	for name, tt := range map[string]struct {
+		refused domain.Refused
+		want    Text
+	}{
+		"a whole path":             {refused: domain.Refused{Filename: "/bin/sh"}, want: "/bin/sh"},
+		"a relative path is none":  {refused: domain.Refused{Filename: "./sh"}},
+		"nor one that did not fit": {refused: domain.Refused{Filename: "/bin/sh", FilenameTruncated: true}},
+	} {
+		if got := RefusedPath(&tt.refused); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
 func TestOfALongPathTheEndIsWritten(t *testing.T) {
 	if got := Image("/usr/bin/bash"); got != "/usr/bin/bash" {
 		t.Errorf("a short path = %q", got)

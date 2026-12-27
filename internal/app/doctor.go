@@ -113,6 +113,10 @@ type HostFacts struct {
 	// refused them.
 	Programs      ProbeResult
 	ProgramsError string
+	// Block is the outcome of asking whether this kernel can refuse an
+	// execution, and BlockError why it cannot.
+	Block      ProbeResult
+	BlockError string
 }
 
 // Status is the verdict of one check.
@@ -178,6 +182,7 @@ func Diagnose(f HostFacts) Report {
 		checkProbe("feature.ringbuf", "Ring buffer map", f.RingBuf),
 		checkProbe("feature.tracing", "Tracing programs", f.Tracing),
 		checkPrograms(f.Programs, f.ProgramsError),
+		checkBlocking(f),
 	)
 	return Report{
 		Checks: checks,
@@ -305,7 +310,8 @@ func checkUnprivilegedBPF(value *int) Check {
 	return c
 }
 
-// checkLSMs warns when the BPF security module is not active.
+// checkLSMs lists the security modules that are active. What the list means
+// for refusing an execution is said by checkBlocking.
 func checkLSMs(lsms []string) Check {
 	c := Check{ID: "lsm", Title: "Security modules"}
 	if lsms == nil {
@@ -316,13 +322,32 @@ func checkLSMs(lsms []string) Check {
 	for i, name := range lsms {
 		quoted[i] = strconv.QuoteToASCII(name)
 	}
-	list := strings.Join(quoted, ", ")
-	if slices.Contains(lsms, "bpf") {
-		c.Status, c.Detail = StatusOK, "active: "+list
-		return c
+	c.Status, c.Detail = StatusOK, "active: "+strings.Join(quoted, ", ")
+	return c
+}
+
+// lsmOfBlocking is the security module that refusing an execution needs.
+const lsmOfBlocking = "bpf"
+
+// checkBlocking says whether `run -block` can refuse an execution on this
+// kernel. It never fails the diagnosis: the sensor detects without it, and
+// asked to refuse where it cannot, it ends with the same reason.
+func checkBlocking(f HostFacts) Check {
+	c := Check{ID: "blocking", Title: "Blocking"}
+	const without = "; the sensor detects without it, and run -block does not start"
+	switch {
+	case f.LSMs != nil && !slices.Contains(f.LSMs, lsmOfBlocking):
+		c.Status = StatusWarn
+		c.Detail = "not possible here: the BPF security module is not active, which takes CONFIG_BPF_LSM and bpf in the lsm= parameter of the kernel" + without
+	case f.Block == ProbeSupported:
+		c.Status, c.Detail = StatusOK, "possible: the BPF security module is active and the kernel accepts the programs that refuse an execution"
+	case f.Block == ProbeNeedsPrivileges:
+		c.Status, c.Detail = StatusUnknown, "not checked: needs privileges"
+	case f.BlockError != "":
+		c.Status, c.Detail = StatusWarn, "not possible here: "+strconv.QuoteToASCII(f.BlockError)+without
+	default:
+		c.Status, c.Detail = StatusUnknown, "not checked"
 	}
-	c.Status = StatusWarn
-	c.Detail = fmt.Sprintf("bpf is not active (%s); detection does not need it but a future blocking mode will", list)
 	return c
 }
 

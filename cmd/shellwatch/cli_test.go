@@ -178,6 +178,12 @@ func TestExitCodes(t *testing.T) {
 			name: "exceptions with jsonl", args: []string{"run", "-output", "jsonl", "-exceptions", missing},
 			code: exitUsage, stderr: "-exceptions is about alerts, and jsonl output carries none",
 		},
+		{
+			name: "block with jsonl", args: []string{"run", "-output", "jsonl", "-block"},
+			code: exitUsage, stderr: "-block refuses what an alert is about, and jsonl output carries none",
+		},
+		{name: "record takes no block", args: []string{"record", "-block", "-o", "-"}, code: exitUsage, stderr: "flag provided but not defined"},
+		{name: "help names the block", args: []string{"help"}, code: exitOK, stdout: "[-metrics TIME] [-block]"},
 		{name: "exceptions without a file", args: []string{"run", "-exceptions"}, code: exitUsage, stderr: "flag needs an argument"},
 		{name: "replay takes no exceptions", args: []string{"replay", "-exceptions", missing, replayFile}, code: exitUsage, stderr: "flag provided but not defined"},
 		{name: "record takes no exceptions", args: []string{"record", "-exceptions", missing}, code: exitUsage, stderr: "flag provided but not defined"},
@@ -725,6 +731,141 @@ func TestRunWithExceptionsSaysWhatItLoadedAndWhatItCovered(t *testing.T) {
 				t.Errorf("%d alert lines, want %d: %q", got, tt.alerts, stdout)
 			}
 		})
+	}
+}
+
+// blockingDeps returns dependencies whose kernel source refuses executions,
+// and where what it was told to refuse is kept.
+func blockingDeps(t *testing.T, src *fakeLive, asked *[]ebpfsource.Block) deps {
+	t.Helper()
+	d := testDeps(src)
+	d.openLive = func() (liveSource, error) {
+		t.Error("the kernel source was opened without being told to refuse")
+		return nil, errors.New("not expected")
+	}
+	d.openBlocking = func(b ebpfsource.Block) (liveSource, error) {
+		*asked = append(*asked, b)
+		return src, nil
+	}
+	return d
+}
+
+func TestRunThatRefusesTellsTheKernelSideWhatTheEngineKnows(t *testing.T) {
+	// The second of the two shells on a connection was refused.
+	src := networkShells()
+	asker := src.events[1].Exec.Process
+	src.events[1] = domain.Event{
+		Kind: domain.KindRefused, Time: src.events[1].Time,
+		Refused: &domain.Refused{Process: asker, Filename: "/bin/sh", Name: "sh", Asker: "nc", ByFile: true},
+	}
+	var asked []ebpfsource.Block
+	d := blockingDeps(t, src, &asked)
+	loaded := loadedExceptions(t)
+	d.loadExceptions = func(string) (*config.Exceptions, error) { return loaded, nil }
+
+	code, stdout, stderr := invoke(d, "run", "-block", "-exceptions", "file.yaml")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+	if len(asked) != 1 || !slices.Equal(asked[0].Shells, detect.NamedShells()) || !slices.Equal(asked[0].Excepted, []domain.FileID{toolFile}) {
+		t.Errorf("the kernel side was told %+v, want the shells of the engine and the tool once", asked)
+	}
+	for _, want := range []string{
+		"shellwatch run: refusing the execution of a shell on a connection; 1 program(s) named by exceptions are let through\n",
+		"shellwatch run: 2 event(s), 2 alert(s) in 2 incident(s), 1 execution(s) refused\n",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to hold %q", stderr, want)
+		}
+	}
+	if strings.Contains(stderr, "WARNING") {
+		t.Errorf("stderr = %q warns about an exception that names no shell", stderr)
+	}
+	if !strings.Contains(stdout, `refused="/bin/sh" because=file`) || !strings.Contains(stdout, `"the execution was refused"`) {
+		t.Errorf("stdout = %q, want an alert that says what was refused", stdout)
+	}
+}
+
+// A refusal has its place in both forms for other tools.
+func TestRunThatRefusesSaysSoInTheFormsForOtherTools(t *testing.T) {
+	for format, has := range map[string]func(map[string]any) bool{
+		formatECS: func(line map[string]any) bool {
+			event, _ := line["event"].(map[string]any)
+			types, _ := json.Marshal(event["type"])
+			return string(types) == `["denied"]`
+		},
+		formatOCSF: func(line map[string]any) bool {
+			return line["disposition_id"] == float64(2) && line["action_id"] == float64(2)
+		},
+	} {
+		src := networkShells()
+		asker := src.events[1].Exec.Process
+		src.events[1] = domain.Event{
+			Kind: domain.KindRefused, Time: src.events[1].Time,
+			Refused: &domain.Refused{Process: asker, Filename: "/bin/sh", Name: "sh", Asker: "nc", ByFile: true},
+		}
+		var asked []ebpfsource.Block
+		code, stdout, stderr := invoke(blockingDeps(t, src, &asked), "run", "-block", "-output", format)
+		if code != exitOK || len(asked) != 1 {
+			t.Fatalf("%s: exit code = %d, the kernel side was asked %d time(s), stderr: %s", format, code, len(asked), stderr)
+		}
+		lines := objects(t, stdout)
+		if len(lines) != 2 {
+			t.Fatalf("%s: %d lines, want 2: %s", format, len(lines), stdout)
+		}
+		if has(lines[0]) || !has(lines[1]) {
+			t.Errorf("%s: want only the second alert to say that an execution was refused: %s", format, stdout)
+		}
+	}
+}
+
+func TestRunThatRefusesWarnsAboutAnExceptionThatNamesAShell(t *testing.T) {
+	set, err := detect.NewExceptions([]detect.Exception{
+		{ID: "job", Rule: detect.DirectShell, Reason: "expected", Executable: detect.Image{File: toolFile, Path: "/usr/bin/bash"}, Cgroup: "/jobs"},
+		{ID: "relay", Rule: detect.RelayedShell, Reason: "expected", Executable: detect.Image{File: toolFile, Path: "/usr/bin/bash"}, Cgroup: "/jobs"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked []ebpfsource.Block
+	d := blockingDeps(t, twoEvents(), &asked)
+	d.loadExceptions = func(string) (*config.Exceptions, error) { return &config.Exceptions{Set: set, SHA256: "0123abcd"}, nil }
+
+	code, _, stderr := invoke(d, "run", "-block", "-exceptions", "file.yaml")
+	if code != exitOK || strings.Count(stderr, "WARNING") != 1 ||
+		!strings.Contains(stderr, "WARNING: exception job names a shell, so that shell is refused nowhere on this machine") {
+		t.Errorf("exit code = %d, stderr = %q, want one warning about the exception job", code, stderr)
+	}
+}
+
+func TestRunThatCannotRefuseDoesNotStart(t *testing.T) {
+	why := fmt.Errorf("%w: the BPF security module is not active on this kernel", ebpfsource.ErrCannotBlock)
+	d := deps{
+		loc:    time.UTC,
+		origin: testOrigin,
+		openLive: func() (liveSource, error) {
+			t.Error("the sensor started without refusing")
+			return twoEvents(), nil
+		},
+		openBlocking: func(ebpfsource.Block) (liveSource, error) { return nil, why },
+	}
+	code, stdout, stderr := invoke(d, "run", "-block")
+	if code != exitError || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q", code, stdout)
+	}
+	if want := "shellwatch run: this kernel cannot refuse an execution: the BPF security module is not active on this kernel\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+func TestRunWithoutBlockAsksForNoRefusal(t *testing.T) {
+	d := testDeps(networkShells())
+	d.openBlocking = func(ebpfsource.Block) (liveSource, error) {
+		t.Error("the kernel source was told to refuse")
+		return nil, errors.New("not expected")
+	}
+	if code, _, stderr := invoke(d, "run"); code != exitOK || strings.Contains(stderr, "refus") {
+		t.Errorf("exit code = %d, stderr = %q", code, stderr)
 	}
 }
 

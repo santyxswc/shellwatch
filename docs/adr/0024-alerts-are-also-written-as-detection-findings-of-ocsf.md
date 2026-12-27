@@ -38,7 +38,7 @@ Chosen option: "A Detection Finding", class 2004 of OCSF 1.10.0, one JSON object
 
 **What the schema has no name for** is under `unmapped`, which is the place that the schema gives to a source. The names there are the ones that the same fields have under `shellwatch` in the other format, so that somebody who knows one finds them in the other.
 
-**Profiles.** The schema adds attributes to a class with profiles. Two are used: `host`, for the device and the actor, and `datetime`, for the times as text. A time of the schema is a number of milliseconds. The sensor knows the nanosecond, and with `datetime` it can say it. The profile for security controls is not used. It is about what a control did with what it saw, and the sensor does nothing: it watches.
+**Profiles.** The schema adds attributes to a class with profiles. Two are used: `host`, for the device and the actor, and `datetime`, for the times as text. A time of the schema is a number of milliseconds. The sensor knows the nanosecond, and with `datetime` it can say it. The profile for security controls is not used. It is about what a control did with what it saw, and the sensor does nothing: it watches. The one time that it does, when it refuses an execution, is in [ADR 0023](0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md#a-refusal-is-an-event).
 
 **The tactic.** The schema asks for the name of a technique and for its tactic, and a rule has only the id of the technique. The writer has a table for the techniques of the rules. A technique can serve several tactics. The table has the one that the rules are about: execution for the shells, and privilege escalation for the rest.
 

@@ -48,6 +48,9 @@ const (
 	codeInExec            = 1 << 0
 	codeExecuted          = 1 << 1
 	codeHelper            = 1 << 2
+	refusedFile           = 1 << 0
+	refusedAsker          = 1 << 1
+	refusedTruncated      = 1 << 2
 )
 
 // wireKinds maps the kinds of the wire format to the domain ones.
@@ -59,6 +62,7 @@ var wireKinds = map[shellwatchSwEventKind]domain.Kind{
 	shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR: domain.KindCgroupGone,
 	shellwatchSwEventKindSW_EVENT_CREDS:        domain.KindCreds,
 	shellwatchSwEventKindSW_EVENT_CODE:         domain.KindCode,
+	shellwatchSwEventKindSW_EVENT_REFUSED:      domain.KindRefused,
 }
 
 // errShortRecord is returned for a record smaller than its kind requires.
@@ -130,6 +134,8 @@ func decode(raw []byte, clock bootClock) (domain.Event, error) {
 		return decodeCreds(raw, clock)
 	case shellwatchSwEventKindSW_EVENT_CODE:
 		return decodeCode(raw, clock)
+	case shellwatchSwEventKindSW_EVENT_REFUSED:
+		return decodeRefused(raw, clock)
 	default:
 		return domain.Event{}, fmt.Errorf("unknown record kind %d", wire)
 	}
@@ -238,6 +244,31 @@ func decodeCode(raw []byte, clock bootClock) (domain.Event, error) {
 		Giver:         programOf(&rec.Giver),
 		Executed:      rec.Flags&codeExecuted != 0,
 		InExec:        rec.Flags&codeInExec != 0,
+	}
+	return ev, nil
+}
+
+// decodeRefused parses the record of an execution that was refused.
+func decodeRefused(raw []byte, clock bootClock) (domain.Event, error) {
+	var rec shellwatchSwRefusedEvent
+	if err := read(raw, &rec); err != nil {
+		return domain.Event{}, err
+	}
+	ev := clock.event(domain.KindRefused, rec.Hdr.TsNs)
+	ev.Refused = &domain.Refused{
+		Process:           process(&rec.Task),
+		File:              domain.FileID{Dev: rec.File.Dev, Ino: rec.File.Ino},
+		FileLayer:         domain.FileID{Dev: rec.Layer.Dev, Ino: rec.Layer.Ino},
+		FileSize:          rec.Size,
+		FileOwner:         rec.Owner,
+		FileGroup:         rec.Group,
+		FileMode:          rec.Mode,
+		Filename:          cString(rec.Filename[:]),
+		FilenameTruncated: rec.Flags&refusedTruncated != 0,
+		Name:              cString(rec.Name[:]),
+		Asker:             cString(rec.Asker[:]),
+		ByFile:            rec.Flags&refusedFile != 0,
+		ByAsker:           rec.Flags&refusedAsker != 0,
 	}
 	return ev, nil
 }

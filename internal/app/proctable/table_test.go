@@ -623,6 +623,33 @@ func TestACodeEventChangesNothingThatIsKnown(t *testing.T) {
 	}
 }
 
+// refusedEv returns an execution that a process was not let do.
+func refusedEv(k domain.ProcKey) domain.Event {
+	return domain.Event{Kind: domain.KindRefused, Refused: &domain.Refused{
+		Process:  domain.Process{Key: k, Parent: kidKey, UID: 5, EUID: 5, Comm: "other", CgroupID: 9},
+		Filename: "/bin/bash", Name: "bash",
+	}}
+}
+
+func TestARefusalChangesNothingThatIsKnown(t *testing.T) {
+	// The process goes on running what it ran: it was not let run anything else.
+	shell := asUser(execEv(shKey, initKey, "/bin/sh"), 33)
+	before := run(Options{}, shell)
+
+	table := run(Options{}, shell, refusedEv(shKey), refusedEv(kidKey))
+	if got, want := must(t, table, shKey), must(t, before, shKey); !reflect.DeepEqual(got, want) {
+		t.Errorf("entry = %+v, want %+v", got, want)
+	}
+	if table.Len() != 1 || table.Stats() != before.Stats() {
+		t.Errorf("%d entries, Stats() = %+v, want 1 and %+v", table.Len(), table.Stats(), before.Stats())
+	}
+	for name, ev := range map[string]domain.Event{"without payload": {Kind: domain.KindRefused}, "with a zero key": refusedEv(domain.ProcKey{})} {
+		if got := run(Options{}, ev).Stats().Malformed; got != 1 {
+			t.Errorf("a refusal %s: Malformed = %d, want 1", name, got)
+		}
+	}
+}
+
 func TestWhichEventsOfCodeAreMalformed(t *testing.T) {
 	tests := []struct {
 		name string

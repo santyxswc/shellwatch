@@ -125,6 +125,11 @@ func (c *Collector) judge(a *detect.Alert, line []proctable.Entry) *Finding {
 	if a.Rule != detect.DirectShell && a.Rule != detect.RelayedShell {
 		return refuse("no program of a system is known to need an exception for this rule")
 	}
+	if a.Refused != nil {
+		// The subject is the process that asked, and what the rule is about is
+		// a shell: the file it asked for, or the program it runs.
+		return refuse("the sensor refused an execution here: what was asked for is a shell on a connection, or a shell asked for it")
+	}
 	if len(line) == 0 {
 		return refuse("the process is not known: its creation was not recorded")
 	}

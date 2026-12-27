@@ -21,6 +21,8 @@
 #include "snapshot.bpf.h"
 #include "holders.bpf.h"
 
+#include "block.bpf.h"
+
 /* Make the record types reach the BTF of the object so bpf2go can generate their Go twins. */
 const struct sw_proc_key *sw_unused_proc_key __attribute__((unused));
 const struct sw_file_id *sw_unused_file_id __attribute__((unused));
@@ -34,6 +36,7 @@ const struct sw_cred *sw_unused_cred __attribute__((unused));
 const struct sw_program *sw_unused_program __attribute__((unused));
 const struct sw_creds_event *sw_unused_creds_event __attribute__((unused));
 const struct sw_code_event *sw_unused_code_event __attribute__((unused));
+const struct sw_refused_event *sw_unused_refused_event __attribute__((unused));
 const struct sw_path *sw_unused_path __attribute__((unused));
 const struct sw_snapshot_record *sw_unused_snapshot_record __attribute__((unused));
 const struct sw_holding *sw_unused_holding __attribute__((unused));

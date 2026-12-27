@@ -1,6 +1,6 @@
 # Getting past the sensor: what was measured
 
-A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, and last the [unexpected helper](#the-unexpected-helper) that the kernel starts. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
+A sensor that does not say what it misses cannot be trusted with what it reports. This page is the list of ways around its detections, each one tried against the sensor: first the direct shell, whose standard descriptors are a network socket, with [what refusing it stops](#refusing-the-shell), and then the [relayed shell](#the-relayed-shell), which another process carries to the network, then the [unearned privilege](#the-unearned-privilege), the [foreign code](#the-foreign-code) in a program that gives privileges and the [untrusted program](#the-untrusted-program) that gives them, and last the [unexpected helper](#the-unexpected-helper) that the kernel starts. The result column is what was measured, not what was expected, and every row names the script of the [attack corpus](corpus.md) or the test that measures it, so it is measured again on every kernel of the matrix when the code changes.
 
 ## The direct shell
 
@@ -74,6 +74,51 @@ Whether the kernel allows that was measured, and it is not a matter of how new t
 | 7.0.0-1024-azure, the Ubuntu kernel of the CI runner | allowed |
 
 The verdict is the same on all of them. Where the socket is connected, it is a connection on the descriptors of a shell. Where the kernel refuses, the attempt has already taken the socket out of the listening state, and an internet socket that does not listen is a signal whether or not it is connected. In both cases the alert comes at the first program the shell runs, which is the limit described under [Missed](#missed): until then the shell runs only its own built-in commands.
+
+### Refusing the shell
+
+With `run -block` the kernel refuses the execution that this detection calls critical ([ADR 0023](adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md)). It refuses less than the detection reports, never more. Every row here was measured with `-block` on, by a test of `block_kernel_test.go` that runs on the six kernels, but for the one that names a script of the corpus.
+
+#### Stopped
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Starts a shell with the connection as its standard input and output: `bash -i >& /dev/tcp/…`, `nc -e /bin/sh`, a `dup2` and an `execve` | **Refused.** The process that asked gets `EPERM` and is reported, `critical` | `TestAShellStartedOnAConnectionIsRefused/the_shell` |
+| Starts a script on the connection, so that the file executed is not a shell | **Refused** when the kernel reaches the shell that reads the script | `TestAShellStartedOnAConnectionIsRefused/a_script_that_the_shell_reads` |
+| Gives the connection to a shell that is already running, `exec 0<>/dev/tcp/…`, and then asks it for programs | **Every program is refused.** The shell goes on | `TestWhatAShellOnAConnectionRunsIsRefused`, `TestTheRefusalsOfOneShellAreToldOnce` |
+| Keeps the processors busy so that the kernel skips the program that refuses | Two copies. Kernels from 6.1 on never skip a program of this kind; 5.15 can, and counted no miss in 800 executions at once | `TestARefusalNeedsOneOfTheTwoCopiesOfItsHook`, `TestTheKernelDoesNotSkipTheProgramsThatRefuse` |
+
+#### Not stopped
+
+| What the attacker does | Result | Measured by |
+| --- | --- | --- |
+| Gives the connection to a shell that is already running and uses only its built-in commands: `read`, `echo`, `cd`, redirections, `/dev/tcp` again | **Not refused, and no alert**, as [above](#missed). The shell read a line from the connection and answered. Nothing is executed, so there is nothing to refuse | `TestWhatAShellOnAConnectionRunsIsRefused`, where the shell reads and writes before its first program |
+| Puts the connection on the descriptors of a program that is not a shell and never executes anything | **Not refused.** Alert `high` when it was started that way, none when it did it by itself | `TestWhatTheFirstDetectionDoesNotCallCriticalIsNotRefused/a_program_that_is_not_a_shell` |
+| Copies the shell under a name that says nothing | **Not refused.** Alert `high`, as without `-block`: the kernel side refuses what the detection calls critical, and the name is what makes it critical | `TestWhatTheFirstDetectionDoesNotCallCriticalIsNotRefused/a_copy_of_the_shell_under_another_name` |
+| Gives the shell the connection as its input only, or as its output only | **Not refused.** Alert `high`, or `low` | `…/a_shell_that_only_reads`, `…/a_shell_that_only_writes` |
+| Relays the shell through pipes, so that it never holds the connection | **Not refused.** It is for the [second detection](#the-relayed-shell), which has to ask who holds the other end | `…/a_shell_between_pipes` |
+| Uses a program that an exception for the first detection names, somewhere the exception does not expect it | **Not refused, and alert `critical`.** The kernel side knows the program and not the place | `TestAProgramNamedByAnExceptionIsNotRefused/anywhere_else_it_runs_too,_and_the_alert_is_raised` |
+| Has a shell take the connection and become another program with `exec`, with no copy of itself in between | **Not refused.** Alert `high`: a program that is not a shell, on a connection | `TestAShellThatBecomesAProgramOnAConnectionIsNotRefused` |
+| Keeps the connection in an interpreter and starts the shell on a pseudo-terminal of its own | **Not refused.** Alert `critical` when the interpreter creates the process. The shell that is executed holds a terminal, not the connection | [`python-pty-spawn`](../test/corpus/shells/python-pty-spawn.sh), with `SHELLWATCH_LAB_BLOCK=1` |
+| Is root, and detaches the programs that refuse | **Not refused.** The shell runs and the alert is `critical`, with no word of a refusal | `TestARefusalNeedsOneOfTheTwoCopiesOfItsHook/with_none_the_shell_runs_and_the_alert_says_nothing_of_a_refusal` |
+
+The [attack corpus](corpus.md) and the [benign suite](benign.md) were also run with it on, with `SHELLWATCH_LAB_BLOCK=1 make lab KERNEL=6.12`, on kernel 6.12.123. That run is made by hand and is not part of the matrix.
+
+- Of the 32 techniques that the first detection calls critical and that could be run there, **31 gave no shell**. The script was refused and the alert said so.
+- One still gave a shell, [`python-pty-spawn`](../test/corpus/shells/python-pty-spawn.sh): the interpreter keeps the connection and starts the shell on a pseudo-terminal, so the shell is not on a connection when it is executed. The alert is `critical`, at the creation of the process, as without `-block`.
+- The 19 other techniques that could be run got what they get without `-block`: the relayed shells, the copies under another name, the ones that are not seen.
+- The 18 scenarios of the benign suite that could be run worked, without their exceptions and with them. Nothing of them was refused.
+- The scripts of both are run by `sh`, which was bash there. The run was repeated with dash 0.5.12 as `sh`, and every result was the same: none of the scenarios gives a program a connection in the way of the table above.
+
+#### Refused, and not an attack
+
+| What a script does | Result | Measured by |
+| --- | --- | --- |
+| Gives one program a connection as its input and output, `program <&3 >&3`, and the shell that reads the script is dash, mksh or ksh. Or does it for a group of commands, `{ program; } <&3 >&3`, in any shell | **Refused.** The shell takes the connection itself for a moment and creates its copy that way, which the detection calls `critical` with or without `-block`. The script gets the status 126 and goes on. The program runs once an exception for the first detection names it, and the alert about the copy of the shell stays | `TestAProgramThatAShellPutsOnAConnectionIsRefusedOnlyIfItsCopyWasCritical`, with bash, dash, zsh, mksh, ksh and BusyBox |
+
+The kernel side cannot tell that copy from the one of a shell that lives on the connection, and every difference around them is one that an attacker chooses. The reasons and the table of shells are in [ADR 0023](adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md#a-script-that-gives-one-program-a-connection). The matrix of the repository runs it with the shells that its machines have, bash and dash. The others were measured by hand on kernels 5.15 and 6.12.
+
+Two more that follow from how it is built and that no test of a real program measures here. BusyBox is reported and not refused, because which of its programs it will be is in its arguments; the test uses a file with its name. And between the end of the sensor and its next start nothing is refused.
 
 ## The relayed shell
 

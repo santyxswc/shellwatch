@@ -11,7 +11,7 @@ The [service](service.md) does the first of these and leaves the lines in the jo
 
 `-output ocsf` writes the same alerts for the tools that take the Open Cybersecurity Schema Framework. It is [at the end](#the-same-alerts-in-ocsf).
 
-An alert is written when an incident opens and again when it gets worse, as in the text output. Everything is printable ASCII. What the watched system chose, such as a name or an argument, cannot do anything to the terminal of whoever looks at it.
+An alert is written when an incident opens and again when it gets worse, as in the text output. With `run -block` one is also written the first time an execution is refused in an incident that was already open. Everything is printable ASCII. What the watched system chose, such as a name or an argument, cannot do anything to the terminal of whoever looks at it.
 
 ## Fields of the schema
 
@@ -20,8 +20,8 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `@timestamp` | When the kernel saw it |
 | `event.kind` | `alert`, or `event` for a loss |
 | `event.dataset` | `shellwatch.alert` or `shellwatch.loss` |
-| `event.action` | `incident-opened`, `incident-escalated`, `incident-located`, `incident-repeated` or `events-lost` |
-| `event.category`, `event.type` | `intrusion_detection` and `process`, and `info`. A loss has none |
+| `event.action` | `incident-opened`, `incident-escalated`, `incident-located`, `incident-refused`, `incident-repeated` or `events-lost` |
+| `event.category`, `event.type` | `intrusion_detection` and `process`, and `info`. The type is `denied` when the alert is about an execution that the sensor [refused](detections/R1-direct-shell.md#refusing-the-shell). A loss has none |
 | `event.severity` | 21 for low, 47 for medium, 73 for high and 99 for critical: the highest of the incident so far, not only of this rule. A loss has 47 |
 | `event.reason`, `message` | What was seen, in words |
 | `event.id`, `event.sequence` | An id that no other alert has, and the number of the line in this run. A replay writes no id: sending the same recording twice gives every alert twice |
@@ -32,7 +32,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `process.user.id`, `process.real_user.id` | Its effective and its real user. In an alert about credentials (P1, P2 and P4) they are the ones it has after the change |
 | `user.id`, `user.effective.id` | The real user of the process, and the one it acts as. In an alert about credentials, the real one is from before the change and the effective one from after it: who it was, and who it became |
 | `process.parent.*` | The process that created it |
-| `file.*` | The code that somebody other than root controls in an alert of P3, and in one of P5 that is about who controls the file. The program that gave the privileges in an alert of P4. A path that starts with `.../` has lost its beginning |
+| `file.*` | The code that somebody other than root controls in an alert of P3, and in one of P5 that is about who controls the file. The program that gave the privileges in an alert of P4. The file that was not let run in an alert about a refusal; its path is there only when the process gave a whole one, and `shellwatch.refused.file` has what it gave. A path that starts with `.../` has lost its beginning |
 | `source.*`, `destination.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
 | `network.transport`, `network.type` | `tcp`, `udp`, `mptcp` or `sctp`, and `ipv4` or `ipv6` |
 | `container.id` | The container of the process |
@@ -43,7 +43,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | Field | What it holds |
 | --- | --- |
 | `shellwatch.severity` | `low`, `medium`, `high` or `critical`: the highest of the incident so far |
-| `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated`, `located` (the remote end of its connection was not known when it was opened, and is now) or `repeated`, every rule it has tripped, how many signals it has, and the process it started with. `times` is how many alerts have said exactly the same, this one included |
+| `shellwatch.incident.*` | The number of the incident in this run, `opened`, `escalated`, `located` (the remote end of its connection was not known when it was opened, and is now) or `repeated`, `refused` (an execution in it was refused for the first time), every rule it has tripped, how many signals it has, how many executions were refused in it (`refusals`), and the process it started with. `times` is how many alerts have said exactly the same, this one included |
 | `shellwatch.reasons` | The parts of `event.reason` |
 | `shellwatch.lineage`, `shellwatch.lineage_complete` | The process and the ones it descends from, the nearest first, and whether it reaches the first process of the machine. A program on an overlay, as those of a container are, has `layer_inode`: the inode of the file in the layer, which is how to find the file that an [exception](exceptions.md#programs-inside-containers) names |
 | `shellwatch.lineage_left_out` | How many of the farthest ancestors are not in `shellwatch.lineage`, so that the line stays short. See below |
@@ -54,6 +54,7 @@ An alert is written when an incident opens and again when it gets worse, as in t
 | `shellwatch.stdio` | What descriptors 0, 1 and 2 were |
 | `shellwatch.file`, `shellwatch.image` | The path that was executed, as it was given, and the name of the file it led to |
 | `shellwatch.file_truncated`, `shellwatch.args_truncated` | The path, or the arguments, did not fit. `process.args` and `process.command_line` are then not complete, and there is no `process.args_count`. A rule that looks for something that is *not* in the arguments has to look at this field as well: whoever is watched can make them as long as they like |
+| `shellwatch.refused` | The execution that was refused with `run -block`: the path that the process gave (`file`, and `file_truncated` when it did not fit), the name of the file it led to (`image`), and why. `by_file` says that the file is named like a shell, and `by_asker` that the program that asked is. The process of the alert is the one that asked, and it goes on running |
 | `shellwatch.started_by_kernel` | Nobody asked for the program. The kernel started it |
 | `shellwatch.trigger` | The kind of event that the rule was checked on |
 | `shellwatch.cgroup` | The control group of the process |
@@ -85,6 +86,7 @@ Every number is counted from the start of the run, `agent.ephemeral_id`. A line 
 | `events_lost`, `events_undecodable` | What did not reach it, and what it could not read. `shellwatch.lost` has the first by kind |
 | `alerts`, `incidents`, `signals` | The alerts written, the incidents they belong to, and the times that a rule fired |
 | `alerts_repeated` | The alerts that were not written because they repeated one |
+| `executions_refused` | The executions that were refused. Zero without `run -block` |
 | `signals_excepted`, `exceptions` | The times that an exception silenced a rule, in all and for each one. One that never applies is worth removing |
 | `questions` | What it asked the kernel about who holds a file, what had no answer, and what did not fit in the queue |
 | `processes` | The processes that it knows and that have not ended |
@@ -118,13 +120,14 @@ It says what the other format says. Only the lines of `-metrics` are missing: th
 | Attribute | What it holds |
 | --- | --- |
 | `class_uid`, `category_uid` | 2004 and 2: a Detection Finding, among the findings. `class_name` and `category_name` say it in words |
-| `activity_id`, `type_uid` | 1, `Create`, for the alert that opens an incident. 2, `Update`, for any other: the incident got worse, was located or was repeated. `type_uid` is 200401 or 200402. `activity_name` and `type_name` say it in words |
+| `activity_id`, `type_uid` | 1, `Create`, for the alert that opens an incident. 2, `Update`, for any other: the incident got worse, was located or was repeated, or an execution was refused in it for the first time. `type_uid` is 200401 or 200402. `activity_name` and `type_name` say it in words |
 | `time`, `time_dt` | When the kernel saw it: in milliseconds since 1970, and as text with the nanoseconds |
 | `severity_id`, `severity` | 2 for low, 3 for medium, 4 for high and 5 for critical: the highest of the incident so far |
 | `status_id`, `status` | Always 1, `New`. The sensor does not know when somebody looks at a finding |
 | `is_alert` | Always true |
+| `action_id`, `disposition_id` | 2 and 2, `Denied` and `Blocked`, in a finding about an execution that the sensor [refused](detections/R1-direct-shell.md#refusing-the-shell) with `run -block`. `action` and `disposition` say it in words. They are missing in every other finding: there the sensor only watched. They are about this alert, not about the incident: a later update of the same finding does not have them, and `unmapped.incident.refusals` has the count |
 | `message` | What was seen, in words, as in the other format |
-| `metadata.version`, `metadata.profiles` | `1.10.0`, and the profiles that the line uses |
+| `metadata.version`, `metadata.profiles` | `1.10.0`, and the profiles that the line uses: `host` and `datetime`, and `security_control` in a finding about a refusal |
 | `metadata.product.*` | `shellwatch`, and the version of the sensor |
 | `metadata.uid`, `metadata.sequence` | An id that no other line has, and the number of the line in this run. A replay writes no id |
 | `metadata.is_truncated` | Part of the line was left out to keep it short. See `unmapped.lineage_left_out` and `unmapped.relays_left_out` |
@@ -141,7 +144,7 @@ It says what the other format says. Only the lines of `-metrics` are missing: th
 | `evidences[0].process.user.uid` | Its effective user. In an alert about credentials, the one after the change: who it became |
 | `evidences[0].process.parent_process.*` | The process that created it, with its `path` |
 | `evidences[0].process.ancestry` | The processes that it descends from, the nearest first, each with its `pid`, `uid`, `name` and `path`. The process itself is not in the list |
-| `evidences[0].file.*` | The file of `file.*` in the other format: `path`, `name`, the inode as `uid` and the owner as `owner.uid`. The name is empty when the path is not known |
+| `evidences[0].file.*` | The file of `file.*` in the other format: `path`, `name`, the inode as `uid` and the owner as `owner.uid`. In a finding about a refusal it is the file that was not let run. The name is empty when the path is not known, or when the process did not give a whole one |
 | `evidences[0].src_endpoint.*`, `evidences[0].dst_endpoint.*` | The end of the connection on this machine, and the other one. It says nothing about which of them connected |
 | `evidences[0].connection_info.*` | `direction_id` is 0, not known. `protocol_ver_id` is 4 or 6. `protocol_name` and `protocol_num` are `tcp` and 6, `udp` and 17, `sctp` and 132, or `mptcp` with no number |
 | `evidences[0].container.uid` | The container of the process |
@@ -153,10 +156,11 @@ What the schema has no attribute for. The names are the ones of the [fields of t
 
 | Attribute | What it holds |
 | --- | --- |
-| `unmapped.incident.*` | As `shellwatch.incident.*`. `change` tells apart what `activity_id` calls an update |
+| `unmapped.incident.*` | As `shellwatch.incident.*`. `change` tells apart what `activity_id` calls an update, `refused` among them, and `refusals` is how many executions were refused in the incident |
 | `unmapped.reasons`, `unmapped.trigger`, `unmapped.stdio`, `unmapped.cgroup` | As in the other format |
 | `unmapped.file`, `unmapped.image`, `unmapped.file_truncated`, `unmapped.args_truncated` | As in the other format |
 | `unmapped.credentials`, `unmapped.program`, `unmapped.started_by_kernel` | As in the other format |
+| `unmapped.refused` | As `shellwatch.refused`: what the process asked to run, the name of the file it led to, and whether it was refused by the file or by the program that asked |
 | `unmapped.lineage_complete`, `unmapped.lineage_left_out`, `unmapped.relays_left_out` | As in the other format. The lineage itself is in `evidences[0].process.ancestry` |
 | `unmapped.lineage` | Only the processes of the lineage whose program is on an overlay, each with its `entity_id` and its `layer_inode` |
 | `unmapped.relays` | For each relay, in the order of the evidence: its `entity_id`, which is the `process.uid` of its evidence, whether the shell reads from it and writes to it, through which processes, and its `layer_inode` |

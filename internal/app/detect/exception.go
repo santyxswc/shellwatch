@@ -9,6 +9,7 @@ package detect
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -154,6 +155,40 @@ func (x *Exceptions) Hits() []Hit {
 		hits[i] = Hit{ID: x.list[i].ID, Count: x.hits[i]}
 	}
 	return hits
+}
+
+// Files returns the executables that the exceptions for a rule name, each one
+// once, in the order they were given. It is what a kernel side that refuses is
+// told to let through: there the program alone decides, because where it runs
+// is known only here.
+func (x *Exceptions) Files(rule Rule) []domain.FileID {
+	if x == nil {
+		return nil
+	}
+	var files []domain.FileID
+	for i := range x.list {
+		if file := x.list[i].Executable.File; x.list[i].Rule == rule && !slices.Contains(files, file) {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
+// NamingShells returns the ids of the exceptions for a rule whose executable is
+// named like a shell or a script interpreter. A kernel side that lets such a
+// file through refuses nothing that it runs, so whoever turns refusing on is
+// told about them.
+func (x *Exceptions) NamingShells(rule Rule) []string {
+	if x == nil {
+		return nil
+	}
+	var ids []string
+	for i := range x.list {
+		if _, shell := interpreter(path.Base(x.list[i].Executable.Path)); shell && x.list[i].Rule == rule {
+			ids = append(ids, x.list[i].ID)
+		}
+	}
+	return ids
 }
 
 // match returns the first exception that covers what a rule found about a

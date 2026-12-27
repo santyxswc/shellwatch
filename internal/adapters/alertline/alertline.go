@@ -241,6 +241,8 @@ type Incident struct {
 	Change  string   `json:"change"`
 	Rules   []string `json:"rules"`
 	Signals uint64   `json:"signals"`
+	// Refusals is how many executions were refused in the incident.
+	Refusals uint64 `json:"refusals,omitempty"`
 	// Times is how many alerts have said exactly the same.
 	Times uint64 `json:"times,omitempty"`
 	Root  string `json:"root_entity_id"`
@@ -248,11 +250,43 @@ type Incident struct {
 
 // IncidentOf returns the incident of an alert.
 func (o Origin) IncidentOf(a *detect.Alert) *Incident {
-	out := &Incident{ID: a.Incident, Change: a.Change.String(), Signals: a.Signals, Times: a.Times, Root: o.Entity(a.Root)}
+	out := &Incident{ID: a.Incident, Change: a.Change.String(), Signals: a.Signals, Refusals: a.Refusals, Times: a.Times, Root: o.Entity(a.Root)}
 	for _, r := range a.Rules {
 		out.Rules = append(out.Rules, string(r))
 	}
 	return out
+}
+
+// Refused is an execution that the sensor did not let happen. File is the path
+// as the process gave it, and Image the name of the file that it led to.
+type Refused struct {
+	File          Text `json:"file"`
+	FileTruncated bool `json:"file_truncated,omitempty"`
+	Image         Text `json:"image,omitempty"`
+	// ByFile says that the file is named like a shell, and ByAsker that the
+	// program that asked for it is.
+	ByFile  bool `json:"by_file"`
+	ByAsker bool `json:"by_asker"`
+}
+
+// RefusedOf returns the execution that an alert says was refused, or nil when
+// it says no such thing.
+func RefusedOf(a *detect.Alert) *Refused {
+	r := a.Refused
+	if r == nil {
+		return nil
+	}
+	return &Refused{File: Text(r.Filename), FileTruncated: r.FilenameTruncated, Image: Text(r.Name), ByFile: r.ByFile, ByAsker: r.ByAsker}
+}
+
+// RefusedPath returns the path of the file that was refused, or nothing when
+// the process gave one that is relative or cut: written as a path it would
+// name another file.
+func RefusedPath(r *domain.Refused) Text {
+	if path.IsAbs(r.Filename) && !r.FilenameTruncated {
+		return Text(r.Filename)
+	}
+	return ""
 }
 
 // Stdio returns what the standard descriptors of the subject were.

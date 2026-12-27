@@ -45,6 +45,10 @@ const (
 	// imageEnv names a container image. With it every technique runs inside
 	// a container of that image, and the sensor watches from the host.
 	imageEnv = "SHELLWATCH_LAB_IMAGE"
+	// blockEnv, when set, makes the sensor of the lab refuse what the first
+	// detection calls critical, as `shellwatch run -block` does. A technique
+	// that gives no shell because it was refused is then not a failure.
+	blockEnv = "SHELLWATCH_LAB_BLOCK"
 	// reportEnv names a file to write the results to, as a Markdown table.
 	reportEnv = "SHELLWATCH_LAB_REPORT"
 )
@@ -111,6 +115,9 @@ type lab struct {
 	programs map[string]string
 	readErr  error
 
+	// block says that the sensor refuses executions.
+	block bool
+
 	runs    int
 	results []result
 }
@@ -122,6 +129,9 @@ type result struct {
 	worked   bool
 	measured string
 	why      string
+	// refused is how many alerts about the technique say that an execution
+	// was refused.
+	refused int
 }
 
 // requireKernel skips the test unless it can load programs into the kernel.
@@ -174,7 +184,12 @@ func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 	l.exited, l.programs = make(map[uint32]bool), make(map[string]string)
 	l.engine = detect.New(l.table, opts)
 
-	src, err := ebpfsource.Open(ebpfsource.Options{})
+	var how ebpfsource.Options
+	if os.Getenv(blockEnv) != "" {
+		l.block = true
+		how.Block = &ebpfsource.Block{Shells: detect.NamedShells(), Excepted: opts.Exceptions.Files(detect.DirectShell)}
+	}
+	src, err := ebpfsource.Open(how)
 	if err != nil {
 		t.Fatalf("open the sensor: %v", err)
 	}
@@ -658,14 +673,19 @@ func (l *lab) try(t *testing.T, tech *Technique) {
 		t.Skipf("%s: %s", res.skipped, printed)
 	}
 	res.worked = answered
-	if !answered {
-		t.Errorf("the technique did not give a working shell here (%v)\nthe shell said: %q\nthe script printed: %q", err, heard, printed)
-	}
-
 	var mine []detect.Alert
 	res.measured, mine = l.verdict(mark, port, a)
 	if len(mine) > 0 {
 		res.why = strings.Join(mine[0].Reasons, "; ")
+	}
+	for i := range mine {
+		if mine[i].Refused != nil {
+			res.refused++
+		}
+	}
+	// A shell that the sensor refused is what was asked of it.
+	if !answered && res.refused == 0 {
+		t.Errorf("the technique did not give a working shell here (%v)\nthe shell said: %q\nthe script printed: %q", err, heard, printed)
 	}
 	if want := tech.Expected(); res.measured != want {
 		t.Errorf("the sensor said %q, the technique expects %q\nalerts: %+v\nevery alert since it started: %+v\nthe sensor: %s", res.measured, want, mine, l.since(mark), l.explain())
@@ -731,8 +751,12 @@ func (l *lab) report(t *testing.T) {
 		switch {
 		case res.skipped != "":
 			measured = "not run: " + res.skipped
+		case !res.worked && res.refused > 0:
+			measured += " (refused: no shell)"
 		case !res.worked:
 			measured += " (the shell did not work)"
+		case res.refused > 0:
+			measured += " (something was refused, and the shell answered)"
 		}
 		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", res.tech.Name, res.tech.Expected(), measured, res.why)
 	}

@@ -47,13 +47,20 @@ const (
 	deviceUnknown = 0
 	// directionUnknown is a connection of which it is not known who made it.
 	directionUnknown = 0
+	// actionDenied and dispositionBlocked are what the sensor did with an
+	// execution that it refused: it did not let it happen.
+	actionDenied       = 2
+	dispositionBlocked = 2
 )
 
 // The profiles of the schema that a document uses: the machine and who acted
-// on it, and the times as text next to the numbers.
+// on it, and the times as text next to the numbers. The one for security
+// controls is used only by a finding about an execution that was refused: it
+// is the only time that the sensor does something with what it sees.
 const (
 	profileHost     = "host"
 	profileDatetime = "datetime"
+	profileControl  = "security_control"
 )
 
 // text is a string that can come from the watched system. It is written in
@@ -62,30 +69,35 @@ type text = alertline.Text
 
 // document is one line: a Detection Finding, or an Application Error for a
 // loss. The names of all the attributes but those under the last one are those
-// of the schema.
+// of the schema. The action and the disposition say what the sensor did with
+// what it saw, and are written only when it refused an execution.
 type document struct {
-	ActivityID   int          `json:"activity_id"`
-	ActivityName string       `json:"activity_name"`
-	CategoryUID  int          `json:"category_uid"`
-	CategoryName string       `json:"category_name"`
-	ClassUID     int          `json:"class_uid"`
-	ClassName    string       `json:"class_name"`
-	TypeUID      int          `json:"type_uid"`
-	TypeName     string       `json:"type_name"`
-	Time         int64        `json:"time"`
-	TimeDT       string       `json:"time_dt"`
-	SeverityID   int          `json:"severity_id"`
-	Severity     string       `json:"severity"`
-	StatusID     int          `json:"status_id,omitempty"`
-	Status       string       `json:"status,omitempty"`
-	IsAlert      bool         `json:"is_alert,omitempty"`
-	Message      text         `json:"message"`
-	Metadata     metadata     `json:"metadata"`
-	FindingInfo  *findingInfo `json:"finding_info,omitempty"`
-	Device       *device      `json:"device,omitempty"`
-	Actor        *actor       `json:"actor,omitempty"`
-	Evidences    []evidence   `json:"evidences,omitempty"`
-	Unmapped     unmapped     `json:"unmapped"`
+	ActivityID    int          `json:"activity_id"`
+	ActivityName  string       `json:"activity_name"`
+	CategoryUID   int          `json:"category_uid"`
+	CategoryName  string       `json:"category_name"`
+	ClassUID      int          `json:"class_uid"`
+	ClassName     string       `json:"class_name"`
+	TypeUID       int          `json:"type_uid"`
+	TypeName      string       `json:"type_name"`
+	Time          int64        `json:"time"`
+	TimeDT        string       `json:"time_dt"`
+	SeverityID    int          `json:"severity_id"`
+	Severity      string       `json:"severity"`
+	StatusID      int          `json:"status_id,omitempty"`
+	Status        string       `json:"status,omitempty"`
+	IsAlert       bool         `json:"is_alert,omitempty"`
+	ActionID      int          `json:"action_id,omitempty"`
+	Action        string       `json:"action,omitempty"`
+	DispositionID int          `json:"disposition_id,omitempty"`
+	Disposition   string       `json:"disposition,omitempty"`
+	Message       text         `json:"message"`
+	Metadata      metadata     `json:"metadata"`
+	FindingInfo   *findingInfo `json:"finding_info,omitempty"`
+	Device        *device      `json:"device,omitempty"`
+	Actor         *actor       `json:"actor,omitempty"`
+	Evidences     []evidence   `json:"evidences,omitempty"`
+	Unmapped      unmapped     `json:"unmapped"`
 }
 
 type metadata struct {
@@ -246,6 +258,8 @@ type unmapped struct {
 	LineageComplete bool              `json:"lineage_complete,omitempty"`
 	LineageLeftOut  int               `json:"lineage_left_out,omitempty"`
 	Lost            []alertline.Count `json:"lost,omitempty"`
+	// Refused is the execution that was not let happen.
+	Refused *alertline.Refused `json:"refused,omitempty"`
 	// Args are the arguments one by one, which the command line does not tell
 	// apart when one has a space in it.
 	Args []text `json:"args,omitempty"`
@@ -330,6 +344,11 @@ func (w *Writer) finding(a *detect.Alert) *document {
 	doc.IsAlert = true
 	doc.Message = alertline.Message(a)
 	doc.Metadata.Profiles = []string{profileHost, profileDatetime}
+	if a.Refused != nil {
+		doc.ActionID, doc.Action = actionDenied, "Denied"
+		doc.DispositionID, doc.Disposition = dispositionBlocked, "Blocked"
+		doc.Metadata.Profiles = append(doc.Metadata.Profiles, profileControl)
+	}
 
 	doc.FindingInfo = &findingInfo{
 		UID:      w.findingID(a.Incident),
@@ -441,7 +460,8 @@ func programOf(name text) *file {
 }
 
 // fileOf returns the file that an alert is about: the one with the code that
-// the process is going to run, or the program that gave it its privileges.
+// the process is going to run, the program that gave it its privileges, or the
+// one that it was not let run.
 func fileOf(a *detect.Alert) *file {
 	switch {
 	case a.Code != nil:
@@ -450,6 +470,11 @@ func fileOf(a *detect.Alert) *file {
 	case a.Creds != nil && a.Rule == detect.UntrustedProgram:
 		c := a.Creds
 		return described(alertline.Absolute(c.ProgramPath, c.ProgramPathTruncated), c.Program.File, c.Program.Owner)
+	case a.Refused != nil:
+		// The path is the one the process gave. One that is relative or cut
+		// is left to unmapped.refused.file: here it would name another file.
+		r := a.Refused
+		return described(alertline.RefusedPath(r), r.File, r.FileOwner)
 	default:
 		return nil
 	}
@@ -472,6 +497,8 @@ func groupAndMode(a *detect.Alert) (gid, mode string) {
 		return alertline.ID(a.Code.Group), alertline.Mode(a.Code.Mode)
 	case a.Creds != nil && a.Rule == detect.UntrustedProgram:
 		return alertline.ID(a.Creds.Program.Group), alertline.Mode(a.Creds.Program.Mode)
+	case a.Refused != nil:
+		return alertline.ID(a.Refused.FileGroup), alertline.Mode(a.Refused.FileMode)
 	default:
 		return "", ""
 	}
@@ -551,6 +578,7 @@ func (w *Writer) unmapped(a *detect.Alert) unmapped {
 		LineageComplete: a.Complete,
 	}
 	out.FileGID, out.FileMode = groupAndMode(a)
+	out.Refused = alertline.RefusedOf(a)
 	for i := range a.Lineage {
 		if l := &a.Lineage[i]; !l.ExeLayer.IsZero() {
 			out.Lineage = append(out.Lineage, layer{EntityID: w.origin.Entity(l.Key), LayerInode: alertline.Inode(l.ExeLayer)})

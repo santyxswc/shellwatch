@@ -257,6 +257,21 @@ func TestLoadPrograms(t *testing.T) {
 		})
 	}
 
+	// Whether the kernel can refuse an execution is asked the same way.
+	for _, tt := range tests {
+		t.Run("blocking "+tt.name, func(t *testing.T) {
+			c := collector(fstest.MapFS{})
+			c.CheckBlock = func() error { return tt.err }
+			facts := collect(t, c)
+			if facts.Block != tt.result || facts.BlockError != tt.said {
+				t.Errorf("Block = %v %q, want %v %q", facts.Block, facts.BlockError, tt.result, tt.said)
+			}
+		})
+	}
+	if facts := collect(t, collector(fstest.MapFS{})); facts.Block != app.ProbeFailed || facts.BlockError != "" {
+		t.Errorf("Block = %v %q when it is not asked", facts.Block, facts.BlockError)
+	}
+
 	// Without a loader the load is simply not tried.
 	if facts := collect(t, collector(fstest.MapFS{})); facts.Programs != app.ProbeFailed || facts.ProgramsError != "" {
 		t.Errorf("Programs = %v %q without a loader", facts.Programs, facts.ProgramsError)

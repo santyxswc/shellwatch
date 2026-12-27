@@ -291,6 +291,37 @@ func wireCode(flags uint32, names ...string) shellwatchSwCodeEvent {
 	return rec
 }
 
+// wireRefused returns the record of an execution that was refused.
+func wireRefused(flags uint32, filename, name, asker string) shellwatchSwRefusedEvent {
+	rec := shellwatchSwRefusedEvent{
+		Hdr:   wireHdr(shellwatchSwEventKindSW_EVENT_REFUSED),
+		Task:  wireTask("nc", 0),
+		File:  shellwatchSwFileId{Ino: 1<<40 + 601, Dev: 602},
+		Layer: shellwatchSwFileId{Ino: 603, Dev: 604},
+		Size:  1 << 33, Owner: 605, Group: 606, Mode: 0o100755,
+		Flags: flags,
+	}
+	fill(rec.Filename[:], filename)
+	fill(rec.Name[:], name)
+	fill(rec.Asker[:], asker)
+	return rec
+}
+
+// wantRefused is the event that wireRefused should decode to.
+func wantRefused(filename, name, asker string, truncated, byFile, byAsker bool) domain.Event {
+	ev := wantEvent(domain.KindRefused)
+	ev.Refused = &domain.Refused{
+		Process:   wantProcess("nc", false),
+		File:      domain.FileID{Ino: 1<<40 + 601, Dev: 602},
+		FileLayer: domain.FileID{Ino: 603, Dev: 604},
+		FileSize:  1 << 33, FileOwner: 605, FileGroup: 606, FileMode: 0o100755,
+		Filename: filename, FilenameTruncated: truncated,
+		Name: name, Asker: asker,
+		ByFile: byFile, ByAsker: byAsker,
+	}
+	return ev
+}
+
 // wireSnapshot returns a record of the task iterator.
 func wireSnapshot(comm string, flags uint32) shellwatchSwSnapshotRecord {
 	return shellwatchSwSnapshotRecord{TsNs: testBootNs, Task: wireTask(comm, flags)}
@@ -418,7 +449,8 @@ func ringRecords(tb testing.TB) map[string][]byte {
 		"creds": serialise(tb, wireCreds(credsInExec, credMapsRoot, credMapsRoot)),
 		"code":  serialise(tb, wireCode(codeInExec, "evil.so", "tmp")),
 		// A file that the kernel starts by itself.
-		"helper": serialise(tb, cutCode(codeHelper, "evil", "tmp")),
+		"helper":  serialise(tb, cutCode(codeHelper, "evil", "tmp")),
+		"refused": serialise(tb, wireRefused(refusedFile|refusedAsker, "/bin/sh", "dash", "bash")),
 	}
 }
 
@@ -503,6 +535,28 @@ func TestDecode(t *testing.T) {
 			want: wantCgroup("/a", false),
 		},
 		{name: "rmdir", raw: serialise(t, wireCgroup(rmdir, "/a/b", cgroupPathTruncated)), want: wantCgroupGone()},
+		{
+			name: "refused for the file", raw: serialise(t, wireRefused(refusedFile, "/bin/sh", "dash", "nc")),
+			want: wantRefused("/bin/sh", "dash", "nc", false, true, false),
+		},
+		{
+			name: "refused for who asked", raw: serialise(t, wireRefused(refusedAsker, "./id", "id", "bash")),
+			want: wantRefused("./id", "id", "bash", false, false, true),
+		},
+		{
+			name: "refused for both with a cut filename",
+			raw:  serialise(t, wireRefused(refusedFile|refusedAsker|refusedTruncated, fullName, "sh", "sh")),
+			want: wantRefused(fullName, "sh", "sh", true, true, true),
+		},
+		{
+			name: "refused with names without terminator", raw: serialise(t, wireRefused(refusedFile, "", fullImage, fullImage)),
+			want: wantRefused("", fullImage, fullImage, false, true, false),
+		},
+		{
+			name: "refused with unrelated flag bits",
+			raw:  serialise(t, wireRefused(^uint32(refusedFile|refusedAsker|refusedTruncated), "/bin/sh", "sh\x00junk", "nc")),
+			want: wantRefused("/bin/sh", "sh", "nc", false, false, false),
+		},
 		{name: "code", raw: serialise(t, wireCode(0, "evil.so", "lib", "tmp")), want: wantCode("/tmp/lib/evil.so", false, false)},
 		{name: "code of a file in the root", raw: serialise(t, wireCode(0, "evil")), want: wantCode("/evil", false, false)},
 		{name: "code with no names", raw: serialise(t, wireCode(0)), want: wantCode("", false, false)},
@@ -682,7 +736,7 @@ func TestDecodeRejects(t *testing.T) {
 		{
 			name: "kind past the last one",
 			raw:  unknown(uint32(shellwatchSwEventKindSW_EVENT_KIND_MAX)),
-			text: "unknown record kind 8",
+			text: "unknown record kind 9",
 		},
 		{name: "huge kind", raw: unknown(^uint32(0)), text: "unknown record kind 4294967295"},
 	}
@@ -963,6 +1017,7 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		domain.KindLoss:       ev.Loss != nil,
 		domain.KindCreds:      ev.Creds != nil,
 		domain.KindCode:       ev.Code != nil,
+		domain.KindRefused:    ev.Refused != nil,
 	}
 	for kind, present := range payloads {
 		if present != (kind == ev.Kind) {
@@ -985,6 +1040,7 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		cgroup shellwatchSwCgroupEvent
 		code   shellwatchSwCodeEvent
 		creds  shellwatchSwCredsEvent
+		refuse shellwatchSwRefusedEvent
 	)
 	var p *domain.Process
 	switch ev.Kind {
@@ -998,6 +1054,8 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		p = &ev.Creds.Process
 	case domain.KindCode:
 		p = &ev.Code.Process
+	case domain.KindRefused:
+		p = &ev.Refused.Process
 	}
 	if p != nil {
 		checkAddresses(t, p)
@@ -1028,6 +1086,11 @@ func checkDecoded(t *testing.T, ev domain.Event) {
 		field("Comm", ev.Code.Comm, len(task.Comm))
 		// The names, with a slash before each.
 		field("Path", ev.Code.Path, len(code.Path.Name)*(len(code.Path.Name[0])+1))
+	case domain.KindRefused:
+		field("Comm", ev.Refused.Comm, len(task.Comm))
+		field("Filename", ev.Refused.Filename, len(refuse.Filename))
+		field("Name", ev.Refused.Name, len(refuse.Name))
+		field("Asker", ev.Refused.Asker, len(refuse.Asker))
 	}
 }
 

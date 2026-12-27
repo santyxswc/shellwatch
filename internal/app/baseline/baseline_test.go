@@ -75,6 +75,16 @@ func TestWhatIsProposed(t *testing.T) {
 	}
 }
 
+func TestWhatWasRefusedIsNotProposed(t *testing.T) {
+	// Without the refusal this is the service of the first case above.
+	const unit = "/system.slice/ftp.service"
+	line := []proctable.Entry{program(9, "/usr/bin/ftpd", unit)}
+	a := &detect.Alert{Rule: detect.DirectShell, Refused: &domain.Refused{Filename: "/bin/sh", ByFile: true}}
+	if f := New(proctable.New(proctable.Options{})).judge(a, line); f.Refused == "" || f.Cgroup != "" || f.DescendsFrom != "" {
+		t.Errorf("proposed %+v", f)
+	}
+}
+
 // TestWhatAnIntruderRunsInAServiceIsNotProposed has a shell on a connection
 // inside a service, and what is typed into it.
 func TestWhatAnIntruderRunsInAServiceIsNotProposed(t *testing.T) {

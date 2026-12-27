@@ -86,7 +86,8 @@ const (
 	shellwatchSwEventKindSW_EVENT_CGROUP_RMDIR shellwatchSwEventKind = 5
 	shellwatchSwEventKindSW_EVENT_CREDS        shellwatchSwEventKind = 6
 	shellwatchSwEventKindSW_EVENT_CODE         shellwatchSwEventKind = 7
-	shellwatchSwEventKindSW_EVENT_KIND_MAX     shellwatchSwEventKind = 8
+	shellwatchSwEventKindSW_EVENT_REFUSED      shellwatchSwEventKind = 8
+	shellwatchSwEventKindSW_EVENT_KIND_MAX     shellwatchSwEventKind = 9
 )
 
 type shellwatchSwExecEvent struct {
@@ -167,12 +168,33 @@ type shellwatchSwProgram struct {
 	Pad      uint32
 }
 
+type shellwatchSwRefusedEvent struct {
+	_        structs.HostLayout
+	Hdr      shellwatchSwEventHdr
+	Task     shellwatchSwTask
+	File     shellwatchSwFileId
+	Layer    shellwatchSwFileId
+	Size     uint64
+	Owner    uint32
+	Group    uint32
+	Mode     uint32
+	Flags    uint32
+	Filename [256]int8
+	Name     [64]int8
+	Asker    [64]int8
+}
+
 type shellwatchSwSeenKey struct {
 	_       structs.HostLayout
 	StartNs uint64
 	Number  uint64
 	Pid     uint32
 	Kind    uint32
+}
+
+type shellwatchSwShellName struct {
+	_    structs.HostLayout
+	Name [16]int8
 }
 
 type shellwatchSwSnapshotRecord struct {
@@ -231,13 +253,20 @@ type shellwatchSwTaskNote struct {
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
+	shellwatchMapSwBlockBorn            = "sw_block_born"
+	shellwatchMapSwBlockExcepted        = "sw_block_excepted"
 	shellwatchMapSwEvents               = "sw_events"
 	shellwatchMapSwLost                 = "sw_lost"
 	shellwatchMapSwSeen                 = "sw_seen"
+	shellwatchMapSwShellNames           = "sw_shell_names"
 	shellwatchMapSwSnapshotScratch      = "sw_snapshot_scratch"
 	shellwatchMapSwTaskNotes            = "sw_task_notes"
 	shellwatchMapSwWantedFiles          = "sw_wanted_files"
 	shellwatchMapSwWantedProcs          = "sw_wanted_procs"
+	shellwatchProgSwBlock               = "sw_block"
+	shellwatchProgSwBlockBornAt         = "sw_block_born_at"
+	shellwatchProgSwBlockBornSpare      = "sw_block_born_spare"
+	shellwatchProgSwBlockSpare          = "sw_block_spare"
 	shellwatchProgSwCgroupMkdir         = "sw_cgroup_mkdir"
 	shellwatchProgSwCgroupRmdir         = "sw_cgroup_rmdir"
 	shellwatchProgSwCode                = "sw_code"
@@ -277,6 +306,7 @@ const (
 	shellwatchVarSwUnusedPath           = "sw_unused_path"
 	shellwatchVarSwUnusedProcKey        = "sw_unused_proc_key"
 	shellwatchVarSwUnusedProgram        = "sw_unused_program"
+	shellwatchVarSwUnusedRefusedEvent   = "sw_unused_refused_event"
 	shellwatchVarSwUnusedSnapshotRecord = "sw_unused_snapshot_record"
 	shellwatchVarSwUnusedTask           = "sw_unused_task"
 )
@@ -323,35 +353,42 @@ type shellwatchSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchProgramSpecs struct {
-	SwCgroupMkdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_mkdir"`
-	SwCgroupRmdir  *ebpf.ProgramSpec `ebpf:"sw_cgroup_rmdir"`
-	SwCode         *ebpf.ProgramSpec `ebpf:"sw_code"`
-	SwCodeExec     *ebpf.ProgramSpec `ebpf:"sw_code_exec"`
-	SwCodeSpare    *ebpf.ProgramSpec `ebpf:"sw_code_spare"`
-	SwCreds        *ebpf.ProgramSpec `ebpf:"sw_creds"`
-	SwCredsSpare   *ebpf.ProgramSpec `ebpf:"sw_creds_spare"`
-	SwExec         *ebpf.ProgramSpec `ebpf:"sw_exec"`
-	SwExecCheck    *ebpf.ProgramSpec `ebpf:"sw_exec_check"`
-	SwExecCreds    *ebpf.ProgramSpec `ebpf:"sw_exec_creds"`
-	SwExecPrepares *ebpf.ProgramSpec `ebpf:"sw_exec_prepares"`
-	SwExecSpare    *ebpf.ProgramSpec `ebpf:"sw_exec_spare"`
-	SwExit         *ebpf.ProgramSpec `ebpf:"sw_exit"`
-	SwExitCheck    *ebpf.ProgramSpec `ebpf:"sw_exit_check"`
-	SwExitSpare    *ebpf.ProgramSpec `ebpf:"sw_exit_spare"`
-	SwFork         *ebpf.ProgramSpec `ebpf:"sw_fork"`
-	SwForkCheck    *ebpf.ProgramSpec `ebpf:"sw_fork_check"`
-	SwForkSpare    *ebpf.ProgramSpec `ebpf:"sw_fork_spare"`
-	SwHolders      *ebpf.ProgramSpec `ebpf:"sw_holders"`
-	SwSnapshot     *ebpf.ProgramSpec `ebpf:"sw_snapshot"`
+	SwBlock          *ebpf.ProgramSpec `ebpf:"sw_block"`
+	SwBlockBornAt    *ebpf.ProgramSpec `ebpf:"sw_block_born_at"`
+	SwBlockBornSpare *ebpf.ProgramSpec `ebpf:"sw_block_born_spare"`
+	SwBlockSpare     *ebpf.ProgramSpec `ebpf:"sw_block_spare"`
+	SwCgroupMkdir    *ebpf.ProgramSpec `ebpf:"sw_cgroup_mkdir"`
+	SwCgroupRmdir    *ebpf.ProgramSpec `ebpf:"sw_cgroup_rmdir"`
+	SwCode           *ebpf.ProgramSpec `ebpf:"sw_code"`
+	SwCodeExec       *ebpf.ProgramSpec `ebpf:"sw_code_exec"`
+	SwCodeSpare      *ebpf.ProgramSpec `ebpf:"sw_code_spare"`
+	SwCreds          *ebpf.ProgramSpec `ebpf:"sw_creds"`
+	SwCredsSpare     *ebpf.ProgramSpec `ebpf:"sw_creds_spare"`
+	SwExec           *ebpf.ProgramSpec `ebpf:"sw_exec"`
+	SwExecCheck      *ebpf.ProgramSpec `ebpf:"sw_exec_check"`
+	SwExecCreds      *ebpf.ProgramSpec `ebpf:"sw_exec_creds"`
+	SwExecPrepares   *ebpf.ProgramSpec `ebpf:"sw_exec_prepares"`
+	SwExecSpare      *ebpf.ProgramSpec `ebpf:"sw_exec_spare"`
+	SwExit           *ebpf.ProgramSpec `ebpf:"sw_exit"`
+	SwExitCheck      *ebpf.ProgramSpec `ebpf:"sw_exit_check"`
+	SwExitSpare      *ebpf.ProgramSpec `ebpf:"sw_exit_spare"`
+	SwFork           *ebpf.ProgramSpec `ebpf:"sw_fork"`
+	SwForkCheck      *ebpf.ProgramSpec `ebpf:"sw_fork_check"`
+	SwForkSpare      *ebpf.ProgramSpec `ebpf:"sw_fork_spare"`
+	SwHolders        *ebpf.ProgramSpec `ebpf:"sw_holders"`
+	SwSnapshot       *ebpf.ProgramSpec `ebpf:"sw_snapshot"`
 }
 
 // shellwatchMapSpecs contains maps before they are loaded into the kernel.
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type shellwatchMapSpecs struct {
+	SwBlockBorn       *ebpf.MapSpec `ebpf:"sw_block_born"`
+	SwBlockExcepted   *ebpf.MapSpec `ebpf:"sw_block_excepted"`
 	SwEvents          *ebpf.MapSpec `ebpf:"sw_events"`
 	SwLost            *ebpf.MapSpec `ebpf:"sw_lost"`
 	SwSeen            *ebpf.MapSpec `ebpf:"sw_seen"`
+	SwShellNames      *ebpf.MapSpec `ebpf:"sw_shell_names"`
 	SwSnapshotScratch *ebpf.MapSpec `ebpf:"sw_snapshot_scratch"`
 	SwTaskNotes       *ebpf.MapSpec `ebpf:"sw_task_notes"`
 	SwWantedFiles     *ebpf.MapSpec `ebpf:"sw_wanted_files"`
@@ -381,6 +418,7 @@ type shellwatchVariableSpecs struct {
 	SwUnusedPath           *ebpf.VariableSpec `ebpf:"sw_unused_path"`
 	SwUnusedProcKey        *ebpf.VariableSpec `ebpf:"sw_unused_proc_key"`
 	SwUnusedProgram        *ebpf.VariableSpec `ebpf:"sw_unused_program"`
+	SwUnusedRefusedEvent   *ebpf.VariableSpec `ebpf:"sw_unused_refused_event"`
 	SwUnusedSnapshotRecord *ebpf.VariableSpec `ebpf:"sw_unused_snapshot_record"`
 	SwUnusedTask           *ebpf.VariableSpec `ebpf:"sw_unused_task"`
 }
@@ -405,9 +443,12 @@ func (o *shellwatchObjects) Close() error {
 //
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchMaps struct {
+	SwBlockBorn       *ebpf.Map `ebpf:"sw_block_born"`
+	SwBlockExcepted   *ebpf.Map `ebpf:"sw_block_excepted"`
 	SwEvents          *ebpf.Map `ebpf:"sw_events"`
 	SwLost            *ebpf.Map `ebpf:"sw_lost"`
 	SwSeen            *ebpf.Map `ebpf:"sw_seen"`
+	SwShellNames      *ebpf.Map `ebpf:"sw_shell_names"`
 	SwSnapshotScratch *ebpf.Map `ebpf:"sw_snapshot_scratch"`
 	SwTaskNotes       *ebpf.Map `ebpf:"sw_task_notes"`
 	SwWantedFiles     *ebpf.Map `ebpf:"sw_wanted_files"`
@@ -416,9 +457,12 @@ type shellwatchMaps struct {
 
 func (m *shellwatchMaps) Close() error {
 	return _ShellwatchClose(
+		m.SwBlockBorn,
+		m.SwBlockExcepted,
 		m.SwEvents,
 		m.SwLost,
 		m.SwSeen,
+		m.SwShellNames,
 		m.SwSnapshotScratch,
 		m.SwTaskNotes,
 		m.SwWantedFiles,
@@ -449,6 +493,7 @@ type shellwatchVariables struct {
 	SwUnusedPath           *ebpf.Variable `ebpf:"sw_unused_path"`
 	SwUnusedProcKey        *ebpf.Variable `ebpf:"sw_unused_proc_key"`
 	SwUnusedProgram        *ebpf.Variable `ebpf:"sw_unused_program"`
+	SwUnusedRefusedEvent   *ebpf.Variable `ebpf:"sw_unused_refused_event"`
 	SwUnusedSnapshotRecord *ebpf.Variable `ebpf:"sw_unused_snapshot_record"`
 	SwUnusedTask           *ebpf.Variable `ebpf:"sw_unused_task"`
 }
@@ -457,30 +502,38 @@ type shellwatchVariables struct {
 //
 // It can be passed to loadShellwatchObjects or ebpf.CollectionSpec.LoadAndAssign.
 type shellwatchPrograms struct {
-	SwCgroupMkdir  *ebpf.Program `ebpf:"sw_cgroup_mkdir"`
-	SwCgroupRmdir  *ebpf.Program `ebpf:"sw_cgroup_rmdir"`
-	SwCode         *ebpf.Program `ebpf:"sw_code"`
-	SwCodeExec     *ebpf.Program `ebpf:"sw_code_exec"`
-	SwCodeSpare    *ebpf.Program `ebpf:"sw_code_spare"`
-	SwCreds        *ebpf.Program `ebpf:"sw_creds"`
-	SwCredsSpare   *ebpf.Program `ebpf:"sw_creds_spare"`
-	SwExec         *ebpf.Program `ebpf:"sw_exec"`
-	SwExecCheck    *ebpf.Program `ebpf:"sw_exec_check"`
-	SwExecCreds    *ebpf.Program `ebpf:"sw_exec_creds"`
-	SwExecPrepares *ebpf.Program `ebpf:"sw_exec_prepares"`
-	SwExecSpare    *ebpf.Program `ebpf:"sw_exec_spare"`
-	SwExit         *ebpf.Program `ebpf:"sw_exit"`
-	SwExitCheck    *ebpf.Program `ebpf:"sw_exit_check"`
-	SwExitSpare    *ebpf.Program `ebpf:"sw_exit_spare"`
-	SwFork         *ebpf.Program `ebpf:"sw_fork"`
-	SwForkCheck    *ebpf.Program `ebpf:"sw_fork_check"`
-	SwForkSpare    *ebpf.Program `ebpf:"sw_fork_spare"`
-	SwHolders      *ebpf.Program `ebpf:"sw_holders"`
-	SwSnapshot     *ebpf.Program `ebpf:"sw_snapshot"`
+	SwBlock          *ebpf.Program `ebpf:"sw_block"`
+	SwBlockBornAt    *ebpf.Program `ebpf:"sw_block_born_at"`
+	SwBlockBornSpare *ebpf.Program `ebpf:"sw_block_born_spare"`
+	SwBlockSpare     *ebpf.Program `ebpf:"sw_block_spare"`
+	SwCgroupMkdir    *ebpf.Program `ebpf:"sw_cgroup_mkdir"`
+	SwCgroupRmdir    *ebpf.Program `ebpf:"sw_cgroup_rmdir"`
+	SwCode           *ebpf.Program `ebpf:"sw_code"`
+	SwCodeExec       *ebpf.Program `ebpf:"sw_code_exec"`
+	SwCodeSpare      *ebpf.Program `ebpf:"sw_code_spare"`
+	SwCreds          *ebpf.Program `ebpf:"sw_creds"`
+	SwCredsSpare     *ebpf.Program `ebpf:"sw_creds_spare"`
+	SwExec           *ebpf.Program `ebpf:"sw_exec"`
+	SwExecCheck      *ebpf.Program `ebpf:"sw_exec_check"`
+	SwExecCreds      *ebpf.Program `ebpf:"sw_exec_creds"`
+	SwExecPrepares   *ebpf.Program `ebpf:"sw_exec_prepares"`
+	SwExecSpare      *ebpf.Program `ebpf:"sw_exec_spare"`
+	SwExit           *ebpf.Program `ebpf:"sw_exit"`
+	SwExitCheck      *ebpf.Program `ebpf:"sw_exit_check"`
+	SwExitSpare      *ebpf.Program `ebpf:"sw_exit_spare"`
+	SwFork           *ebpf.Program `ebpf:"sw_fork"`
+	SwForkCheck      *ebpf.Program `ebpf:"sw_fork_check"`
+	SwForkSpare      *ebpf.Program `ebpf:"sw_fork_spare"`
+	SwHolders        *ebpf.Program `ebpf:"sw_holders"`
+	SwSnapshot       *ebpf.Program `ebpf:"sw_snapshot"`
 }
 
 func (p *shellwatchPrograms) Close() error {
 	return _ShellwatchClose(
+		p.SwBlock,
+		p.SwBlockBornAt,
+		p.SwBlockBornSpare,
+		p.SwBlockSpare,
 		p.SwCgroupMkdir,
 		p.SwCgroupRmdir,
 		p.SwCode,

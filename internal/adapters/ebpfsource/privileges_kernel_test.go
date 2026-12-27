@@ -42,6 +42,8 @@ const (
 const (
 	withPtrace    = "with-ptrace"
 	withoutPtrace = "without-ptrace"
+	// withBlock is withPtrace for a source that refuses executions.
+	withBlock = "with-block"
 )
 
 // serviceUID is the user the copy runs as.
@@ -73,7 +75,13 @@ func useWithoutPrivileges(mode string) {
 		}()
 	}
 
-	src, err := Open(Options{})
+	opts, programs := Options{}, 20
+	if mode == withBlock {
+		// Four more programs: the ones that refuse, and the ones that note
+		// down whom to refuse.
+		opts, programs = refusing(), 24
+	}
+	src, err := Open(opts)
 	if err != nil {
 		fail("Open: %v", err)
 	}
@@ -110,11 +118,16 @@ func useWithoutPrivileges(mode string) {
 		}
 	}
 
-	if err := stillSees(src, mode == withPtrace); err != nil {
+	if err := stillSees(src, mode != withoutPtrace); err != nil {
 		fail("%v", err)
 	}
-	if m, err := src.Metrics(); err != nil || len(m.Programs) != 20 {
-		fail("the metrics have %d programs, err = %v", len(m.Programs), err)
+	if mode == withBlock {
+		if err := stillRefuses(src); err != nil {
+			fail("%v", err)
+		}
+	}
+	if m, err := src.Metrics(); err != nil || len(m.Programs) != programs {
+		fail("the metrics have %d programs, err = %v, want %d", len(m.Programs), err, programs)
 	}
 	if _, err := src.Lost(); err != nil {
 		fail("Lost: %v", err)
@@ -254,9 +267,13 @@ func TestASourceGoesOnWithoutItsPrivileges(t *testing.T) {
 	}{
 		{mode: withPtrace, caps: []uintptr{unix.CAP_BPF, unix.CAP_PERFMON, unix.CAP_SYS_PTRACE}},
 		{mode: withoutPtrace, caps: []uintptr{unix.CAP_BPF, unix.CAP_PERFMON}},
+		{mode: withBlock, caps: []uintptr{unix.CAP_BPF, unix.CAP_PERFMON, unix.CAP_SYS_PTRACE}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.mode, func(t *testing.T) {
+			if tt.mode == withBlock {
+				requireBlock(t)
+			}
 			var stderr strings.Builder
 			cmd := exec.Command(launcher(t))
 			cmd.Dir = "/"

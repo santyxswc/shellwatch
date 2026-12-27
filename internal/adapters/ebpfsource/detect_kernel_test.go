@@ -39,6 +39,8 @@ type watcher struct {
 	engine *detect.Engine
 	alerts []detect.Alert
 	events int
+	// refused are the executions that the kernel side did not let happen.
+	refused []*domain.Refused
 }
 
 // watch loads the programs and detaches them when the test ends.
@@ -77,6 +79,9 @@ func (w *watcher) until(what string, match func(domain.Event) bool) {
 		w.events++
 		w.table.Apply(ev)
 		w.alerts = append(w.alerts, w.engine.Apply(ev)...)
+		if ev.Kind == domain.KindRefused {
+			w.refused = append(w.refused, ev.Refused)
+		}
 		for _, q := range w.engine.Questions() {
 			w.src.Ask(q)
 		}

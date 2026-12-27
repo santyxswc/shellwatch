@@ -173,6 +173,8 @@ type ownFields struct {
 	LineageLeftOut int               `json:"lineage_left_out,omitempty"`
 	Lost           []alertline.Count `json:"lost,omitempty"`
 	Metrics        *metrics          `json:"metrics,omitempty"`
+	// Refused is the execution that was not let happen.
+	Refused *alertline.Refused `json:"refused,omitempty"`
 }
 
 type ancestor struct {
@@ -229,6 +231,10 @@ func (w *Writer) alert(a *detect.Alert) *document {
 	doc.Event.Kind = "alert"
 	doc.Event.Category = []string{"intrusion_detection", "process"}
 	doc.Event.Type = []string{"info"}
+	if a.Refused != nil {
+		// The schema has a word for what was not let happen.
+		doc.Event.Type = []string{"denied"}
+	}
 	doc.Event.Dataset = product + ".alert"
 	doc.Event.Action = "incident-" + a.Change.String()
 	doc.Event.Code = string(a.Rule)
@@ -336,7 +342,8 @@ func (w *Writer) subject(a *detect.Alert) *process {
 }
 
 // fileOf returns the file that an alert is about: the one with the code that
-// the process is going to run, or the program that gave it its privileges.
+// the process is going to run, the program that gave it its privileges, or the
+// one that it was not let run.
 func fileOf(a *detect.Alert) *file {
 	switch {
 	case a.Code != nil:
@@ -346,6 +353,11 @@ func fileOf(a *detect.Alert) *file {
 		c := a.Creds
 		p := &c.Program
 		return &file{Path: alertline.Absolute(c.ProgramPath, c.ProgramPathTruncated), Inode: alertline.Inode(p.File), UID: alertline.ID(p.Owner), GID: alertline.ID(p.Group), Mode: alertline.Mode(p.Mode)}
+	case a.Refused != nil:
+		// The path is the one the process gave. One that is relative or cut
+		// is left to shellwatch.refused.file: here it would name another file.
+		r := a.Refused
+		return &file{Path: alertline.RefusedPath(r), Inode: alertline.Inode(r.File), UID: alertline.ID(r.FileOwner), GID: alertline.ID(r.FileGroup), Mode: alertline.Mode(r.FileMode)}
 	default:
 		return nil
 	}
@@ -402,6 +414,7 @@ func (w *Writer) own(a *detect.Alert) ownFields {
 	for i := range a.Relays {
 		out.Relays = append(out.Relays, w.relay(&a.Relays[i]))
 	}
+	out.Refused = alertline.RefusedOf(a)
 	if a.Creds != nil {
 		out.Credentials = alertline.CredentialsOf(a.Creds)
 		if a.Creds.InExec && !a.Creds.ProgramUnknown {
