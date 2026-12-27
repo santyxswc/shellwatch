@@ -48,6 +48,10 @@ type Options struct {
 	// first detection calls critical. Open fails when the kernel cannot do it:
 	// a sensor that was asked to refuse never goes on only watching.
 	Block *Block
+	// RootOf is the process whose root directory is taken for that of the
+	// machine, where /etc is looked for. Zero means the first process. The
+	// tests set it, to watch a tree of their own.
+	RootOf uint32
 }
 
 // Block is what the kernel side decides a refusal with. Both lists come from
@@ -125,6 +129,11 @@ func Open(opts Options) (*Source, error) {
 	if err := setSelf(spec); err != nil {
 		return nil, err
 	}
+	if opts.RootOf != 0 {
+		if err := spec.Variables[shellwatchVarSwRootPid].Set(opts.RootOf); err != nil {
+			return nil, fmt.Errorf("set the process that has the root directory of the machine: %w", err)
+		}
+	}
 
 	s := &Source{clock: clock, procRoot: "/proc", lost: make(map[shellwatchSwEventKind]uint64)}
 	if s.objs, err = load(spec, opts.Block != nil); err != nil {
@@ -183,6 +192,20 @@ func (s *Source) start(opts Options) error {
 		{"bpf_prog_kallsyms_add", s.objs.SwBpfTakenSpare},
 		{"security_bpf_prog", s.objs.SwBpf},
 		{"security_bpf_prog", s.objs.SwBpfSpare},
+		{"security_file_open", s.objs.SwAccountOpen},
+		{"security_file_open", s.objs.SwAccountOpenSpare},
+		{"locks_remove_file", s.objs.SwAccountClose},
+		{"locks_remove_file", s.objs.SwAccountCloseSpare},
+		{"security_mmap_file", s.objs.SwAccountMap},
+		{"security_mmap_file", s.objs.SwAccountMapSpare},
+		{"security_inode_rename", s.objs.SwAccountRename},
+		{"security_inode_rename", s.objs.SwAccountRenameSpare},
+		{"security_inode_link", s.objs.SwAccountLink},
+		{"security_inode_link", s.objs.SwAccountLinkSpare},
+		{"security_inode_symlink", s.objs.SwAccountSymlink},
+		{"security_inode_symlink", s.objs.SwAccountSymlinkSpare},
+		{"vfs_truncate", s.objs.SwAccountTruncate},
+		{"vfs_truncate", s.objs.SwAccountTruncateSpare},
 	}
 	for _, h := range hooks {
 		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})

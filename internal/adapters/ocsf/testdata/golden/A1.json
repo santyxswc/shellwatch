@@ -1,0 +1,191 @@
+{
+  "activity_id": 1,
+  "activity_name": "Create",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "class_uid": 2004,
+  "class_name": "Detection Finding",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create",
+  "time": 1767323045000,
+  "time_dt": "2026-01-02T03:04:05.000006789Z",
+  "severity_id": 3,
+  "severity": "Medium",
+  "status_id": 1,
+  "status": "New",
+  "is_alert": true,
+  "message": "account-change: bash (pid 42): first reason; second reason",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "shellwatch",
+      "vendor_name": "shellwatch",
+      "version": "1.2.3"
+    },
+    "profiles": [
+      "host",
+      "datetime"
+    ],
+    "uid": "RUN42-1",
+    "sequence": 1
+  },
+  "finding_info": {
+    "uid": "RUN42-incident-1",
+    "title": "account-change: bash (pid 42)",
+    "desc": "first reason; second reason",
+    "created_time": 1767323045000,
+    "analytic": {
+      "type_id": 1,
+      "type": "Rule",
+      "uid": "A1",
+      "name": "account-change",
+      "desc": "A process changed a file that says who may log in to the machine or who may become root, and not the way the tools of the system do."
+    },
+    "attacks": [
+      {
+        "tactic": {
+          "uid": "TA0003",
+          "name": "Persistence"
+        },
+        "technique": {
+          "uid": "T1136",
+          "name": "Create Account"
+        },
+        "sub_technique": {
+          "uid": "T1136.001",
+          "name": "Local Account"
+        }
+      },
+      {
+        "tactic": {
+          "uid": "TA0003",
+          "name": "Persistence"
+        },
+        "technique": {
+          "uid": "T1098",
+          "name": "Account Manipulation"
+        }
+      },
+      {
+        "tactic": {
+          "uid": "TA0004",
+          "name": "Privilege Escalation"
+        },
+        "technique": {
+          "uid": "T1548",
+          "name": "Abuse Elevation Control Mechanism"
+        },
+        "sub_technique": {
+          "uid": "T1548.003",
+          "name": "Sudo and Sudo Caching"
+        }
+      }
+    ]
+  },
+  "device": {
+    "hostname": "web-01",
+    "boot_uid": "0b5c1f9e-1111-2222-3333-444455556666",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "actor": {
+    "process": {
+      "pid": 42,
+      "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+      "name": "bash"
+    },
+    "user": {
+      "uid": "0"
+    }
+  },
+  "evidences": [
+    {
+      "name": "subject",
+      "process": {
+        "pid": 42,
+        "uid": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000",
+        "name": "bash",
+        "cmd_line": "sh -c echo 'lab::0:0::/:/bin/sh' >> /etc/passwd",
+        "created_time": 1767322985000,
+        "created_time_dt": "2026-01-02T03:03:05.000006789Z",
+        "file": {
+          "name": "dash",
+          "path": "/usr/bin/dash",
+          "type_id": 1
+        },
+        "user": {
+          "uid": "0"
+        },
+        "parent_process": {
+          "pid": 7,
+          "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+          "name": "sshd",
+          "path": "/usr/sbin/sshd"
+        },
+        "ancestry": [
+          {
+            "pid": 7,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-7-3540000000000",
+            "name": "sshd",
+            "path": "/usr/sbin/sshd"
+          },
+          {
+            "pid": 1,
+            "uid": "0b5c1f9e-1111-2222-3333-444455556666-1-0",
+            "name": "systemd",
+            "path": "/usr/lib/systemd/systemd"
+          }
+        ]
+      },
+      "file": {
+        "name": "passwd",
+        "path": "/etc/passwd",
+        "type_id": 1,
+        "uid": "960",
+        "owner": {
+          "uid": "0"
+        }
+      },
+      "container": {
+        "uid": "3f2a9c1d3f2a"
+      }
+    }
+  ],
+  "unmapped": {
+    "incident": {
+      "id": 1,
+      "change": "opened",
+      "rules": [
+        "A1"
+      ],
+      "signals": 1,
+      "root_entity_id": "0b5c1f9e-1111-2222-3333-444455556666-42-3540000000000"
+    },
+    "reasons": [
+      "first reason",
+      "second reason"
+    ],
+    "trigger": "account",
+    "file": "/usr/bin/dash",
+    "image": "dash",
+    "stdio": [
+      "closed",
+      "closed",
+      "closed"
+    ],
+    "cgroup": "/system.slice/ssh.service",
+    "lineage_complete": true,
+    "account": {
+      "path": "/etc/passwd",
+      "how": "opened",
+      "write_only": true
+    },
+    "args": [
+      "sh",
+      "-c",
+      "echo 'lab::0:0::/:/bin/sh' >> /etc/passwd"
+    ],
+    "file_gid": "0",
+    "file_mode": "0644"
+  }
+}

@@ -75,11 +75,11 @@ func useWithoutPrivileges(mode string) {
 		}()
 	}
 
-	opts, programs := Options{}, 31
+	opts, programs := Options{}, 45
 	if mode == withBlock {
 		// Four more programs: the ones that refuse, and the ones that note
 		// down whom to refuse.
-		opts, programs = refusing(), 35
+		opts, programs = refusing(), 49
 	}
 	src, err := Open(opts)
 	if err != nil {

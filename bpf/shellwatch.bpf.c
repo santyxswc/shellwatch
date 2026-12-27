@@ -18,6 +18,8 @@
 #include "creds.bpf.h"
 #include "code.bpf.h"
 
+#include "accounts.bpf.h"
+
 #include "snapshot.bpf.h"
 #include "holders.bpf.h"
 
@@ -41,6 +43,7 @@ const struct sw_code_event *sw_unused_code_event __attribute__((unused));
 const struct sw_refused_event *sw_unused_refused_event __attribute__((unused));
 const struct sw_module_event *sw_unused_module_event __attribute__((unused));
 const struct sw_bpf_event *sw_unused_bpf_event __attribute__((unused));
+const struct sw_account_event *sw_unused_account_event __attribute__((unused));
 const struct sw_path *sw_unused_path __attribute__((unused));
 const struct sw_snapshot_record *sw_unused_snapshot_record __attribute__((unused));
 const struct sw_holding *sw_unused_holding __attribute__((unused));

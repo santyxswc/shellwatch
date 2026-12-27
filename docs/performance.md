@@ -42,6 +42,20 @@ Mean time of one run, on kernel 7.3 with 2 processors, as counted by the kernel 
 
 The other programs of the sensor take between 0.1 and 2.1 µs. The kernel takes some time to count this, so the count was off in the other measurements.
 
+## The programs that look at the files of the accounts
+
+The [eleventh detection](detections/A1-account-change.md) came after the measurements above. Six of its programs run where every process goes: two at every open of a file, two when a file is closed for the last time, and two at every mapping of a file. Measured on 27 December 2026 on kernel 7.3 with 2 processors, in two runs of 6 rounds, as counted by the kernel itself:
+
+| When | Program | Mean time |
+| --- | --- | --- |
+| A file is opened | `sw_account_open` and its spare | 85 to 98 ns, and 101 to 117 ns |
+| A file is closed | `sw_account_close` and its spare | 55 to 61 ns, and 81 to 91 ns |
+| A file is mapped | `sw_account_map` and its spare | 54 to 63 ns, and 54 to 61 ns |
+
+A program that does nothing opens 9 files, closes 11 and maps 16 while it starts, so this is about 5 µs for each program that starts, on top of the 50 µs above. The time that the kernel takes to call each program is not in that count.
+
+The work of the machine was measured with the sensor before this detection and with the one after it, in turns, twice each. The computer was busy with something else, and the rounds were too far apart to tell the two sensors from each other: starting programs cost +0.3 % and +4.3 % before, and +4.8 % and +11.5 % after, and compiling was between -2.8 % and +0.6 % in the four runs. The most programs started each second were 1,839 to 2,080 before and 1,824 to 2,019 after, with no event lost. The most memory went from 31 or 32 MiB to 33 or 34 MiB.
+
 ## What this does not say
 
 - These are virtual machines. The numbers of a real one will be others, and the way to know them is to run it there.

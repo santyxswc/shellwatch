@@ -469,6 +469,9 @@ func TestEveryTechniqueOfEveryRuleHasItsNameAndItsTactic(t *testing.T) {
 		detect.ForeignModule: `[{"sub_technique":{"name":"Kernel Modules and Extensions","uid":"T1547.006"},"tactic":{"name":"Persistence","uid":"TA0003"},"technique":{"name":"Boot or Logon Autostart Execution","uid":"T1547"}},` +
 			`{"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Rootkit","uid":"T1014"}}]`,
 		detect.KernelProgram: `[{"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Rootkit","uid":"T1014"}}]`,
+		detect.AccountChange: `[{"sub_technique":{"name":"Local Account","uid":"T1136.001"},"tactic":{"name":"Persistence","uid":"TA0003"},"technique":{"name":"Create Account","uid":"T1136"}},` +
+			`{"tactic":{"name":"Persistence","uid":"TA0003"},"technique":{"name":"Account Manipulation","uid":"T1098"}},` +
+			`{"sub_technique":{"name":"Sudo and Sudo Caching","uid":"T1548.003"},"tactic":{"name":"Privilege Escalation","uid":"TA0004"},"technique":{"name":"Abuse Elevation Control Mechanism","uid":"T1548"}}]`,
 	}
 	for _, a := range everyRule() {
 		for _, id := range a.Rule.Info().Techniques {
@@ -690,4 +693,14 @@ func TestABPFProgramIsWrittenWithItsTypeAndWhatItIsFor(t *testing.T) {
 		"unmapped.bpf_program":      `{"attach_to":"filldir64","id":61,"instructions":212,"name":"hide_entries","type":"tracing"}`,
 		"unmapped.module":           "null",
 	})
+}
+
+func TestAChangeToTheAccountsIsWrittenWithTheFileAndHowItWasChanged(t *testing.T) {
+	expect(t, written(t, origin(), accountChange()), map[string]string{
+		"finding_info.analytic.uid": `"A1"`,
+		"unmapped.account":          `{"how":"opened","path":"/etc/passwd","write_only":true}`,
+		"unmapped.module":           "null",
+	})
+	// A finding about something else says nothing of it.
+	expect(t, written(t, origin(), directShell()), map[string]string{"unmapped.account": "null"})
 }

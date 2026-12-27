@@ -31,5 +31,6 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0025](0025-a-pod-is-named-from-the-files-of-its-node.md) | A pod is named from the files of its node |
 | [0026](0026-a-program-that-runs-is-a-file-with-a-name.md) | A program that runs is a file with a name |
 | [0027](0027-code-in-the-kernel-is-the-kernels-own-or-is-reported.md) | Code in the kernel is the kernel's own, or is reported |
+| [0028](0028-the-files-of-the-accounts-change-the-way-a-system-changes-them.md) | The files of the accounts change the way a system changes them, or it is reported |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

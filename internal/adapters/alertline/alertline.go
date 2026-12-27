@@ -400,6 +400,55 @@ func BPFProgramOf(a *detect.Alert) *BPFProgram {
 	return &BPFProgram{ID: p.ID, Type: kind, Name: Text(p.Name), AttachTo: Text(p.AttachTo), Instructions: p.Insns}
 }
 
+// Account is a change to a file that says who may log in or who may become
+// root. Who the file belongs to is in the file of the alert.
+type Account struct {
+	// Path is where the file is on the machine.
+	Path Text `json:"path"`
+	// How is the way it was changed: opened, written, cut, renamed, linked,
+	// symlinked or linked-out.
+	How string `json:"how"`
+	// Created says that the open made the file, WriteOnly that it was only
+	// to write, and Mapped that the file was mapped to be written through
+	// memory.
+	Created   bool `json:"created,omitempty"`
+	WriteOnly bool `json:"write_only,omitempty"`
+	Mapped    bool `json:"mapped,omitempty"`
+	// Other is the name that the file had before, the name that it was given,
+	// or where a symbolic link leads.
+	Other Text `json:"other,omitempty"`
+}
+
+// AccountOf returns the change to a file of the accounts that an alert is
+// about, or nil when it is about something else.
+func AccountOf(a *detect.Alert) *Account {
+	c := a.Account
+	if c == nil {
+		return nil
+	}
+	other := c.Other
+	if c.OtherTruncated {
+		other += "..."
+	}
+	return &Account{
+		Path:      AccountPath(c),
+		How:       c.How.String(),
+		Created:   c.Created,
+		WriteOnly: c.WriteOnly,
+		Mapped:    c.Mapped,
+		Other:     Text(other),
+	}
+}
+
+// AccountPath returns where a file of the accounts is. A name that was cut
+// gives a path that says so.
+func AccountPath(c *domain.AccountChange) Text {
+	if c.NameTruncated {
+		return Text(c.Path() + "...")
+	}
+	return Text(c.Path())
+}
+
 // RefusedPath returns the path of the file that was refused, or nothing when
 // the process gave one that is relative or cut: written as a path it would
 // name another file.

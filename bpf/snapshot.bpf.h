@@ -9,6 +9,7 @@
 #ifndef SHELLWATCH_SNAPSHOT_BPF_H
 #define SHELLWATCH_SNAPSHOT_BPF_H
 
+#include "accounts.bpf.h"
 #include "common.h"
 
 /*
@@ -38,6 +39,8 @@ int sw_snapshot(struct bpf_iter__task *ctx)
 	/* The iterator calls once more with no task when it is done. */
 	if (!task)
 		return 0;
+	/* The first process of the machine says where its directories start. */
+	sw_note_root(task);
 	/* Every thread has credentials of its own. */
 	sw_meet(task);
 	if (!sw_is_process(task))

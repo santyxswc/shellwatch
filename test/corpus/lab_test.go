@@ -110,6 +110,9 @@ type lab struct {
 	// answers is what the kernel said about who holds what since the current
 	// technique began, to tell why an alert did not come.
 	answers []string
+	// changes is every change to a file of the directories of the accounts
+	// that the kernel side reported, on the list or not.
+	changes []*domain.AccountChange
 	exited  map[uint32]bool
 	// programs is the path each program was last executed by, under the name
 	// the kernel gave the process. Only absolute paths are kept.
@@ -182,12 +185,20 @@ func prepare(t *testing.T, scripts map[string][]byte) *lab {
 // the scripts out, each under its path.
 func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 	t.Helper()
+	return openAt(t, opts, scripts, 0)
+}
+
+// openAt is open for a sensor that takes the root directory of a process for
+// that of the machine: the files of the accounts that it watches are the ones
+// below it. With no process it is the first one of the machine, as always.
+func openAt(t *testing.T, opts detect.Options, scripts map[string][]byte, rootOf uint32) *lab {
+	t.Helper()
 	l := prepare(t, scripts)
 	l.table = proctable.New(proctable.Options{})
 	l.exited, l.programs = make(map[uint32]bool), make(map[string]string)
 	l.engine = detect.New(l.table, opts)
 
-	var how ebpfsource.Options
+	how := ebpfsource.Options{RootOf: rootOf}
 	if os.Getenv(blockEnv) != "" {
 		l.block = true
 		how.Block = &ebpfsource.Block{Shells: detect.NamedShells(), Excepted: opts.Exceptions.Files(detect.DirectShell)}
@@ -225,6 +236,8 @@ func open(t *testing.T, opts detect.Options, scripts map[string][]byte) *lab {
 				}
 			case domain.KindHoldings:
 				l.answers = append(l.answers, answered(&ev))
+			case domain.KindAccount:
+				l.changes = append(l.changes, ev.Account)
 			default:
 			}
 			l.mu.Unlock()

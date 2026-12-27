@@ -23,6 +23,7 @@ import (
 
 	"github.com/santyxswc/shellwatch/internal/adapters/config"
 	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/test/labmachine"
 )
 
 // exceptions writes a file of exceptions and loads it the way the sensor does.
@@ -58,6 +59,10 @@ const launchEnv = "SHELLWATCH_TEST_LAUNCH"
 // useCode. One gives up its privileges: see useWithoutPrivileges. And one
 // executes a program from a file with no name: see useImage.
 func TestMain(m *testing.M) {
+	labmachine.Hold()
+	if how := os.Getenv(accountEnv); how != "" {
+		useAccount(how, os.Getenv(accountFileEnv), os.Getenv(accountOtherEnv))
+	}
 	if target := os.Getenv(launchEnv); target != "" {
 		conn := os.NewFile(3, "connection")
 		cmd := exec.Command(target)

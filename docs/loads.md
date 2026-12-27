@@ -21,7 +21,7 @@ A load is one script in [`test/corpus/loads`](../test/corpus/loads). The lab run
 The BPF programs are two instructions that return a number. They are loaded with the bare system call from Python, and attached to nothing unless the script says so.
 
 ```console
-$ make lab KERNEL=6.12     # the attack corpus, the escalations, the loads and the benign suite, in a virtual machine
+$ make lab KERNEL=6.12     # the attack corpus, the escalations, the loads, the edits and the benign suite, in a virtual machine
 ```
 
 ## The loads

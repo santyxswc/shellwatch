@@ -520,3 +520,38 @@ func TestAlertLineShowsTheBPFProgramThatWasLoaded(t *testing.T) {
 		t.Errorf("line = %q\nwant it to hold %q", got, want)
 	}
 }
+
+func TestAlertLineShowsTheFileOfTheAccountsThatWasChanged(t *testing.T) {
+	a := sampleAlert()
+	a.Rule, a.Rules = detect.AccountChange, []detect.Rule{detect.AccountChange}
+	a.Account = &domain.AccountChange{
+		Dir: domain.DirEtc, Name: "passwd", How: domain.AccountRenamed, Other: "passwd+", OtherHere: true,
+		File: domain.FileID{Dev: 8, Ino: 960}, Owner: 0, Group: 0, Mode: 0o100644, Links: 1,
+	}
+	if got, want := printed(t, a), ` rule=A1 name=account-change `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	if got, want := printed(t, a), ` changed="/etc/passwd" how=renamed other="passwd+" owner=0 group=0 mode=0644 links=1 lineage=`; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	// The names are what somebody chose, and may be cut.
+	a.Account = &domain.AccountChange{
+		Dir: domain.DirSudoers, Name: "la\x1b[2Jb", NameTruncated: true, How: domain.AccountOpened, Created: true, WriteOnly: true,
+		File: domain.FileID{Dev: 8, Ino: 961}, Owner: 1000, Group: 100, Mode: 0o104440, Links: 2,
+	}
+	if got, want := printed(t, a), ` changed="/etc/sudoers.d/la\x1b[2Jb" (truncated) how=opened created write-only owner=1000 group=100 mode=4440 links=2 lineage=`; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	// A symbolic link has no file to tell about.
+	a.Account = &domain.AccountChange{Dir: domain.DirEtc, Name: "doas.conf", How: domain.AccountSymlinked, Other: "/tmp/\nx", OtherTruncated: true}
+	if got, want := printed(t, a), ` changed="/etc/doas.conf" how=symlinked other="/tmp/\nx" (truncated) lineage=`; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	a.Account = &domain.AccountChange{Dir: domain.DirEtc, Name: "group", How: domain.AccountWritten, Mapped: true, File: domain.FileID{Ino: 1}, Mode: 0o100644, Links: 1}
+	if got, want := printed(t, a), ` changed="/etc/group" how=written mapped owner=0 `; !strings.Contains(got, want) {
+		t.Errorf("line = %q\nwant it to hold %q", got, want)
+	}
+	if plain := printed(t, sampleAlert()); strings.Contains(plain, "changed=") {
+		t.Errorf("line = %q says that a file was changed", plain)
+	}
+}
