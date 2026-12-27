@@ -18,6 +18,8 @@ $ make test-vm KERNEL=6.12
 
 `make test` needs no privileges. `make test-vm` loads the BPF programs in a virtual machine that runs the given kernel; run it for any change to what is captured or how it is loaded. CI repeats it on every supported kernel.
 
+The kernel tests keep one sensor attached from the first test to the last. A test that asks for a sensor with no options, with `record` or `watch`, gets that one, started over: nothing from before is left to read, and the processes are described again as they are. A test about how a sensor starts or stops, one that takes a program off its hook or writes to the maps of the kernel side, and one that reads what a sensor counted since it was opened, asks for a sensor of its own with `recordAlone` or `watchAlone`. Any option gives one too. [`standing_kernel_test.go`](internal/adapters/ebpfsource/standing_kernel_test.go) says why.
+
 `make lint` checks the Go and C sources, and CI also runs `govulncheck`.
 
 ## BPF code

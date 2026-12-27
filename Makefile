@@ -92,7 +92,7 @@ bin/vimto:
 ## test-vm: kernel integration tests in a VM, e.g. make test-vm KERNEL=5.15
 # Without cgo, like the binary of a release: only then can a program give up its privileges in all its threads.
 test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
-	CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m $(VM_PKGS)
+	CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 15m $(VM_PKGS)
 
 # What an emulated guest of arm64 runs instead of the programs of this machine, which it cannot run.
 ARM64_USERLAND ?= docker.io/library/debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
@@ -108,7 +108,7 @@ ARM64_TESTS ?= ^(TestTheKernelAgreesWithTheFloor|TestExec(IsReported|ReportsTheN
 ## kernel older than 6.4 every test but one says that the sensor cannot run there, and that one checks it.
 test-vm-arm64: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
 	GOARCH=arm64 CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -userland $(ARM64_USERLAND) -kernel $(KERNEL_IMAGE) -- \
-		go test -count=1 -v -timeout 30m -run '$(ARM64_TESTS)' $(KERNEL_PKGS)
+		go test -count=1 -v -timeout 15m -run '$(ARM64_TESTS)' $(KERNEL_PKGS)
 
 ## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners);
 ## SHELLWATCH_DOCKER_TESTS=1 adds the ones that start a container
@@ -132,8 +132,11 @@ test-kubernetes:
 	sudo CI=$(CI) test/kubernetes/check.sh "$(K3S)" bin/shellwatch-image.tar
 
 ## lab: the attack corpus and the benign suite against the sensor in a VM, e.g. make lab KERNEL=5.15
+# More memory than the kernel tests get. The programs of the guest are those of this machine, read over 9p in
+# messages of one megabyte, and the 9p of an old kernel asks for that megabyte in one piece with every request.
+# Once, on 5.15, a program that only listed a directory was told "Cannot allocate memory".
 lab: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
-	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m -run '$(LAB_TESTS)' ./test/corpus/
+	SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -memory 1G -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 30m -run '$(LAB_TESTS)' ./test/corpus/
 
 ## cve: public exploits of two real vulnerabilities against the sensor, each in a VM; see docs/cve.md
 CVES ?= sudo glibc

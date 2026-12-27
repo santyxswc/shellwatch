@@ -299,7 +299,7 @@ func TestSnapshotDescribesStdio(t *testing.T) {
 		_ = cmd.Wait()
 	})
 
-	r := record(t, Options{})
+	r := recordAlone(t)
 	got := r.snapshot(cmd.Process.Pid)
 	wantTCP(t, "stdin", got.Stdio[0], domain.AFInet, local, remote)
 	if got.Stdio[1].Type() != domain.FileChar {

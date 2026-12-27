@@ -63,8 +63,25 @@ type recorder struct {
 	seen []domain.Event
 }
 
-// record loads the programs with opts and detaches them when the test ends.
+// record gives the test a sensor with opts and reads it. With no options at
+// all it is the standing sensor, started over; see sensor.
 func record(t *testing.T, opts Options) *recorder {
+	t.Helper()
+	return &recorder{t: t, src: sensor(t, opts)}
+}
+
+// recordAlone is record with a sensor that only this test has; see alone.
+func recordAlone(t *testing.T) *recorder {
+	t.Helper()
+	return &recorder{t: t, src: alone(t, Options{})}
+}
+
+// alone loads the programs with opts and detaches them when the test ends: a
+// sensor that no other test has had. It is for a test that is about how a
+// sensor starts or stops, that takes a program off its hook, that writes to
+// the maps of the kernel side, or that looks at what a sensor counted since it
+// was opened.
+func alone(t *testing.T, opts Options) *Source {
 	t.Helper()
 	src, err := Open(opts)
 	if err != nil {
@@ -75,7 +92,7 @@ func record(t *testing.T, opts Options) *recorder {
 			t.Errorf("Close: %v", err)
 		}
 	})
-	return &recorder{t: t, src: src}
+	return src
 }
 
 // wait returns the first event that matches, among those already read or
@@ -198,7 +215,7 @@ func run(t *testing.T, cmd *exec.Cmd) int {
 
 func TestExecIsReported(t *testing.T) {
 	requireKernel(t)
-	r := record(t, Options{})
+	r := recordAlone(t)
 
 	path := program(t, "true")
 	before := time.Now()
@@ -562,7 +579,7 @@ func TestSnapshotDescribesRunningProcesses(t *testing.T) {
 	t.Cleanup(func() { _ = zombie.Wait() })
 	time.Sleep(200 * time.Millisecond) // let both children get where they are going
 
-	r := record(t, Options{})
+	r := recordAlone(t)
 
 	me := r.snapshot(int(self))
 	if me.Key.StartNs/nsPerTick != ticks {

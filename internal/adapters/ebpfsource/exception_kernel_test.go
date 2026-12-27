@@ -85,7 +85,7 @@ func TestMain(m *testing.M) {
 	if how := os.Getenv(loadEnv); how != "" {
 		useLoad(how, os.Getenv(loadFileEnv))
 	}
-	os.Exit(m.Run())
+	os.Exit(runWithStanding(m))
 }
 
 // launcher returns the path of a copy of the test binary that belongs to

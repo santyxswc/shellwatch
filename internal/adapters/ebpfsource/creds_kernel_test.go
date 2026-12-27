@@ -401,7 +401,7 @@ func TestAHookThatIsSkippedRaisesNothingAboutASetUserIDProgram(t *testing.T) {
 		"commit_creds":                  func(s *Source) *ebpf.Program { return s.objs.SwCreds },
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := watch(t)
+			w := watchAlone(t)
 			cmd := asNobody(exec.Command(program(t, "sh"), "-c", `read -r _; exec "$0"`, path))
 			stdin, err := cmd.StdinPipe()
 			if err != nil {
@@ -456,7 +456,7 @@ func TestAMissedInstallationIsJudgedByWhatTheExecutionPrepared(t *testing.T) {
 		"they are something else":              false,
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := watch(t)
+			w := watchAlone(t)
 			cmd := asNobody(exec.Command(path))
 			stdin, err := cmd.StdinPipe()
 			if err != nil {

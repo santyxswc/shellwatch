@@ -35,7 +35,7 @@ func TestAnEventIsReportedOnceByWhicheverCopyOfItsHookRuns(t *testing.T) {
 	for kind, copies := range hooks {
 		for name, off := range map[string][]int{"both": nil, "the spare": {0}, "the first": {1}, "none": {0, 1}} {
 			t.Run(kind.String()+" with "+name, func(t *testing.T) {
-				w := watch(t)
+				w := watchAlone(t)
 				for _, n := range off {
 					detach(t, w.src, copies(w.src)[n])
 				}
@@ -87,7 +87,7 @@ func TestManyProcessesAtOnceAreReportedOnceEach(t *testing.T) {
 		t.Fatal(err)
 	}
 	self := launcher(t)
-	w := watch(t)
+	w := watchAlone(t)
 
 	const workers, rounds = 16, 100
 	pids := make([][]int, workers)
@@ -190,6 +190,9 @@ func TestManyProcessesAtOnceAreReportedOnceEach(t *testing.T) {
 // would see if the kernel skipped it.
 func detach(t *testing.T, src *Source, prog *ebpf.Program) {
 	t.Helper()
+	if src == standing {
+		t.Fatal("a test that takes a program off its hook needs a sensor of its own: the standing one is for every test")
+	}
 	info, err := prog.Info()
 	if err != nil {
 		t.Fatal(err)

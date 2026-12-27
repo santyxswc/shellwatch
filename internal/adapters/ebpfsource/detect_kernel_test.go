@@ -43,25 +43,29 @@ type watcher struct {
 	refused []*domain.Refused
 }
 
-// watch loads the programs and detaches them when the test ends.
+// watch gives the test the standing sensor, started over, and a process table
+// and a detection engine of its own.
 func watch(t *testing.T) *watcher {
 	t.Helper()
 	return watchWith(t, Options{}, nil)
 }
 
 // watchWith is watch with options for the source and with exceptions for the
-// engine, which may be nil.
+// engine, which may be nil. With options the sensor is one of its own.
 func watchWith(t *testing.T, opts Options, except *detect.Exceptions) *watcher {
 	t.Helper()
-	src, err := Open(opts)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := src.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
+	return watching(t, sensor(t, opts), except)
+}
+
+// watchAlone is watch with a sensor that only this test has; see alone.
+func watchAlone(t *testing.T) *watcher {
+	t.Helper()
+	return watching(t, alone(t, Options{}), nil)
+}
+
+// watching puts a new process table and a new detection engine after a source.
+func watching(t *testing.T, src *Source, except *detect.Exceptions) *watcher {
+	t.Helper()
 	table := proctable.New(proctable.Options{})
 	return &watcher{t: t, src: src, table: table, engine: detect.New(table, detect.Options{Exceptions: except})}
 }
@@ -374,7 +378,7 @@ func TestProcessAlreadyRunningOnAConnectionIsFoundAtStartup(t *testing.T) {
 	})
 	pid := cmd.Process.Pid
 
-	w := watch(t)
+	w := watchAlone(t)
 	w.until("snapshot of the process", func(ev domain.Event) bool {
 		return ev.Kind == domain.KindSnapshot && ev.Snapshot.Key.PID == pidOf(pid)
 	})

@@ -305,7 +305,7 @@ func TestForeignCodeInAProcessThatWasAlreadyRunningIsFound(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	w := watch(t)
+	w := watchAlone(t)
 	if _, err := stdin.Write([]byte("\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestForeignCodeIsReportedOnceByWhicheverCopyOfTheHookRuns(t *testing.T) {
 		"the first": func(s *Source) *ebpf.Program { return s.objs.SwCodeSpare },
 	} {
 		t.Run("with "+name, func(t *testing.T) {
-			w := watch(t)
+			w := watchAlone(t)
 			detach(t, w.src, off(w.src))
 			if got, _ := codeOf(t, w, asNobody(using(self, actLoad, file))); len(got) != 1 {
 				t.Errorf("%d files reported, want 1: %+v", len(got), got)
@@ -340,7 +340,7 @@ func TestForeignCodeIsReportedOnceByWhicheverCopyOfTheHookRuns(t *testing.T) {
 func TestAForeignProgramIsFoundWhenTheStartOfItsExecutionWasMissed(t *testing.T) {
 	requireKernel(t)
 	self, file := setuidCopy(t, nobodyUID, 0o755, false)
-	w := watch(t)
+	w := watchAlone(t)
 	detach(t, w.src, w.src.objs.SwCodeExec)
 	got, alerts := codeOf(t, w, asNobody(using(self, actRun, file)))
 	if len(got) != 1 || got[0].Executed || !got[0].InExec || got[0].Path != file {
@@ -356,7 +356,7 @@ func TestAForeignProgramIsFoundWhenTheStartOfItsExecutionWasMissed(t *testing.T)
 func TestForeignCodeIsFoundWhenTheInstallationOfThePrivilegesWasMissed(t *testing.T) {
 	requireKernel(t)
 	self, file := setuidCopy(t, nobodyUID, 0o755, false)
-	w := watch(t)
+	w := watchAlone(t)
 	detach(t, w.src, w.src.objs.SwCreds)
 	detach(t, w.src, w.src.objs.SwCredsSpare)
 	if got, alerts := codeOf(t, w, asNobody(using(self, actLoad, file))); len(got) != 1 || len(alerts) != 1 {
