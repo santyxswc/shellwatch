@@ -1,0 +1,19 @@
+# @file 20-exceptions.yaml
+# @brief The exceptions of the sensor on every node: programs that are expected to trip a rule.
+# @author Santiago Caicedo
+#
+# None is set. An exception names a program by a path of the node, and the pod sees only the paths that
+# the DaemonSet gives it: docs/kubernetes.md says how to give it one more. After a change:
+#   kubectl -n shellwatch rollout restart daemonset/shellwatch
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shellwatch-exceptions
+  namespace: shellwatch
+  labels:
+    app.kubernetes.io/name: shellwatch
+data:
+  exceptions.yaml: |
+    version: 1
+
+    exceptions: []

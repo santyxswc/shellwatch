@@ -28,6 +28,8 @@ import (
 	"github.com/santyxswc/shellwatch/internal/adapters/eventlog"
 	"github.com/santyxswc/shellwatch/internal/adapters/hostinfo"
 	"github.com/santyxswc/shellwatch/internal/adapters/ocsf"
+	"github.com/santyxswc/shellwatch/internal/adapters/podlogs"
+	"github.com/santyxswc/shellwatch/internal/adapters/privilege"
 	"github.com/santyxswc/shellwatch/internal/adapters/systemd"
 	"github.com/santyxswc/shellwatch/internal/app"
 	"github.com/santyxswc/shellwatch/internal/app/baseline"
@@ -58,7 +60,7 @@ const usage = `shellwatch watches a Linux host from the kernel with eBPF.
 
 Usage:
   shellwatch run     [-output text|ecs|ocsf|jsonl] [-show KINDS] [-exceptions FILE] [-metrics TIME] [-block]
-                                                                watch the kernel and print alerts as they happen
+                     [-user ID] [-hostname NAME]                watch the kernel and print alerts as they happen
   shellwatch record  -o FILE                                    record kernel events to FILE ("-" for stdout)
   shellwatch replay  [-output text|ecs|ocsf|jsonl] [-show KINDS] FILE
                                                                 read a recording ("-" for stdin); needs no privileges
@@ -68,10 +70,10 @@ Usage:
 
 Text output shows alerts and, with them, the kinds of event that -show names,
 separated by commas: exec, fork, exit, snapshot, cgroup, cgroup_gone, holdings,
-creds, code, helpers, refused, loss, or all. Without -show it shows losses only.
-ecs and ocsf output are for the tools that collect logs: alerts and losses, one
-JSON object per line, with the names of the Elastic Common Schema or in the form
-of the Open Cybersecurity Schema Framework. See docs/alerts.md. jsonl output and
+creds, code, helpers, refused, pod, loss, or all. Without -show it shows losses
+only. ecs and ocsf output are for the tools that collect logs: alerts and losses,
+one JSON object per line, with the names of the Elastic Common Schema or in the
+form of the Open Cybersecurity Schema Framework. See docs/alerts.md. jsonl output and
 recordings carry every event and no alerts: replaying them gives the alerts again.
 
 -exceptions names a YAML file that says which programs, by the identity of
@@ -87,6 +89,11 @@ says whether this kernel has it. See docs/detections/R1-direct-shell.md.
 
 run and record load eBPF programs, which needs CAP_BPF and CAP_PERFMON (or root)
 on a kernel 5.15 or newer with BTF.
+
+-user and -hostname are for a sensor that runs in a container, where it has to
+start as root and sees a name of its own: the first is the user, and the group,
+that it becomes once its programs are loaded, and the second the name of the
+machine in ecs and ocsf output. See docs/kubernetes.md.
 `
 
 // liveSource is the kernel event source as the commands use it.
@@ -126,10 +133,24 @@ func (noAlerts) Alert(detect.Alert) error {
 // detection engine for the questions it raises. The alerts are dropped: this
 // is for output that carries events only. Without it a recording would hold no
 // answers, and replaying it could not find what only an answer shows.
-func asking(next app.EventSink, asker app.Asker) app.EventSink {
+//
+// With pods, the names of the pods of the processes are recorded too.
+func asking(next app.EventSink, asker app.Asker, pods app.PodDirectory) app.EventSink {
 	table := proctable.New(proctable.Options{})
 	engine := detect.New(table, detect.Options{})
-	return app.NewTracker(table, app.NewDetector(engine, noAlerts{}, next).Asking(asker))
+	return tracked(table, pods, app.NewDetector(engine, noAlerts{}, next).Asking(asker))
+}
+
+// tracked returns a sink that keeps a process table in step with the events
+// and then hands them to next. With pods, which is what the node says about
+// its pods, the names of the pod of a process go to the table and to next
+// before the first event about it. It is nil in a replay: the names are in the
+// recording already.
+func tracked(table *proctable.Table, pods app.PodDirectory, next app.EventSink) app.EventSink {
+	if pods != nil {
+		next = app.NewPodNamer(table, table.Apply, pods, next)
+	}
+	return app.NewTracker(table, next)
 }
 
 // deps holds what the commands need from outside the process, so tests can
@@ -148,6 +169,10 @@ type deps struct {
 	origin func() ecs.Origin
 	// ready tells whoever started the sensor that it is watching.
 	ready func() error
+	// pods is what the node says about its pods. It may be nil.
+	pods app.PodDirectory
+	// become makes the process run as another user.
+	become func(id uint32) error
 }
 
 // liveDeps returns the dependencies of the real command.
@@ -156,6 +181,8 @@ func liveDeps() deps {
 		loc:       time.Local,
 		hostFacts: liveDoctorFacts,
 		ready:     systemd.Ready,
+		pods:      podlogs.New(podlogs.DefaultPods, podlogs.DefaultContainers),
+		become:    privilege.Become,
 		origin: func() ecs.Origin {
 			hostname, bootID := hostinfo.Identity()
 			return ecs.Origin{Version: version, Run: rand.Text(), Hostname: hostname, BootID: bootID}
@@ -238,6 +265,10 @@ func parseFlags(fs *flag.FlagSet, args []string, wantArgs int, stderr io.Writer)
 // except about its own holes.
 const showDefault = "loss"
 
+// maxUserID is the first number that is not the id of a user: the kernel keeps
+// the last one of 32 bits to say "no user".
+const maxUserID = 1<<32 - 1
+
 // showAll is the value of -show that prints every kind of event.
 const showAll = "all"
 
@@ -256,6 +287,9 @@ type output struct {
 	asker app.Asker
 	// origin is where ecs and ocsf output say that the alerts come from.
 	origin ecs.Origin
+	// pods is what the node says about its pods. It is nil in a replay, and
+	// for a run that is not to ask.
+	pods app.PodDirectory
 }
 
 // pipeline is what stands between the events and an output.
@@ -290,13 +324,13 @@ func newPipeline(o output) (pipeline, error) {
 			out.Only(kinds...)
 		}
 		engine := detect.New(table, detect.Options{Exceptions: o.except})
-		return pipeline{sink: app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine: engine, table: table}, nil
+		return pipeline{sink: tracked(table, o.pods, app.NewDetector(engine, out, out).Asking(o.asker)), engine: engine, table: table}, nil
 	case formatECS:
 		table := proctable.New(proctable.Options{})
 		out := ecs.NewWriter(o.w, o.origin)
 		engine := detect.New(table, detect.Options{Exceptions: o.except})
 		return pipeline{
-			sink:   app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)),
+			sink:   tracked(table, o.pods, app.NewDetector(engine, out, out).Asking(o.asker)),
 			engine: engine, table: table, metrics: out.Metrics,
 		}, nil
 	case formatOCSF:
@@ -304,12 +338,12 @@ func newPipeline(o output) (pipeline, error) {
 		table := proctable.New(proctable.Options{})
 		out := ocsf.NewWriter(o.w, o.origin)
 		engine := detect.New(table, detect.Options{Exceptions: o.except})
-		return pipeline{sink: app.NewTracker(table, app.NewDetector(engine, out, out).Asking(o.asker)), engine: engine, table: table}, nil
+		return pipeline{sink: tracked(table, o.pods, app.NewDetector(engine, out, out).Asking(o.asker)), engine: engine, table: table}, nil
 	case formatJSONL:
 		if o.asker == nil {
 			return pipeline{sink: eventlog.NewWriter(o.w)}, nil
 		}
-		return pipeline{sink: asking(eventlog.NewWriter(o.w), o.asker)}, nil
+		return pipeline{sink: asking(eventlog.NewWriter(o.w), o.asker, o.pods)}, nil
 	default:
 		return pipeline{}, fmt.Errorf("unknown output format %q (want %s, %s, %s or %s)", o.format, formatText, formatECS, formatOCSF, formatJSONL)
 	}
@@ -380,8 +414,14 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 	exceptions := fs.String("exceptions", "", "YAML file of exceptions")
 	interval := fs.Duration("metrics", 0, "how often ecs output says how the sensor is doing, such as 5m; 0 is never")
 	block := fs.Bool("block", false, "refuse the execution of a shell whose standard input and output are a connection")
+	user := fs.Uint("user", 0, "user id, and group id, that the sensor becomes once its programs are loaded; 0 is the one it has")
+	hostname := fs.String("hostname", "", "name of the machine in ecs and ocsf output, when it is not the one this process sees")
 	if ok, code := parseFlags(fs, args, 0, stderr); !ok {
 		return code
+	}
+	if *user >= maxUserID {
+		fmt.Fprintf(stderr, "shellwatch run: -user %d is not the id of a user\n", *user)
+		return exitUsage
 	}
 	if *block && *format == formatJSONL {
 		fmt.Fprintf(stderr, "shellwatch run: -block refuses what an alert is about, and %s output carries none\n", *format)
@@ -407,7 +447,11 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 		except = loaded.Set
 	}
 	asker := &lateAsker{}
-	p, err := newPipeline(output{format: *format, show: *show, w: stdout, loc: d.loc, except: except, asker: asker, origin: d.origin()})
+	origin := d.origin()
+	if *hostname != "" {
+		origin.Hostname = *hostname
+	}
+	p, err := newPipeline(output{format: *format, show: *show, w: stdout, loc: d.loc, except: except, asker: asker, origin: origin, pods: d.pods})
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch run: %v\n", err)
 		return exitUsage
@@ -433,7 +477,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, d deps
 			return src, nil
 		}
 	}
-	code := pumpLive(ctx, "run", stderr, d, func(src app.Asker) (app.EventSink, func(), error) {
+	code := pumpLive(ctx, "run", stderr, d, uint32(*user), func(src app.Asker) (app.EventSink, func(), error) { //nolint:gosec // checked above
 		asker.to = src
 		return p.sink, func() {}, nil
 	}, pump, func() string { return totals(p.engine) })
@@ -463,15 +507,15 @@ func cmdRecord(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		watching = err == nil
 		return err
 	}
-	return pumpLive(ctx, "record", stderr, d, func(src app.Asker) (app.EventSink, func(), error) {
+	return pumpLive(ctx, "record", stderr, d, 0, func(src app.Asker) (app.EventSink, func(), error) {
 		if *out == "-" {
-			return asking(eventlog.NewWriter(stdout), src), func() {}, nil
+			return asking(eventlog.NewWriter(stdout), src, d.pods), func() {}, nil
 		}
 		f, remove, err := createRecording(*out)
 		if err != nil {
 			return nil, nil, err
 		}
-		return asking(eventlog.NewWriter(f), src), func() {
+		return asking(eventlog.NewWriter(f), src, d.pods), func() {
 			_ = f.Sync()
 			_ = f.Close()
 			remove(!watching)
@@ -548,8 +592,9 @@ func withMetrics(interval time.Duration, p pipeline, except *detect.Exceptions) 
 // given the source as the one to ask about who holds what.
 //
 // The first event is read when everything is open and the privileges that took
-// are gone.
-func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSink func(app.Asker) (app.EventSink, func(), error), pump pumpFunc, more func() string) int {
+// are gone. With a user other than 0, the process becomes that user first, and
+// then gives up the capabilities that let it.
+func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, user uint32, openSink func(app.Asker) (app.EventSink, func(), error), pump pumpFunc, more func() string) int {
 	src, err := d.openLive()
 	if err != nil {
 		fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
@@ -564,6 +609,12 @@ func pumpLive(ctx context.Context, name string, stderr io.Writer, d deps, openSi
 	}
 	defer closeSink()
 
+	if user != 0 {
+		if err := d.become(user); err != nil {
+			fmt.Fprintf(stderr, "shellwatch %s: %v\n", name, err)
+			return exitError
+		}
+	}
 	switch err := src.GiveUpPrivileges(); {
 	case errors.Is(err, errors.ErrUnsupported):
 		// Not the binary of a release: one built with the C library.

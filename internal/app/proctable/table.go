@@ -108,6 +108,8 @@ type Entry struct {
 	// the container it belongs to, when it is one.
 	Cgroup      string
 	ContainerID string
+	// Pod is the pod of Kubernetes that the group belongs to, when it is one.
+	Pod Pod
 	// Exited is set once the process is known to be over. Such an entry is
 	// kept only while a held process was created by it.
 	Exited bool
@@ -129,7 +131,8 @@ type Stats struct {
 	// UnknownExits counts exits of processes that were not held.
 	UnknownExits uint64
 	// Malformed counts events that were ignored: unknown kind, missing
-	// payload, zero process key or zero control group id.
+	// payload, zero process key, zero control group id, or the names of a pod
+	// for a group that is not known or is not of that pod.
 	Malformed uint64
 	// Losses counts Loss events and LastLossNs is the BootNs of the latest.
 	Losses     uint64
@@ -235,6 +238,7 @@ func (t *Table) Apply(ev domain.Event) {
 		// Nor what the kernel would start.
 	case ev.Kind == domain.KindRefused && ev.Refused != nil && !ev.Refused.Key.IsZero():
 		// Nor an execution that did not happen: the process runs what it ran.
+	case ev.Kind == domain.KindPod && ev.Pod != nil && ev.Pod.CgroupID != 0 && t.groups.name(ev.Pod):
 	default:
 		t.stats.Malformed++
 	}
@@ -247,6 +251,22 @@ func (t *Table) Get(key domain.ProcKey) (Entry, bool) {
 		return Entry{}, false
 	}
 	return t.entry(n), true
+}
+
+// Place returns the control group of a process, the uid of its pod and the id
+// of its container, as the path of the group names them. The uid is empty
+// when the process is not held, when its group is not known and when the group
+// is not of a pod. It copies nothing, so it can be asked on every event.
+func (t *Table) Place(key domain.ProcKey) (cgroup uint64, podUID, containerID string) {
+	n := t.nodes[key]
+	if n == nil {
+		return 0, "", ""
+	}
+	gr := t.groups.byID[n.proc.CgroupID]
+	if gr == nil {
+		return 0, "", ""
+	}
+	return gr.id, gr.pod, gr.container
 }
 
 // Lineage returns the process, then the process that created it, and so on:
@@ -282,7 +302,7 @@ func (t *Table) Stats() Stats {
 }
 
 func (t *Table) entry(n *node) Entry {
-	cgroup, container := t.groups.resolve(n.proc.CgroupID)
+	cgroup, container, pod := t.groups.resolve(n.proc.CgroupID)
 	return Entry{
 		Process:  n.proc,
 		Origin:   n.origin,
@@ -296,6 +316,7 @@ func (t *Table) entry(n *node) Entry {
 		ExePath:     n.exePath,
 		Cgroup:      cgroup,
 		ContainerID: container,
+		Pod:         pod,
 		Exited:      n.exited,
 		ExitCode:    n.exitCode,
 	}

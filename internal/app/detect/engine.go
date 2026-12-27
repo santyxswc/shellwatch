@@ -576,7 +576,7 @@ func alert(ev domain.Event, p *domain.Process, f finding, inc *incident, change 
 		a.Filename, a.Args, a.ExeName = self.Filename, self.Args, self.ExeName
 		a.FilenameTruncated, a.ArgsTruncated = self.FilenameTruncated, self.ArgsTruncated
 	}
-	a.ExePath, a.Cgroup, a.Container = self.ExePath, self.Cgroup, self.ContainerID
+	a.ExePath, a.Cgroup, a.Container, a.Pod = self.ExePath, self.Cgroup, self.ContainerID, self.Pod
 	a.Lineage = make([]Ancestor, len(line))
 	for i := range line {
 		a.Lineage[i] = Ancestor{Key: line[i].Key, Comm: line[i].Comm, ExePath: line[i].ExePath, ExeLayer: line[i].ExeLayer}

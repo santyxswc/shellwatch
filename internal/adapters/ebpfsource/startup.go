@@ -222,11 +222,32 @@ func (s *Source) walkCgroups(root string) ([]domain.Event, error) {
 // page, so real lines are far shorter.
 const maxMountLine = 1 << 20
 
+// cgroupRootInode is the inode number of the first directory of a hierarchy
+// of control groups. Every other group has a higher one.
+const cgroupRootInode = 1
+
+// isCgroupRoot reports whether a directory is the first one of a hierarchy of
+// control groups, and not a group somewhere below it.
+func isCgroupRoot(path string) bool {
+	var st unix.Stat_t
+	return unix.Stat(path, &st) == nil && st.Ino == cgroupRootInode
+}
+
 // findCgroupRoot returns where the unified control group hierarchy is mounted,
-// from the contents of a mountinfo file, or "" when it is not found.
-func findCgroupRoot(mountinfo io.Reader) string {
+// from the contents of a mountinfo file, or "" when it is not found. whole
+// says whether a directory is the first one of the hierarchy.
+//
+// Only a mount of the whole hierarchy has the paths the kernel reports. On a
+// machine that is the mount whose root, the fourth field, is "/". In a
+// container it is not: there the mount with that root shows the groups of the
+// container alone, as if they were all there is, and the whole hierarchy is
+// seen only where the one of the machine was given to the container, with a
+// root that mountinfo writes as a way up, such as /../../... So a mount of
+// which whole says yes is taken before any other, whatever its root.
+func findCgroupRoot(mountinfo io.Reader, whole func(path string) bool) string {
 	sc := bufio.NewScanner(mountinfo)
 	sc.Buffer(make([]byte, 0, 64<<10), maxMountLine)
+	byRoot := ""
 	for sc.Scan() {
 		// 36 25 0:31 / /sys/fs/cgroup rw,nosuid shared:4 - cgroup2 cgroup2 rw
 		before, after, found := strings.Cut(sc.Text(), " - ")
@@ -235,14 +256,18 @@ func findCgroupRoot(mountinfo io.Reader) string {
 		}
 		fields := strings.Fields(before)
 		fstype, _, _ := strings.Cut(after, " ")
-		// Field 4 is the root of the mount inside the filesystem: only a mount
-		// of the whole hierarchy has the paths the kernel reports.
-		if fstype != "cgroup2" || len(fields) < 5 || fields[3] != "/" {
+		if fstype != "cgroup2" || len(fields) < 5 {
 			continue
 		}
-		return unescapeMount(fields[4])
+		path := unescapeMount(fields[4])
+		if whole(path) {
+			return path
+		}
+		if byRoot == "" && fields[3] == "/" {
+			byRoot = path
+		}
 	}
-	return ""
+	return byRoot
 }
 
 // unescapeMount undoes the octal escapes mountinfo uses for space, tab,

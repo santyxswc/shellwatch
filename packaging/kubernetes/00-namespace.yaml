@@ -1,0 +1,18 @@
+# @file 00-namespace.yaml
+# @brief The namespace of the sensor, and why it is outside the Pod Security Standards.
+# @author Santiago Caicedo
+#
+# The sensor watches every process of the node, so its pod shares the process ids of the node (hostPID) and
+# reads three directories of it (hostPath). The baseline level forbids both, and the restricted level also
+# forbids a container that starts as root with capabilities. So the namespace is at the privileged level,
+# which checks nothing: what the pod may do is said in the DaemonSet, line by line, and it is far less than
+# "privileged" allows. Put nothing else in this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shellwatch
+  labels:
+    app.kubernetes.io/name: shellwatch
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged

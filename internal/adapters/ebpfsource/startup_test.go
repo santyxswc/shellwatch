@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -73,12 +75,25 @@ func TestFindCgroupRoot(t *testing.T) {
 		v1     = "43 36 0:37 / /sys/fs/cgroup/memory rw shared:10 - cgroup cgroup rw,memory\n" +
 			"44 36 0:38 / /sys/fs/cgroup/pids rw shared:11 - cgroup cgroup rw,pids\n"
 		subtree = "45 36 0:36 /system.slice /mnt/slice rw shared:9 - cgroup2 cgroup2 rw\n"
+		// What a container sees: its own groups as if they were the hierarchy,
+		// and the one of the machine where it was given to it.
+		own   = "610 600 0:36 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw\n"
+		given = "620 600 0:36 /../../../.. /host/cgroup ro,relatime - cgroup2 cgroup2 rw\n"
+		over  = "621 600 0:36 /../../../.. /sys/fs/cgroup ro,relatime - cgroup2 cgroup2 rw\n"
 	)
 	tests := []struct {
 		name      string
 		mountinfo string
-		want      string
+		// whole are the directories that are the first one of the hierarchy.
+		whole []string
+		want  string
 	}{
+		{name: "in a container, the hierarchy of the machine given elsewhere", mountinfo: own + given, whole: []string{"/host/cgroup"}, want: "/host/cgroup"},
+		{name: "in a container, given in the place of its own", mountinfo: over, whole: []string{"/sys/fs/cgroup"}, want: "/sys/fs/cgroup"},
+		{name: "in a container, given over its own", mountinfo: own + over, whole: []string{"/sys/fs/cgroup"}, want: "/sys/fs/cgroup"},
+		{name: "in a container, with its own groups alone", mountinfo: own, want: "/sys/fs/cgroup"},
+		{name: "a way up that does not reach the first group", mountinfo: given},
+		{name: "on a machine", mountinfo: rootfs + sysfs + v2, whole: []string{"/sys/fs/cgroup"}, want: "/sys/fs/cgroup"},
 		{name: "unified hierarchy", mountinfo: rootfs + sysfs + v2, want: "/sys/fs/cgroup"},
 		{name: "only version 1", mountinfo: rootfs + sysfs + v1},
 		{name: "only part of the hierarchy", mountinfo: rootfs + subtree},
@@ -100,10 +115,44 @@ func TestFindCgroupRoot(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := findCgroupRoot(strings.NewReader(tt.mountinfo)); got != tt.want {
+			whole := func(path string) bool { return slices.Contains(tt.whole, path) }
+			if got := findCgroupRoot(strings.NewReader(tt.mountinfo), whole); got != tt.want {
 				t.Errorf("findCgroupRoot = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestIsCgroupRootTellsTheFirstGroupFromTheRest looks at the hierarchy of the
+// machine that runs the test, and reads nothing but two inode numbers.
+func TestIsCgroupRootTellsTheFirstGroupFromTheRest(t *testing.T) {
+	if isCgroupRoot(t.TempDir()) {
+		t.Error("a directory of a file system is not the first control group")
+	}
+	const root = "/sys/fs/cgroup"
+	var st unix.Statfs_t
+	if err := unix.Statfs(root, &st); err != nil || st.Type != unix.CGROUP2_SUPER_MAGIC {
+		t.Skipf("%s is not the unified hierarchy here", root)
+	}
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		t.Skip(err)
+	}
+	// 0::/user.slice/session.scope
+	_, own, found := strings.Cut(strings.TrimSpace(string(data)), "::")
+	if !found || strings.Contains(own, "\n") {
+		t.Skipf("the group of this process is not told in one line: %q", data)
+	}
+	if own == "/" {
+		// As a process of a container sees itself: the mount is the one of its
+		// own groups, and its first directory is not the first of the machine.
+		t.Skip("this process sees its own group as the first one")
+	}
+	if !isCgroupRoot(root) {
+		t.Errorf("%s is the first control group, and isCgroupRoot says no", root)
+	}
+	if isCgroupRoot(filepath.Join(root, own)) {
+		t.Errorf("%s is not the first control group, and isCgroupRoot says yes", filepath.Join(root, own))
 	}
 }
 
@@ -304,7 +353,7 @@ func TestSnapshotCgroupsRefusesADirectoryThatIsNotTheHierarchy(t *testing.T) {
 func TestFindCgroupRootReadsPastAVeryLongLine(t *testing.T) {
 	long := "40 1 0:50 / /mnt/overlay rw - overlay overlay rw,lowerdir=" + strings.Repeat("l", 200<<10) + "\n"
 	mountinfo := long + "36 25 0:31 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw\n"
-	if got := findCgroupRoot(strings.NewReader(mountinfo)); got != "/sys/fs/cgroup" {
+	if got := findCgroupRoot(strings.NewReader(mountinfo), func(string) bool { return false }); got != "/sys/fs/cgroup" {
 		t.Errorf("findCgroupRoot = %q, want the mount after the long line", got)
 	}
 }

@@ -224,8 +224,28 @@ type connection struct {
 	ProtocolName  string `json:"protocol_name,omitempty"`
 }
 
+// container is where the process runs. In a pod of Kubernetes it also has the
+// name that the pod gives the container and the uid of the pod. The schema
+// asks for the id or the name of the container, so a process of a pod that is
+// in no container has no container here: its pod is under unmapped.
 type container struct {
-	UID text `json:"uid"`
+	UID          text   `json:"uid"`
+	Name         text   `json:"name,omitempty"`
+	Orchestrator string `json:"orchestrator,omitempty"`
+	PodUUID      text   `json:"pod_uuid,omitempty"`
+}
+
+// orchestrator has what the container of the schema has no attribute for: the
+// namespace and the name of the pod, under the names of the other format. It
+// has the uid of the pod too when there is no container to say it.
+type orchestrator struct {
+	Namespace text     `json:"namespace,omitempty"`
+	Resource  resource `json:"resource"`
+}
+
+type resource struct {
+	ID   text `json:"id,omitempty"`
+	Name text `json:"name,omitempty"`
 }
 
 // unmapped are the fields that the schema has no attribute for. Their names
@@ -267,6 +287,9 @@ type unmapped struct {
 	// the alert is about.
 	FileGID  string `json:"file_gid,omitempty"`
 	FileMode string `json:"file_mode,omitempty"`
+	// Orchestrator has the namespace and the name of the pod of Kubernetes
+	// that the process runs in.
+	Orchestrator *orchestrator `json:"orchestrator,omitempty"`
 }
 
 // layer names the file of the layer of a container image that the program of
@@ -377,7 +400,10 @@ func (w *Writer) finding(a *detect.Alert) *document {
 	subject := evidence{Name: evidenceSubject, Process: w.subject(a), File: fileOf(a)}
 	subject.connection(a)
 	if a.Container != "" {
-		subject.Container = &container{UID: text(a.Container)}
+		subject.Container = &container{UID: text(a.Container), Name: text(a.Pod.Container)}
+		if a.Pod.UID != "" {
+			subject.Container.Orchestrator, subject.Container.PodUUID = alertline.Kubernetes, text(a.Pod.UID)
+		}
 	}
 	doc.Evidences = []evidence{subject}
 	for i := range a.Relays {
@@ -560,6 +586,20 @@ func (w *Writer) relay(r *detect.Relay) evidence {
 	return out
 }
 
+// orchestratorOf returns what is said about the pod of the subject outside
+// its container, or nil when there is nothing: the names of the pod, and its
+// uid when the subject is in no container that would say it.
+func orchestratorOf(a *detect.Alert) *orchestrator {
+	out := orchestrator{Namespace: text(a.Pod.Namespace), Resource: resource{Name: text(a.Pod.Name)}}
+	if a.Container == "" {
+		out.Resource.ID = text(a.Pod.UID)
+	}
+	if out == (orchestrator{}) {
+		return nil
+	}
+	return &out
+}
+
 // unmapped returns what the schema has no attribute for.
 func (w *Writer) unmapped(a *detect.Alert) unmapped {
 	out := unmapped{
@@ -579,6 +619,7 @@ func (w *Writer) unmapped(a *detect.Alert) unmapped {
 	}
 	out.FileGID, out.FileMode = groupAndMode(a)
 	out.Refused = alertline.RefusedOf(a)
+	out.Orchestrator = orchestratorOf(a)
 	for i := range a.Lineage {
 		if l := &a.Lineage[i]; !l.ExeLayer.IsZero() {
 			out.Lineage = append(out.Lineage, layer{EntityID: w.origin.Entity(l.Key), LayerInode: alertline.Inode(l.ExeLayer)})

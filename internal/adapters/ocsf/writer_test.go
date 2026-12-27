@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/santyxswc/shellwatch/internal/app/detect"
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -596,6 +597,7 @@ func filled(s string) detect.Alert {
 	a.Lineage[0].Comm, a.Lineage[1].Comm, a.Lineage[1].ExePath = s, s, s
 	a.Relays[0].Comm, a.Relays[0].ExePath = s, s
 	a.Code = &domain.Code{Path: s}
+	a.Pod = proctable.Pod{UID: s, Namespace: s, Name: s, Container: s}
 	return a
 }
 
@@ -611,6 +613,8 @@ func TestHostileStringsLeaveALineOfPrintableASCII(t *testing.T) {
 		"evidences.0.process.ancestry.0.name", "evidences.0.process.ancestry.0.path", "evidences.0.file.path",
 		"evidences.0.container.uid", "evidences.1.process.name", "evidences.1.process.path", "finding_info.desc",
 		"unmapped.file", "unmapped.image", "unmapped.cgroup", "unmapped.args.0", "unmapped.reasons.0", "device.hostname",
+		"evidences.0.container.name", "evidences.0.container.pod_uuid", "unmapped.orchestrator.namespace",
+		"unmapped.orchestrator.resource.name",
 	} {
 		if value := at(got, name); value != read {
 			t.Errorf("%s = %q, want %q", name, value, read)

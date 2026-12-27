@@ -18,7 +18,7 @@ It tells somebody that a machine was broken into, at two moments that most intru
 ## What it trusts
 
 - **The kernel**, and the type information (BTF) that it publishes about itself.
-- **Root, and what only root can write:** the program, its unit and the file of exceptions.
+- **Root, and what only root can write:** the program, its unit and the file of exceptions. On Kubernetes that is also whoever may change the DaemonSet of the sensor or its ConfigMap, and the kubelet of the node.
 - **What was there before.** A process that already runs on a connection is found when the sensor starts. One that is already root is not questioned, and what the kernel was set up to start by itself is taken as right.
 - **The place where the alerts go.** The sensor writes lines to its standard output. Who keeps them, and who can delete them, is up to the machine.
 
@@ -31,11 +31,12 @@ flowchart LR
   P["Processes: names, paths,<br/>arguments, open files"] --> K["BPF programs<br/>in the kernel"]
   K -->|ring buffer| S["The sensor,<br/>with no capabilities"]
   F["/proc, once,<br/>at the start"] --> S
+  N["The names of the directories<br/>of the logs of the pods"] --> S
   E["exceptions.yaml,<br/>written by root"] --> S
   S -->|standard output| J["Journal, file<br/>or log platform"]
 ```
 
-Everything on the left can be chosen by an attacker, except the file of exceptions. The part of the sensor that reads it is written in Go. As a service it has a user of its own, no network, no file to write to and no capabilities ([ADR 0019](adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)). Below kernel 6.1 it keeps `CAP_BPF`.
+Everything on the left can be chosen by an attacker, except the file of exceptions. The part of the sensor that reads it is written in Go. As a service it has a user of its own, no network, no file to write to and no capabilities ([ADR 0019](adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)). Below kernel 6.1 it keeps `CAP_BPF`. In [a pod](kubernetes.md#what-the-pod-may-do) it is the same, with a network of its own that a policy closes, and with no token for the API server.
 
 ## Attacks on the sensor
 
@@ -47,9 +48,10 @@ Everything on the left can be chosen by an attacker, except the file of exceptio
 | **Tire whoever reads the alerts** | One alert for each incident. Low and medium ones that are equal are counted after the third ([ADR 0020](adr/0020-equal-alerts-are-counted-after-the-third.md)) | High and critical ones are always written, so whoever can cause them can cause many |
 | **Break or forge a line of the log** with control characters in a name | Text of others is escaped, and long lines are cut and marked before the journal would break them ([ADR 0018](adr/0018-alerts-for-other-tools-use-the-elastic-common-schema.md)) | A name can still lie to the person who reads it. The device and inode of the file do not |
 | **Pass for something that has an exception** | An exception is the identity of a file that only root can write, together with where it runs ([ADR 0009](adr/0009-exceptions-by-file-identity.md)) | An exception that is too wide. `sshd` below `sshd` alone also covers one that a user starts |
-| **Take the sensor over** through a mistake in what it reads | It has no capabilities by then, no network, and no program it may execute but itself | The files it has open: whoever takes it over can blind it, and read what it sees |
+| **Give a pod the name of another**, or of none | The uid of the pod and the id of the container come from the kernel. A name that Kubernetes would not allow is not shown, and two claims for one uid give no name ([ADR 0025](adr/0025-a-pod-is-named-from-the-files-of-its-node.md)) | Root on the node, and a pod that may write to `/var/log` of the node, can make a directory with any allowed name. The names say where to look |
+| **Take the sensor over** through a mistake in what it reads | It has no capabilities by then, no network, and no program it may execute but itself | The files it has open: whoever takes it over can blind it, and read what it sees. On a node of Kubernetes one of them is the directory of the logs of the pods, which gives the names of the pods of the node and not their logs |
 | **Turn the refusal on what should run**, when `run -block` is on | A process is refused for what it holds itself: its own descriptors, and the name of the file it asks for. Nobody can have the process of somebody else refused. Only what the first detection calls critical is refused, and a program named by an exception never is ([ADR 0023](adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md)) | A service that is by design a shell on an accepted connection does not start until an exception names it |
-| **Stop it** | An ordinary user cannot. If it ends for another reason, systemd starts it again | Root can |
+| **Stop it** | An ordinary user cannot. If it ends for another reason, systemd starts it again, and so does the kubelet | Root can, and so can whoever may delete the DaemonSet |
 
 ## What follows for whoever runs it
 

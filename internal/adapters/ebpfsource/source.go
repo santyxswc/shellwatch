@@ -231,7 +231,7 @@ func mountedCgroupRoot() string {
 		return ""
 	}
 	defer f.Close() //nolint:errcheck // read-only
-	return findCgroupRoot(f)
+	return findCgroupRoot(f, isCgroupRoot)
 }
 
 // wrapLoadError adds what was being done to err and, when the kernel refused

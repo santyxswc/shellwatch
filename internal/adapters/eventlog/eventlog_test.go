@@ -655,6 +655,7 @@ func TestReaderRejects(t *testing.T) {
 			want: "version 3 is not supported",
 		},
 		{name: "later version", line: replace(`"v":7`, `"v":8`), want: "version 8 is not supported"},
+		{name: "version before refusals and pods were recorded", line: replace(`"v":7`, `"v":6`), want: "version 6 is not supported"},
 		{name: "version before credentials were recorded", line: replace(`"v":7`, `"v":5`), want: "version 5 is not supported"},
 		{name: "version before answers were recorded", line: replace(`"v":7`, `"v":4`), want: "version 4 is not supported"},
 		{name: "missing version", line: replace(`"v":7,`, ``), want: "version 0 is not supported"},
@@ -989,6 +990,20 @@ func pinned() []struct {
 			name: "helpers",
 			ev:   helpersEvent("/sbin/modprobe", "\xff\xfe"),
 			line: `{"v":7,"kind":"helpers",` + head + `"helpers":{"paths":["/sbin/modprobe",{"b64":"//4="}]}}`,
+		},
+		{
+			name: "pod",
+			ev: domain.Event{Kind: domain.KindPod, BootNs: exec.BootNs, Time: exec.Time, Pod: &domain.Pod{
+				CgroupID: 5150, UID: "0a1b2c3d-1111-2222-3333-444455556666", Namespace: "shop", Name: "web-7c9d", Container: "app",
+			}},
+			line: `{"v":7,"kind":"pod",` + head + `"pod":{"cgroup_id":5150,"uid":"0a1b2c3d-1111-2222-3333-444455556666","namespace":"shop","name":"web-7c9d","container":"app"}}`,
+		},
+		{
+			name: "pod whose container has no name, and names that are not text",
+			ev: domain.Event{Kind: domain.KindPod, BootNs: exec.BootNs, Time: exec.Time, Pod: &domain.Pod{
+				CgroupID: 5150, UID: "0a1b", Namespace: "a\x1b[2Jb", Name: "\xff",
+			}},
+			line: `{"v":7,"kind":"pod",` + head + `"pod":{"cgroup_id":5150,"uid":"0a1b","namespace":"a\u001b[2Jb","name":{"b64":"/w=="}}}`,
 		},
 		{
 			name: "loss",

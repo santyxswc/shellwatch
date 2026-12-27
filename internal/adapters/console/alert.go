@@ -58,7 +58,7 @@ func (c *Writer) Alert(a detect.Alert) error {
 		}
 		b.WriteString(ancestry(names, a.Complete))
 	}
-	b.WriteString(container(a.Container))
+	b.WriteString(container(a.Container) + pod(a.Pod))
 	if a.Times > 1 {
 		fmt.Fprintf(&b, " times=%d", a.Times)
 	}

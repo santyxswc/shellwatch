@@ -62,7 +62,7 @@ $ sudo bin/shellwatch run -show exec
 09:48:01.924471 exec pid=74 ppid=73 uid=0 euid=0 comm="uname" file="/usr/bin/uname" args=["uname" "-r"] stdio=[pts/0 pts/0 pts/0] lineage=["init" "demo.sh" "script" "uname"]
 ```
 
-`lineage` is where the process came from, the oldest ancestor first. It reaches back through processes that were already running when the sensor started, and through ancestors that have since exited. A process in a container also gets `container=` with the short id of the container. A chain with a missing ancestor starts with `...` instead of looking complete.
+`lineage` is where the process came from, the oldest ancestor first. It reaches back through processes that were already running when the sensor started, and through ancestors that have since exited. A process in a container also gets `container=` with the short id of the container, and on a node of Kubernetes the namespace, the pod and the name that the pod gives the container. A chain with a missing ancestor starts with `...` instead of looking complete.
 
 `stdio` is what descriptors 0, 1 and 2 of the process were at that instant: a terminal (`pts/0`), `null`, a `file`, a `pipe`, a local socket (`unix`), a network connection with its two ends (`tcp:LOCAL->REMOTE`), or `-` for one that is closed. The names are made from numbers the kernel reported about the open file (its type, its device, its filesystem, the family and the addresses of a socket), never from a path or from what the program is called.
 
@@ -91,6 +91,7 @@ $ sudo bin/shellwatch run -show fork,exec,exit
 | `helpers` | Once, when the sensor starts | The paths of the programs that the kernel is set up to start by itself, such as `modprobe` and the one that takes crashes |
 | `cgroup`, `cgroup_gone` | A control group is created or removed, and once for every group that already existed | Its id and its path, which is what ties a process to its container |
 | `refused` | Only with `run -block`: the kernel did not let a process execute a file, because it would have been a shell whose standard input and output are a connection | The same facts as `fork` about the process that asked, the file it asked for (device and inode, owner, group, mode and size, and the name it has in its directory), the path it gave, and which of the two reasons it was |
+| `pod` | On a node of Kubernetes, before the first event of a process in a pod, and again when the name of its container is known | The control group, the uid of the pod, and what the sensor read from the files of the node: its namespace, its name and the name of the container |
 | `loss` | The kernel had to drop records because the ring buffer was full | How many, by kind of event |
 
 The hooks are attached before the snapshot is taken, so a process born in between is seen twice instead of not at all.
@@ -108,6 +109,8 @@ A recording is JSON Lines with a format version, written in printable ASCII only
 To leave it running, install the Debian or the RPM package of a release: it has a [service for systemd](docs/service.md), and its files are signed and [can be verified](docs/service.md). `shellwatch baseline` proposes the [exceptions](docs/exceptions.md#starting-from-a-recording) of the machine from a recording, for you to review, and there is an [example dashboard](examples/dashboard/README.md) for the alerts.
 
 The service never runs as root. It starts with four capabilities and gives them up once it is watching, so what reads the names and arguments of an attacker is a process with no privileges, no network and no file to write to. [ADR 0019](docs/adr/0019-the-sensor-gives-up-its-privileges-once-it-watches.md)
+
+On Kubernetes it runs as a [DaemonSet](docs/kubernetes.md), from an image that holds the program and nothing else, and an alert says the namespace, the pod and the container. The pod is not privileged. It has no token for the API server and no socket of the container runtime: the names come from files of the node. It starts as root with five capabilities, because Kubernetes gives them to nobody else, and becomes a user of its own with none once it is watching. [ADR 0025](docs/adr/0025-a-pod-is-named-from-the-files-of-its-node.md)
 
 Requirements to run: Linux on x86-64, kernel 5.15 or newer with BTF (`/sys/kernel/btf/vmlinux` exists), and `CAP_BPF` plus `CAP_PERFMON`, or root. `doctor` checks them, and with privileges it also loads the programs, without attaching them, to prove that this kernel's verifier accepts them:
 
@@ -219,7 +222,8 @@ Each detection has [a sheet](docs/detections/README.md) with what it looks at, w
 - `run -block` needs a kernel with the BPF security module active (`bpf` in `/sys/kernel/security/lsm`), which Ubuntu, among others, does not have by default. Without it the sensor does not start with `-block`, and says why. While the sensor is stopped nothing is refused.
 - The two ends of a socket are reported for IPv4 and IPv6 only. Any other socket is reported by its family.
 - Container context comes from the unified control group hierarchy (cgroup v2). On a machine that only uses the old hierarchies a process is not tied to its container.
-- A process is tied to its container by the name of its control group, which is chosen by whoever may create groups, and the names in a lineage are chosen by the processes themselves. Both say where to look; neither is proof.
+- A process is tied to its container, and to its pod, by the name of its control group, which is chosen by whoever may create groups, and the names in a lineage are chosen by the processes themselves. Both say where to look; neither is proof.
+- On Kubernetes the namespace, the name of a pod and the name of a container are read from the directories where the kubelet keeps the logs. Root on the node can make them up, and so can a pod that may write to `/var/log` of the node. A shell in the first moment of a container can be reported with its pod and without the name of the container. It was tried with k3s and containerd on one node, and with nothing else. [docs/kubernetes.md](docs/kubernetes.md#the-alerts)
 - A process that is moved to another control group and executes nothing afterwards keeps its old group in the table.
 - Run it in the host's pid namespace: process ids are those of the initial namespace, and the paths of processes that were already running are read from `/proc`.
 - x86-64 only, and the kernel must expose BTF.

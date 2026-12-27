@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/santyxswc/shellwatch/internal/app/proctable"
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
@@ -282,6 +283,9 @@ type Alert struct {
 	// Cgroup and Container place the subject, when known.
 	Cgroup    string
 	Container string
+	// Pod is the pod of Kubernetes that the subject runs in, when its control
+	// group is that of one. The names in it are those that the node gave.
+	Pod proctable.Pod
 	// Root is the process the incident started with, and Signals how many
 	// times a rule has fired in the incident, this one included.
 	Root    domain.ProcKey

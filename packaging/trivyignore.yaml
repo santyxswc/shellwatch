@@ -1,0 +1,56 @@
+# @file trivyignore.yaml
+# @brief What the scanner of the image and of the manifests reports and is left as it is, with the reason.
+# @author Santiago Caicedo
+#
+# Every entry is one check, for one file. Anything else that the scanner finds fails the build.
+# docs/kubernetes.md says the same at more length.
+misconfigurations:
+  - id: DS-0026
+    paths:
+      - docker/Dockerfile
+    statement: The image has one program and no shell to check it with. Whoever runs it sees whether it runs.
+  - id: KSV-0010
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: >-
+      The sensor watches every process of the node. The kernel reports the process ids of the node, and
+      only among them can the sensor read the path of a program that was already running.
+  - id: KSV-0012
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: >-
+      Kubernetes gives capabilities only to a container that starts as root. The sensor becomes user
+      62871 with no capability once its programs are loaded, and the test in CI checks every thread.
+  - id: KSV-0105
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: The same as KSV-0012.
+  - id: KSV-0020
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: The same as KSV-0012. The user it becomes is above 10000.
+  - id: KSV-0021
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: The same as KSV-0012. The group it becomes is above 10000.
+  - id: KSV-0022
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: >-
+      Five capabilities, after all are dropped: BPF and PERFMON load the kernel programs, SYS_PTRACE reads
+      the path of programs that were already running, SETUID and SETGID let it stop being root. It gives
+      up all five once it watches.
+  - id: KSV-0106
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: The same as KSV-0022.
+  - id: KSV-0023
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: >-
+      Three directories of the node, all read-only: the control groups, which tie a process to its
+      container, and the two directories of logs whose names say the pod and the container.
+  - id: KSV-0125
+    paths:
+      - kubernetes/30-daemonset.yaml
+    statement: The image comes from the registry of this repository, which the check does not know.
