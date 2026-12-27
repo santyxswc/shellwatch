@@ -143,6 +143,10 @@ func describe(ev domain.Event) (string, error) {
 		return "paths=" + quoteAll(ev.Helpers.Paths), nil
 	case ev.Kind == domain.KindRefused && ev.Refused != nil:
 		return process(ev.Refused.Process) + refusal(ev.Refused) + " stdio=" + stdio(&ev.Refused.Process), nil
+	case ev.Kind == domain.KindModule && ev.Module != nil:
+		return process(ev.Module.Process) + module(ev.Module), nil
+	case ev.Kind == domain.KindBPF && ev.BPF != nil:
+		return process(ev.BPF.Process) + bpfProgram(ev.BPF), nil
 	case ev.Kind == domain.KindPod && ev.Pod != nil:
 		p := ev.Pod
 		return fmt.Sprintf("cgroup=%d", p.CgroupID) + pod(proctable.Pod{UID: p.UID, Namespace: p.Namespace, Name: p.Name, Container: p.Container}), nil
@@ -335,6 +339,77 @@ func code(c *domain.Code) string {
 	}
 	return fmt.Sprintf(" code=%s%s owner=%d group=%d mode=%04o%s",
 		quote(c.Path), cut(c.PathTruncated), c.Owner, c.Group, c.Mode&0o7777, during)
+}
+
+// module writes a module that the kernel took: its name, where it came from
+// and what the kernel holds against it. The owner and the mode are those of
+// the file, and they are left out when there was none.
+func module(m *domain.Module) string {
+	var b strings.Builder
+	b.WriteString(" module=" + quote(m.Name))
+	switch {
+	case m.FromFile:
+		fmt.Fprintf(&b, " from=%s%s owner=%d group=%d mode=%04o", quote(m.Path), cut(m.PathTruncated), m.Owner, m.Group, m.Mode&0o7777)
+		switch {
+		case m.Anonymous:
+			b.WriteString(" file=anonymous")
+		case m.Nameless:
+			b.WriteString(" file=nameless")
+		case m.Kept:
+			b.WriteString(" file=kept")
+		}
+	case m.FromMemory:
+		b.WriteString(" from=memory")
+	default:
+		b.WriteString(" from=unknown")
+	}
+	if held := taints(m.Taints); held != "" {
+		b.WriteString(" taints=" + held)
+	}
+	switch {
+	case m.Signed:
+		b.WriteString(" signature=valid")
+	case m.SigChecked:
+		b.WriteString(" signature=none")
+	}
+	return b.String()
+}
+
+// taints writes what the kernel holds against a module, as words for the bits
+// that the rules read and as a number for the rest.
+func taints(held uint64) string {
+	var words []string
+	for _, t := range []struct {
+		bit  uint64
+		name string
+	}{{domain.TaintOutOfTree, "out-of-tree"}, {domain.TaintUnsigned, "unsigned"}, {domain.TaintForced, "forced"}} {
+		if held&t.bit != 0 {
+			words = append(words, t.name)
+			held &^= t.bit
+		}
+	}
+	if held != 0 {
+		words = append(words, fmt.Sprintf("%#x", held))
+	}
+	return strings.Join(words, ",")
+}
+
+// bpfProgram writes a BPF program that the kernel took: its number, its type
+// by name when it has one here, the name its loader gave it and the function
+// of the kernel it is for.
+func bpfProgram(p *domain.BPFProgram) string {
+	kind := domain.BPFTypeName(p.Type)
+	if kind == "" {
+		kind = fmt.Sprintf("type(%d)", p.Type)
+	}
+	out := fmt.Sprintf(" bpf=%d type=%s", p.ID, kind)
+	if p.Name != "" {
+		out += " name=" + quote(p.Name)
+	}
+	if p.AttachTo != "" {
+		out += " attach_to=" + quote(p.AttachTo)
+	}
+	return out
 }
 
 // refusal writes which file a process was not let run, the name of that file

@@ -322,6 +322,72 @@ func wantRefused(filename, name, asker string, truncated, byFile, byAsker bool) 
 	return ev
 }
 
+// wireModule returns the record of a module that the kernel took from a file.
+func wireModule(flags uint32, names ...string) shellwatchSwModuleEvent {
+	rec := shellwatchSwModuleEvent{
+		Hdr:    wireHdr(shellwatchSwEventKindSW_EVENT_MODULE),
+		Task:   wireTask("insmod", 0),
+		Taints: domain.TaintOutOfTree | 1<<40,
+		Flags:  flags,
+		Owner:  701, Group: 702, Mode: 0o100644,
+		DirOwner: 703, DirGroup: 704, DirMode: 0o041777,
+		File: shellwatchSwFileId{Ino: 1<<40 + 705, Dev: 706},
+	}
+	fill(rec.Name[:], "lab")
+	fill(rec.Release[:], "6.12.0-lab")
+	wirePath(&rec.Path, names...)
+	return rec
+}
+
+// wantModule is the event that wireModule should decode to when the module
+// came from a file. change says what else the flags meant.
+func wantModule(path string, change func(*domain.Module)) domain.Event {
+	ev := wantEvent(domain.KindModule)
+	ev.Module = &domain.Module{
+		Process: wantProcess("insmod", false),
+		Name:    "lab", Release: "6.12.0-lab", Taints: domain.TaintOutOfTree | 1<<40,
+		FromFile: true, File: domain.FileID{Ino: 1<<40 + 705, Dev: 706},
+		Owner: 701, Group: 702, Mode: 0o100644,
+		DirOwner: 703, DirGroup: 704, DirMode: 0o041777,
+		Path: path,
+	}
+	change(ev.Module)
+	return ev
+}
+
+// wantLooseModule is the event that wireModule should decode to when the
+// module did not come from a file: nothing of the file is taken over.
+func wantLooseModule(fromMemory bool) domain.Event {
+	ev := wantEvent(domain.KindModule)
+	ev.Module = &domain.Module{
+		Process: wantProcess("insmod", false),
+		Name:    "lab", Release: "6.12.0-lab", Taints: domain.TaintOutOfTree | 1<<40, FromMemory: fromMemory,
+	}
+	return ev
+}
+
+// wireBPF returns the record of a BPF program that the kernel took.
+func wireBPF(name, attachTo string) shellwatchSwBpfEvent {
+	rec := shellwatchSwBpfEvent{
+		Hdr:  wireHdr(shellwatchSwEventKindSW_EVENT_BPF),
+		Task: wireTask("loader", 0),
+		Id:   801, Type: domain.BPFTracing, AttachType: 24, Insns: 802,
+	}
+	fill(rec.Name[:], name)
+	fill(rec.AttachTo[:], attachTo)
+	return rec
+}
+
+// wantBPF is the event that wireBPF should decode to.
+func wantBPF(name, attachTo string) domain.Event {
+	ev := wantEvent(domain.KindBPF)
+	ev.BPF = &domain.BPFProgram{
+		Process: wantProcess("loader", false),
+		ID:      801, Type: domain.BPFTracing, AttachType: 24, Insns: 802, Name: name, AttachTo: attachTo,
+	}
+	return ev
+}
+
 // wireSnapshot returns a record of the task iterator.
 func wireSnapshot(comm string, flags uint32) shellwatchSwSnapshotRecord {
 	return shellwatchSwSnapshotRecord{TsNs: testBootNs, Task: wireTask(comm, flags)}
@@ -451,6 +517,8 @@ func ringRecords(tb testing.TB) map[string][]byte {
 		// A file that the kernel starts by itself.
 		"helper":  serialise(tb, cutCode(codeHelper, "evil", "tmp")),
 		"refused": serialise(tb, wireRefused(refusedFile|refusedAsker, "/bin/sh", "dash", "bash")),
+		"module":  serialise(tb, wireModule(moduleFromFile|moduleKept, "lab.ko", "extra")),
+		"bpf":     serialise(tb, wireBPF("hide", "filldir64")),
 	}
 }
 
@@ -571,6 +639,38 @@ func TestDecode(t *testing.T) {
 			name: "refused with unrelated flag bits",
 			raw:  serialise(t, wireRefused(^uint32(refusedFile|refusedAsker|refusedTruncated), "/bin/sh", "sh\x00junk", "nc")),
 			want: wantRefused("/bin/sh", "sh", "nc", false, false, false),
+		},
+		{
+			name: "module from a file", raw: serialise(t, wireModule(moduleFromFile, "lab.ko", "x", "tmp")),
+			want: wantModule("/tmp/x/lab.ko", func(*domain.Module) {}),
+		},
+		{
+			name: "module kept with those of the kernel, which checked its signature",
+			raw:  serialise(t, wireModule(moduleFromFile|moduleKept|moduleSigChecked|moduleSigned, "lab.ko")),
+			want: wantModule("/lab.ko", func(m *domain.Module) { m.Kept, m.SigChecked, m.Signed = true, true, true }),
+		},
+		{
+			name: "module from a file in memory", raw: serialise(t, wireModule(moduleFromFile|moduleNoName|moduleNoDir|moduleSigChecked)),
+			want: wantModule("", func(m *domain.Module) { m.Nameless, m.Anonymous, m.SigChecked = true, true, true }),
+		},
+		{
+			name: "module from a file and from memory: the file is what the kernel read last",
+			raw:  serialise(t, wireModule(moduleFromFile|moduleFromMemory, "lab.ko")),
+			want: wantModule("/lab.ko", func(*domain.Module) {}),
+		},
+		{name: "module from memory", raw: serialise(t, wireModule(moduleFromMemory|moduleKept|moduleNoName, "junk")), want: wantLooseModule(true)},
+		{name: "module from nobody knows where", raw: serialise(t, wireModule(moduleKept|moduleNoDir, "junk")), want: wantLooseModule(false)},
+		{
+			name: "module with unrelated flag bits",
+			raw:  serialise(t, wireModule(^uint32(moduleFromFile|moduleFromMemory|moduleNoName|moduleNoDir|moduleKept|moduleSigChecked|moduleSigned), "junk")),
+			want: wantLooseModule(false),
+		},
+		{name: "bpf program", raw: serialise(t, wireBPF("hide", "filldir64")), want: wantBPF("hide", "filldir64")},
+		{name: "bpf program for no function, with no name", raw: serialise(t, wireBPF("", "")), want: wantBPF("", "")},
+		{
+			name: "bpf program with names without terminator",
+			raw:  serialise(t, wireBPF(strings.Repeat("n", 16), strings.Repeat("f", 64))),
+			want: wantBPF(strings.Repeat("n", 16), strings.Repeat("f", 64)),
 		},
 		{name: "code", raw: serialise(t, wireCode(0, "evil.so", "lib", "tmp")), want: wantCode("/tmp/lib/evil.so", false, false)},
 		{name: "code of a file in the root", raw: serialise(t, wireCode(0, "evil")), want: wantCode("/evil", false, false)},
@@ -751,7 +851,7 @@ func TestDecodeRejects(t *testing.T) {
 		{
 			name: "kind past the last one",
 			raw:  unknown(uint32(shellwatchSwEventKindSW_EVENT_KIND_MAX)),
-			text: "unknown record kind 9",
+			text: "unknown record kind 11",
 		},
 		{name: "huge kind", raw: unknown(^uint32(0)), text: "unknown record kind 4294967295"},
 	}

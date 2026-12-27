@@ -27,6 +27,7 @@ type named struct {
 // The tactics that the rules give evidence of.
 var (
 	execution           = named{UID: "TA0002", Name: "Execution"}
+	persistence         = named{UID: "TA0003", Name: "Persistence"}
 	privilegeEscalation = named{UID: "TA0004", Name: "Privilege Escalation"}
 	stealth             = named{UID: "TA0005", Name: "Stealth"}
 )
@@ -39,11 +40,14 @@ var techniques = map[string]struct {
 	name   string
 	tactic *named
 }{
+	"T1014":     {name: "Rootkit", tactic: &stealth},
 	"T1059":     {name: "Command and Scripting Interpreter", tactic: &execution},
 	"T1059.004": {name: "Unix Shell", tactic: &execution},
 	"T1068":     {name: "Exploitation for Privilege Escalation", tactic: &privilegeEscalation},
 	"T1070":     {name: "Indicator Removal", tactic: &stealth},
 	"T1070.004": {name: "File Deletion", tactic: &stealth},
+	"T1547":     {name: "Boot or Logon Autostart Execution", tactic: &persistence},
+	"T1547.006": {name: "Kernel Modules and Extensions", tactic: &persistence},
 	"T1548":     {name: "Abuse Elevation Control Mechanism", tactic: &privilegeEscalation},
 	"T1548.001": {name: "Setuid and Setgid", tactic: &privilegeEscalation},
 	"T1574":     {name: "Hijack Execution Flow", tactic: &privilegeEscalation},

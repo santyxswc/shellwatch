@@ -30,5 +30,6 @@ Decisions that shape shellwatch, written in the [MADR](https://adr.github.io/mad
 | [0024](0024-alerts-are-also-written-as-detection-findings-of-ocsf.md) | Alerts are also written as Detection Findings of OCSF |
 | [0025](0025-a-pod-is-named-from-the-files-of-its-node.md) | A pod is named from the files of its node |
 | [0026](0026-a-program-that-runs-is-a-file-with-a-name.md) | A program that runs is a file with a name |
+| [0027](0027-code-in-the-kernel-is-the-kernels-own-or-is-reported.md) | Code in the kernel is the kernel's own, or is reported |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

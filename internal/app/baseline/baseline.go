@@ -130,6 +130,14 @@ func (c *Collector) judge(a *detect.Alert, line []proctable.Entry) *Finding {
 		}
 		return refuse("it runs a file with no name: an exception names the program that asked for it, and is written by hand")
 	}
+	if a.Rule == detect.ForeignModule || a.Rule == detect.KernelProgram {
+		// A tool that watches the machine loads programs by design, and so
+		// does an implant. Which one this is, only a person can say.
+		if len(line) > 0 {
+			f.Executable, f.File = line[0].ExePath, line[0].Exe
+		}
+		return refuse("it puts code into the kernel: an exception names the program that loads it, and is written by hand")
+	}
 	if a.Rule != detect.DirectShell && a.Rule != detect.RelayedShell {
 		return refuse("no program of a system is known to need an exception for this rule")
 	}

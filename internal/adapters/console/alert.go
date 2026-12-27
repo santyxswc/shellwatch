@@ -55,6 +55,12 @@ func (c *Writer) Alert(a detect.Alert) error {
 	if a.Asker != nil {
 		b.WriteString(askedBy(a.Asker))
 	}
+	if a.Module != nil {
+		b.WriteString(module(a.Module))
+	}
+	if a.BPF != nil {
+		b.WriteString(bpfProgram(a.BPF))
+	}
 	if len(a.Lineage) > 0 {
 		names := make([]string, len(a.Lineage))
 		for i := range a.Lineage {

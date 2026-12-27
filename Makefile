@@ -18,7 +18,7 @@ VM_PKGS := $(KERNEL_PKGS) ./test/labmodule/
 # The attack corpus can run inside a container of this image.
 LAB_IMAGE_NAME ?= shellwatch-corpus
 # What the lab runs: the attack corpus, the escalations, the benign suite, and what an exception does not cover.
-LAB_TESTS ?= ^(TestTechniques|TestEscalations|TestScenarios|TestExceptionForTheServiceDoesNotCoverAnotherSshd)$$
+LAB_TESTS ?= ^(TestTechniques|TestEscalations|TestLoads|TestScenarios|TestExceptionForTheServiceDoesNotCoverAnotherSshd)$$
 
 # The kernel object is compiled and formatted only with the pinned builder image.
 BUILDER_IMAGE ?= shellwatch-builder
@@ -86,7 +86,7 @@ bin/vimto:
 ## test-vm: kernel integration tests in a VM, e.g. make test-vm KERNEL=5.15
 # Without cgo, like the binary of a release: only then can a program give up its privileges in all its threads.
 test-vm: $(if $(filter bin/vimto,$(VIMTO)),bin/vimto)
-	CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v $(VM_PKGS)
+	CGO_ENABLED=0 SHELLWATCH_KERNEL_TESTS=1 $(VIMTO) -kernel $(KERNEL_IMAGE) -- go test -count=1 -v -timeout 20m $(VM_PKGS)
 
 ## test-host-root: kernel integration tests on the running kernel, with sudo (meant for CI runners);
 ## SHELLWATCH_DOCKER_TESTS=1 adds the ones that start a container

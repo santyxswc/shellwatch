@@ -224,6 +224,11 @@ MODINFO(license, "license=GPL");
 MODINFO(name, "name=" MODULE_NAME);
 MODINFO(magic, "vermagic=" VERMAGIC);
 MODINFO(retpoline, "retpoline=Y"); /* there is no indirect call in it */
+#ifdef INTREE
+/* What a module that was built with the kernel says of itself. Nothing checks it but a signature.
+ */
+MODINFO(intree, "intree=Y");
+#endif
 
 /* struct module as the running kernel lays it out: the name and the two functions, and nothing else
  * filled in. */

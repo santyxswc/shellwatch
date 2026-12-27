@@ -122,6 +122,9 @@ func Open(opts Options) (*Source, error) {
 	if err := setOverlay(spec); err != nil {
 		return nil, err
 	}
+	if err := setSelf(spec); err != nil {
+		return nil, err
+	}
 
 	s := &Source{clock: clock, procRoot: "/proc", lost: make(map[shellwatchSwEventKind]uint64)}
 	if s.objs, err = load(spec, opts.Block != nil); err != nil {
@@ -169,6 +172,17 @@ func (s *Source) start(opts Options) error {
 		{"security_bprm_creds_for_exec", s.objs.SwCodeExec},
 		{"security_mmap_file", s.objs.SwCode},
 		{"security_mmap_file", s.objs.SwCodeSpare},
+		{"security_kernel_read_file", s.objs.SwModuleFile},
+		{"security_kernel_read_file", s.objs.SwModuleFileSpare},
+		{"security_kernel_load_data", s.objs.SwModuleMemory},
+		{"security_kernel_load_data", s.objs.SwModuleMemorySpare},
+		{"module_load", s.objs.SwModule},
+		{"module_load", s.objs.SwModuleSpare},
+		{"module_load", s.objs.SwModuleCheck},
+		{"bpf_prog_kallsyms_add", s.objs.SwBpfTaken},
+		{"bpf_prog_kallsyms_add", s.objs.SwBpfTakenSpare},
+		{"security_bpf_prog", s.objs.SwBpf},
+		{"security_bpf_prog", s.objs.SwBpfSpare},
 	}
 	for _, h := range hooks {
 		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})
@@ -234,10 +248,28 @@ func mountedCgroupRoot() string {
 	return findCgroupRoot(f, isCgroupRoot)
 }
 
+// mayUseBPF reports whether the calling thread holds a capability that opens
+// bpf(2). When that cannot be read it says yes: the error is then shown as the
+// kernel gave it.
+func mayUseBPF() bool {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &data[0]); err != nil {
+		return true
+	}
+	has := func(c int) bool { return data[c/32].Effective&(1<<(c%32)) != 0 }
+	return has(unix.CAP_BPF) || has(unix.CAP_SYS_ADMIN)
+}
+
 // wrapLoadError adds what was being done to err and, when the kernel refused
 // for lack of privileges, makes the result match ErrPrivileges.
 func wrapLoadError(doing string, err error) error {
 	if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+		return fmt.Errorf("%s: %w (%w)", doing, ErrPrivileges, err)
+	}
+	// Before it creates some maps the library asks the kernel whether it has
+	// them, and takes any refusal for a kernel that is too old.
+	if errors.Is(err, ebpf.ErrNotSupported) && !mayUseBPF() {
 		return fmt.Errorf("%s: %w (%w)", doing, ErrPrivileges, err)
 	}
 	var verr *ebpf.VerifierError

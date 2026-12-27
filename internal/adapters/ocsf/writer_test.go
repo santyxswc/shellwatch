@@ -466,6 +466,9 @@ func TestEveryTechniqueOfEveryRuleHasItsNameAndItsTactic(t *testing.T) {
 			`{"tactic":{"name":"Privilege Escalation","uid":"TA0004"},"technique":{"name":"Escape to Host","uid":"T1611"}}]`,
 		detect.NamelessProgram: `[{"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Reflective Code Loading","uid":"T1620"}},` +
 			`{"sub_technique":{"name":"File Deletion","uid":"T1070.004"},"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Indicator Removal","uid":"T1070"}}]`,
+		detect.ForeignModule: `[{"sub_technique":{"name":"Kernel Modules and Extensions","uid":"T1547.006"},"tactic":{"name":"Persistence","uid":"TA0003"},"technique":{"name":"Boot or Logon Autostart Execution","uid":"T1547"}},` +
+			`{"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Rootkit","uid":"T1014"}}]`,
+		detect.KernelProgram: `[{"tactic":{"name":"Stealth","uid":"TA0005"},"technique":{"name":"Rootkit","uid":"T1014"}}]`,
 	}
 	for _, a := range everyRule() {
 		for _, id := range a.Rule.Info().Techniques {
@@ -668,5 +671,23 @@ func FuzzAlert(f *testing.F) {
 		if buf.Len() >= journalLine {
 			t.Fatalf("the line has %d bytes", buf.Len())
 		}
+	})
+}
+
+func TestAModuleIsWrittenWithItsFileAndWhatTheKernelHoldsAgainstIt(t *testing.T) {
+	expect(t, written(t, origin(), foreignModule()), map[string]string{
+		"finding_info.analytic.uid": `"K1"`,
+		"unmapped.module":           `{"from":"file","kernel_release":"6.12.0","name":"diamorphine","signature":"none","taints":["out-of-tree","unsigned"]}`,
+		"unmapped.bpf_program":      "null",
+	})
+	// A finding about something else says nothing of it.
+	expect(t, written(t, origin(), directShell()), map[string]string{"unmapped.module": "null", "unmapped.bpf_program": "null"})
+}
+
+func TestABPFProgramIsWrittenWithItsTypeAndWhatItIsFor(t *testing.T) {
+	expect(t, written(t, origin(), kernelProgram()), map[string]string{
+		"finding_info.analytic.uid": `"K2"`,
+		"unmapped.bpf_program":      `{"attach_to":"filldir64","id":61,"instructions":212,"name":"hide_entries","type":"tracing"}`,
+		"unmapped.module":           "null",
 	})
 }

@@ -6,7 +6,7 @@ A runtime security sensor for Linux built on eBPF. Small programs in the kernel 
 
 The goal is to detect reverse shells and privilege escalation by checking invariants of kernel state at the points an attacker cannot avoid (exec, fork, a change of credentials, the mapping of code), instead of matching sequences of system calls that have a dozen equivalent spellings.
 
-> **Status: early (v0.9).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, every execution is placed in its lineage and its container, and the kernel side is tested on six kernel series. Eight detections raise alerts: two find a shell that is connected to the network, five find the ways to root that the rules of the system do not give, and one finds a program that runs from a file with no name. They are measured against [an attack corpus, a set of escalations and a benign suite](#what-it-was-tried-against), with [what gets past them](docs/evasion.md) written down. It installs from a package, runs as a service without privileges, and writes its alerts in the Elastic Common Schema. It is [compared with other sensors](docs/comparison.md). It detects the public exploits of [two real vulnerabilities](docs/cve.md). What comes next is days of ordinary use, see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
+> **Status: early (v0.9).** The pipeline works end to end: the life of every process, from its creation to its exit, is captured in the kernel, delivered in order, recorded and replayed, every execution is placed in its lineage and its container, and the kernel side is tested on six kernel series. Ten detections raise alerts: two find a shell that is connected to the network, five find the ways to root that the rules of the system do not give, one finds a program that runs from a file with no name, and two find code that is put into the running kernel, a module or a BPF program. They are measured against [an attack corpus, a set of escalations, a set of loads and a benign suite](#what-it-was-tried-against), with [what gets past them](docs/evasion.md) written down. It installs from a package, runs as a service without privileges, and writes its alerts in the Elastic Common Schema. It is [compared with other sensors](docs/comparison.md). It detects the public exploits of [two real vulnerabilities](docs/cve.md). What comes next is days of ordinary use, see [where it is going](#where-it-is-going). Nothing here should be relied on to protect a machine yet.
 
 ![On the left an attacker gets a shell through a web service. On the right shellwatch raises a critical alert at that moment, with where the shell came from.](docs/images/demo.svg)
 
@@ -187,6 +187,18 @@ Privileges are tried apart, in [sixteen escalations](docs/escalations.md), each 
 | The path of a program that the kernel starts by itself is written over: that of `modprobe`, and the one that takes crashes | 2 | alert, `critical`, by the seventh detection |
 | A set-user-ID program starts a shell, and the shell reads the script of the user by itself | 1 | nothing: the only program that runs is one of root |
 
+Code that is put into the kernel is tried in [fourteen loads](docs/loads.md), each by root: a module, or a BPF program of two instructions. What a system does by itself is among them, and so is what the sensor is expected to miss. The module does nothing, and is loaded only in the virtual machines of the lab:
+
+| | Loads | What the sensor says |
+| --- | --- | --- |
+| A module from a temporary directory, from a file in memory, from a file that was removed, or from a copy of the tree of modules under a directory of everybody | 4 | alert, `high`, by the ninth detection |
+| A module that an interpreter hands to the kernel from its own memory | 1 | alert, `medium`, by the ninth detection |
+| A module that was not built with the kernel, in a file of root where the modules of the kernel are kept, as DKMS leaves one | 1 | alert, `low`, by the ninth detection |
+| A BPF program for the functions of the kernel or for a network device, loaded with the bare system call | 2 | alert, `medium`, by the tenth detection |
+| The same, by a loader that is a file of an ordinary user | 1 | alert, `high`, by the tenth detection |
+| What a system does: a module that says it is the kernel's own, loaded from where they are kept, a BPF program for the devices of a control group, and one that filters a socket | 3 | nothing, as it should |
+| A classic filter on a socket that receives every packet, as BPFDoor uses, and a BPF program of the type for one socket given to such a socket | 2 | **nothing**, each a known limit |
+
 The other side is measured too. A [benign suite](docs/benign.md) of 24 scenarios of ordinary work runs next to the sensor: a login over ssh, commands over ssh with and without a terminal, scp, rsync, git and ansible over ssh, `curl | sh`, a clone and a build as a CI job does them, `make -j`, `npm install`, tmux, set-user-ID programs and user namespaces, services made with socat and rsync, building and entering containers with Docker, a program that is built in a temporary directory and run from there, a daemon that runs itself again after an upgrade, and a program that runs a copy of itself from memory as a container runtime does. Nothing is raised about any of them once sshd, a service started the way inetd starts one, a health check that bash makes by itself and the program that copies itself have their exceptions: sshd hands every connection to a program as its standard input and drives the shell of a login from that connection, which are exactly the two shapes the detections look for.
 
 ## Where it is going
@@ -201,6 +213,8 @@ The other side is measured too. A [benign suite](docs/benign.md) of 24 scenarios
 | Untrusted program | When the execution of a program makes a process root, or gives it a capability that leads there: does the program, or its directory, belong to somebody other than root, or can anybody write there | **detects** (P4) |
 | Unexpected helper | For every program that the kernel starts by itself: is it one that it was set up to start, and does only root control the file | **detects** (P5) |
 | Nameless program | At every exec: does the file that runs have a name in some directory, or is it only in memory, removed, or never given one | **detects** (X1) |
+| Foreign module | When the kernel takes a module: does it hold anything against it, and did it read it from a file of root that is kept with the modules of the running kernel | **detects** (K1) |
+| Kernel program | When the kernel takes a BPF program: is its type one that sees only a socket or a control group, or one that sees the whole machine | **detects** (K2) |
 
 The sensor reports, and one thing it can also stop. With `run -block` the kernel refuses the execution that the first detection calls critical, a shell whose standard input and output are a connection, before the shell runs. It is off unless asked for, it needs the BPF security module, and it refuses nothing that the detection would not have called critical. That includes the few harmless things that the detection calls critical, such as a script read by dash that gives one program a connection. What it stops and what it does not is measured in [the evasion matrix](docs/evasion.md#refusing-the-shell); the reasons are in [ADR 0023](docs/adr/0023-a-shell-on-a-connection-can-be-refused-before-it-runs.md).
 
@@ -216,6 +230,7 @@ Each detection has [a sheet](docs/detections/README.md) with what it looks at, w
 - What the kernel is set up to start by itself is read when the sensor starts. After a change of `core_pattern`, as the installation of a crash handler makes, the sensor has to be started again. [docs/evasion.md](docs/evasion.md#the-unexpected-helper)
 - An exploit that changes a program of root in the page cache is not seen: every change of credentials there is one the kernel allows. One that writes over its own credentials in kernel memory is seen when it creates a process, runs a program or ends, not at the instant it does it. [docs/evasion.md](docs/evasion.md#the-unearned-privilege)
 - A program is reported for having no name, not for where it is. One in `/tmp` or `/dev/shm` that has a name raises nothing, and neither does a script that an interpreter reads from memory, the dynamic loader told to load a file from memory, or a file that is removed once its program runs. A program that runs a copy of itself from memory, as runc does without root, raises a `low` alert until an exception names it. [docs/evasion.md](docs/evasion.md#the-nameless-program)
+- Code in the kernel is reported when it is loaded, and by what the kernel says about it. On a kernel that verifies no signatures, a module that says it was built with the kernel, in a file of root where the modules are kept, raises nothing. A classic socket filter, as BPFDoor uses, is not a load and is not seen, and where a BPF program is attached is not looked at. Every tool that traces the kernel raises a `medium` alert until an exception names it. What was loaded before the sensor started is not reported. [docs/evasion.md](docs/evasion.md#code-in-the-kernel)
 - Foreign code is seen when it is in a file: a library, a program or a script that is executed. Machine code injected into a process, and a script that an interpreter opens by itself, are not seen. [docs/evasion.md](docs/evasion.md#the-foreign-code)
 - The path of an execution is the one given to `execve`, so it can be relative; the file that actually runs is identified by device and inode. Arguments are cut at 512 bytes and paths at 255, and the cut is marked.
 - The arguments of processes that were already running when the sensor started are read from `/proc`, where the process itself can rewrite them, and only their first 512 bytes.
@@ -237,7 +252,7 @@ Each detection has [a sheet](docs/detections/README.md) with what it looks at, w
 ```console
 $ make test                  # unit tests, no privileges needed
 $ make test-vm KERNEL=6.12   # load and exercise the kernel programs in a VM
-$ make lab KERNEL=6.12       # run the attack corpus and the escalations against the sensor in a VM
+$ make lab KERNEL=6.12       # run the attack corpus, the escalations and the loads against the sensor in a VM
 $ make generate              # rebuild the kernel object after touching bpf/
 $ make lint
 ```

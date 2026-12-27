@@ -29,6 +29,8 @@ enum sw_event_kind {
 	SW_EVENT_CREDS = 6,
 	SW_EVENT_CODE = 7,
 	SW_EVENT_REFUSED = 8,
+	SW_EVENT_MODULE = 9,
+	SW_EVENT_BPF = 10,
 	SW_EVENT_KIND_MAX,
 };
 
@@ -63,6 +65,16 @@ enum sw_event_kind {
 #define SW_REFUSED_FILE		      (1U << 0) /* the file is named like a shell */
 #define SW_REFUSED_ASKER	      (1U << 1) /* the program that asked for it is */
 #define SW_REFUSED_FILENAME_TRUNCATED (1U << 2)
+
+/* Bits of sw_module_event.flags. */
+#define SW_MODULE_FROM_FILE (1U << 0) /* the kernel read it from a file, for finit_module */
+#define SW_MODULE_FROM_MEMORY                                                                      \
+	(1U << 1) /* the process handed it over from its memory: init_module */
+#define SW_MODULE_NO_NAME     (1U << 2) /* the file has no name in any directory */
+#define SW_MODULE_NO_DIR      (1U << 3) /* and it never was in one, as a file of memfd_create */
+#define SW_MODULE_KEPT	      (1U << 4) /* the file is under modules/<release of this kernel> */
+#define SW_MODULE_SIG_CHECKED (1U << 5) /* this kernel was built to check signatures of modules */
+#define SW_MODULE_SIGNED      (1U << 6) /* and it found a valid one on this module */
 
 /* The names of a path that are kept, and the length of each. */
 #define SW_PATH_NAMES	 8
@@ -281,6 +293,50 @@ struct sw_refused_event {
 	char filename[SW_PATH_LEN]; /* path as given to execve, NUL terminated */
 	char name[SW_NAME_LEN];	    /* name of the file in its directory */
 	char asker[SW_NAME_LEN];    /* name of the file that the task runs */
+};
+
+/*
+ * The kernel took a module from a task. Sent when the module is complete and before any of its code
+ * runs, from the task that asked for the load.
+ */
+struct sw_module_event {
+	struct sw_event_hdr hdr;
+	struct sw_task task;
+	__u64 taints; /* what the kernel holds against the module, in its own bits */
+	__u32 flags;
+	/* The file it was read from. All zero unless SW_MODULE_FROM_FILE is set. */
+	__u32 owner; /* uid that owns it */
+	__u32 group; /* and gid */
+	__u32 mode;  /* its mode bits */
+	/*
+	 * The first directory above the file, up to the one of the modules of this kernel or else
+	 * to the root, that somebody other than root can write to. When there is none, the
+	 * directory the file is in.
+	 */
+	__u32 dir_owner;
+	__u32 dir_group;
+	__u32 dir_mode;
+	__u32 _pad;
+	struct sw_file_id file;
+	char name[SW_NAME_LEN];	   /* the name of the module */
+	char release[SW_NAME_LEN]; /* the release of the running kernel, as uname gives it */
+	struct sw_path path;	   /* that of the file */
+};
+
+/*
+ * The kernel took a BPF program from a task. Sent once the verifier has accepted the program and it
+ * has a number, from the task that asked for the load.
+ */
+struct sw_bpf_event {
+	struct sw_event_hdr hdr;
+	struct sw_task task;
+	__u32 id;	   /* the number the kernel gave the program */
+	__u32 type;	   /* enum bpf_prog_type: what the program can be attached to */
+	__u32 attach_type; /* enum bpf_attach_type, for the types that say it when they are loaded
+			    */
+	__u32 insns;	   /* how many instructions it has */
+	char name[SW_COMM_LEN];	     /* the name its loader gave it */
+	char attach_to[SW_NAME_LEN]; /* the function of the kernel it is for, when it says one */
 };
 
 /*

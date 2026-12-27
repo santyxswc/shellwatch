@@ -262,6 +262,35 @@ func plainRefusedEvent(filename string) domain.Event {
 	return ev
 }
 
+// moduleEvent returns a module that the kernel took from a file.
+func moduleEvent() domain.Event {
+	ev := event(domain.KindModule)
+	ev.Module = &domain.Module{
+		Process: process("insmod"),
+		Name:    "lab", Release: "6.12.0-lab", Taints: domain.TaintOutOfTree, SigChecked: true,
+		FromFile: true, File: domain.FileID{Dev: 8, Ino: 950}, Owner: 1000, Group: 100, Mode: 0o100644,
+		DirOwner: 0, DirGroup: 0, DirMode: 0o041777, Path: "/tmp/x/lab.ko",
+	}
+	return ev
+}
+
+// memoryModuleEvent returns a module that a process handed over from memory.
+func memoryModuleEvent() domain.Event {
+	ev := event(domain.KindModule)
+	ev.Module = &domain.Module{Process: process("python3"), Name: "lab", Release: "6.12.0-lab", FromMemory: true, Signed: true, SigChecked: true}
+	return ev
+}
+
+// bpfEvent returns a BPF program that the kernel took.
+func bpfEvent() domain.Event {
+	ev := event(domain.KindBPF)
+	ev.BPF = &domain.BPFProgram{
+		Process: process("loader"),
+		ID:      61, Type: domain.BPFTracing, AttachType: 24, Insns: 212, Name: "hide", AttachTo: "filldir64",
+	}
+	return ev
+}
+
 // helpersEvent returns what the kernel is set up to start.
 func helpersEvent(paths ...string) domain.Event {
 	ev := event(domain.KindHelpers)
@@ -455,6 +484,20 @@ func TestRoundTrip(t *testing.T) {
 		{name: "refused with a hostile path", ev: plainRefusedEvent(hostile)},
 		{name: "refused with a path that is not UTF-8", ev: plainRefusedEvent(notUTF8), contains: []string{`"filename":{"b64":`}},
 		{name: "refused with descriptors", ev: withStdio(refusedEvent(), tcp4FD, tcp4FD, pipeFD)},
+		{
+			name: "module from a file", ev: moduleEvent(),
+			contains: []string{`"name":"lab","release":"6.12.0-lab","taints":4096,"sig_checked":true,` +
+				`"file":{"dev":8,"ino":950,"owner":1000,"mode":33188,"group":100},"dir":{"owner":0,"group":0,"mode":17407},"path":"/tmp/x/lab.ko"}}`},
+		},
+		{
+			name: "module from memory", ev: memoryModuleEvent(),
+			contains: []string{`"name":"lab","release":"6.12.0-lab","sig_checked":true,"signed":true,"from_memory":true}}`},
+		},
+		{name: "module with descriptors", ev: withStdio(moduleEvent(), tcp4FD, tcp4FD, pipeFD)},
+		{
+			name: "bpf program", ev: bpfEvent(),
+			contains: []string{`"id":61,"type":26,"attach_type":24,"insns":212,"name":"hide","attach_to":"filldir64"}}`},
+		},
 		{name: "creds of a program with a path that is not UTF-8", ev: oddProgram, contains: []string{`"program_path":{"b64":`}},
 		{
 			name: "helpers", ev: helpersEvent("/sbin/modprobe", "/opt/my tools/x"),
@@ -1006,6 +1049,19 @@ func pinned() []struct {
 				`"filename":"/bin/sh","filename_truncated":true,"name":"dash","asker":"nc.openbsd","by_file":true,"by_asker":true}}`,
 		},
 		{
+			name: "module",
+			ev:   moduleEvent(),
+			line: `{"v":7,"kind":"module",` + head + `"module":{` + who + `"comm":"insmod",` + where + `,` + closedStdio + `,` +
+				`"name":"lab","release":"6.12.0-lab","taints":4096,"sig_checked":true,` +
+				`"file":{"dev":8,"ino":950,"owner":1000,"mode":33188,"group":100},"dir":{"owner":0,"group":0,"mode":17407},"path":"/tmp/x/lab.ko"}}`,
+		},
+		{
+			name: "bpf",
+			ev:   bpfEvent(),
+			line: `{"v":7,"kind":"bpf",` + head + `"bpf":{` + who + `"comm":"loader",` + where + `,` + closedStdio + `,` +
+				`"id":61,"type":26,"attach_type":24,"insns":212,"name":"hide","attach_to":"filldir64"}}`,
+		},
+		{
 			name: "helpers",
 			ev:   helpersEvent("/sbin/modprobe", "\xff\xfe"),
 			line: `{"v":7,"kind":"helpers",` + head + `"helpers":{"paths":["/sbin/modprobe",{"b64":"//4="}]}}`,
@@ -1098,7 +1154,7 @@ func FuzzReader(f *testing.F) {
 	f.Add([]byte(strings.Replace(validLine, `"ls"`, `null`, 1)))
 	f.Add([]byte(strings.Replace(validLine, `05Z`, `05.123456789+05:30`, 1)))
 	f.Add([]byte("{}"))
-	for _, ev := range []domain.Event{credsEvent(), codeEvent(), helpersEvent("/sbin/modprobe", ""), refusedEvent()} {
+	for _, ev := range []domain.Event{credsEvent(), codeEvent(), helpersEvent("/sbin/modprobe", ""), refusedEvent(), moduleEvent(), memoryModuleEvent(), bpfEvent()} {
 		var buf bytes.Buffer
 		if err := NewWriter(&buf).Emit(ev); err != nil {
 			f.Fatalf("Emit: %v", err)

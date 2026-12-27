@@ -183,6 +183,31 @@ func namelessProgram() detect.Alert {
 	return a
 }
 
+// foreignModule is an out-of-tree module that insmod loads from the directory
+// of temporary files.
+func foreignModule() detect.Alert {
+	a := subject(detect.ForeignModule)
+	a.Severity, a.Trigger = detect.SeverityHigh, domain.KindModule
+	a.Filename, a.ExeName, a.Args = "/usr/bin/insmod", "kmod", []string{"insmod", "/tmp/.x/diamorphine.ko"}
+	a.Process.UID, a.Process.EUID = 0, 0
+	a.Module = &domain.Module{
+		Name: "diamorphine", Release: "6.12.0", Taints: domain.TaintOutOfTree | domain.TaintUnsigned,
+		SigChecked: true, FromFile: true, File: domain.FileID{Dev: 8, Ino: 950}, Owner: 1000, Group: 1000, Mode: 0o100644,
+		DirOwner: 0, DirMode: 0o041777, Path: "/tmp/.x/diamorphine.ko",
+	}
+	return a
+}
+
+// kernelProgram is a tracing program that a loader in a home directory loads.
+func kernelProgram() detect.Alert {
+	a := subject(detect.KernelProgram)
+	a.Severity, a.Trigger = detect.SeverityMedium, domain.KindBPF
+	a.Filename, a.ExeName, a.Args = "/usr/local/bin/loader", "loader", []string{"loader"}
+	a.Process.UID, a.Process.EUID = 0, 0
+	a.BPF = &domain.BPFProgram{ID: 61, Type: domain.BPFTracing, AttachType: 24, Insns: 212, Name: "hide_entries", AttachTo: "filldir64"}
+	return a
+}
+
 // truncated is a shell of which neither the path nor the arguments fit.
 func truncated() detect.Alert {
 	a := directShell()
@@ -194,7 +219,7 @@ func truncated() detect.Alert {
 func everyRule() []detect.Alert {
 	return []detect.Alert{
 		directShell(), relayedShell(), unearnedPrivilege(), tamperedCredentials(), foreignCode(), untrustedProgram(),
-		unexpectedHelper(), namelessProgram(),
+		unexpectedHelper(), namelessProgram(), foreignModule(), kernelProgram(),
 	}
 }
 

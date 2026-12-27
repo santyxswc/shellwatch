@@ -77,6 +77,9 @@ func TestMain(m *testing.M) {
 	if how := os.Getenv(imageEnv); how != "" {
 		useImage(how, os.Getenv(imageFileEnv), os.Getenv(imageDirEnv))
 	}
+	if how := os.Getenv(loadEnv); how != "" {
+		useLoad(how, os.Getenv(loadFileEnv))
+	}
 	os.Exit(m.Run())
 }
 
