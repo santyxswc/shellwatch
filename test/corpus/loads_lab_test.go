@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file loads_lab_test.go
@@ -59,7 +59,7 @@ func modulesOf(t *testing.T) (file, tree string) {
 			t.Fatal(err)
 		}
 		object, err := labmodule.Build(dir, labmodule.Variant{Name: loadedModule, InTree: inTree})
-		if errors.Is(err, labmodule.ErrNotAThrowawayVM) {
+		if errors.Is(err, labmodule.ErrNotAThrowawayVM) || errors.Is(err, labmodule.ErrNotBuiltHere) {
 			t.Skip(err)
 		}
 		if err != nil {

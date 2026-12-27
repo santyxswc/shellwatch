@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file nameless_kernel_test.go
@@ -60,9 +60,6 @@ const (
 	viaChild       = "child:"       // start a copy of itself that does what follows, and wait
 	viaNothing     = "nothing"      // end at once
 )
-
-// loader is the dynamic loader of this architecture.
-const loader = "/lib64/ld-linux-x86-64.so.2"
 
 // execveat executes the file behind a descriptor, with no path and an empty
 // environment. It returns only if that failed.

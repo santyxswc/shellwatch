@@ -93,6 +93,37 @@ jobs:
             fi
           done
 
+  # The corpus on arm64 runs on the kernel of the runner alone: there are no
+  # virtual machines of arm64, so the escalations, which need one, do not run.
+  host-arm64:
+    name: Corpus (runner, arm64)
+    # The same release of the system as the corpus on x86-64: the scenarios
+    # name the programs that its OpenSSH is made of.
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install the programs the techniques use
+        run: |
+          read -r -a packages <<< "${LAB_PACKAGES}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Run the corpus on the kernel of the runner
+        run: make lab-host-root LAB_REPORT="${RUNNER_TEMP}/corpus.md" BENIGN_REPORT="${RUNNER_TEMP}/benign.md"
+      - name: Show the results
+        if: always()
+        run: |
+          for report in corpus benign; do
+            if [ -f "${RUNNER_TEMP}/${report}.md" ]; then
+              { cat "${RUNNER_TEMP}/${report}.md"; echo; } >> "${GITHUB_STEP_SUMMARY}"
+            fi
+          done
+
   container:
     name: Corpus (container)
     runs-on: ubuntu-26.04

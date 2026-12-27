@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file check.go
@@ -15,16 +15,24 @@ import (
 )
 
 // Check loads the programs and maps into the running kernel and releases them
-// at once. Nothing is attached, so no event is captured. A nil error means the
-// verifier of this kernel accepts the sensor, which no amount of reading
-// version numbers can promise.
+// at once. None of them is attached, so no event is captured. A nil error
+// means the verifier of this kernel accepts the sensor, which no amount of
+// reading version numbers can promise. On an architecture where a kernel may
+// be unable to attach a program to its functions, that is asked too, with a
+// program that does nothing.
 func Check() error {
-	return check(false)
+	if err := check(false); err != nil {
+		return err
+	}
+	return probeAttach()
 }
 
 // check loads the programs and releases them, with or without the ones that
 // refuse an execution.
 func check(block bool) error {
+	if err := supported(); err != nil {
+		return err
+	}
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return wrapLoadError("lift the memlock limit", err)
 	}

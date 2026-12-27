@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file source.go
@@ -100,6 +100,9 @@ type Source struct {
 // Open loads the programs into the running kernel, attaches them and takes
 // the startup snapshot. The caller must Close the source to detach them.
 func Open(opts Options) (*Source, error) {
+	if err := supported(); err != nil {
+		return nil, err
+	}
 	if opts.Block != nil {
 		if err := canBlock("/sys"); err != nil {
 			return nil, err
@@ -210,7 +213,7 @@ func (s *Source) start(opts Options) error {
 	for _, h := range hooks {
 		l, err := link.AttachTracing(link.TracingOptions{Program: h.prog})
 		if err != nil {
-			return wrapLoadError("attach to "+h.name, err)
+			return wrapLoadError("attach to "+h.name, attachFloor.explain(err))
 		}
 		s.links = append(s.links, l)
 	}

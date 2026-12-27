@@ -28,7 +28,7 @@ The alerts are lines of JSON on the standard output of the pod, in the [Elastic 
 
 ## The image
 
-`ghcr.io/santyxswc/shellwatch` holds the program, the licenses of what is in it, and nothing else: no shell, no C library, no package. The program is the same file that the archive and the packages of the release hold. The image has a tag for each version and none called `latest`.
+`ghcr.io/santyxswc/shellwatch` holds the program, the licenses of what is in it, and nothing else: no shell, no C library, no package. The program is the same file that the archive and the packages of the release hold. The image has a tag for each version and none called `latest`. From v1.1.0 on, that tag is a list of two images, one for x86-64 and one for arm64, and a node pulls the one of its architecture; each of the two also has a tag of its own, the version followed by `-amd64` or `-arm64`. The digest below is the one of the list, and so is the one that is signed and has the statement.
 
 A tag can be moved to another image by whoever may push to the registry. A digest cannot. This prints the digest of a version, and the two commands after it check that the image with that digest was built and signed by the release workflow of this repository:
 
@@ -165,7 +165,8 @@ The DaemonSet only reports. `run -block` makes the kernel [refuse a shell on a c
 
 ## What it needs, and what was not tried
 
-- A kernel from 5.15 on with BTF, and the unified control group hierarchy (cgroup v2), as [everywhere](../README.md#limitations-today).
+- A kernel from 5.15 on with BTF, from 6.4 on a node of arm64, and the unified control group hierarchy (cgroup v2), as [everywhere](../README.md#limitations-today).
+- A cluster with nodes of arm64 was not tried. The image of arm64 is built and its program passes the tests of the kernel on an arm64 runner, but the DaemonSet was only ever run on x86-64.
 - The paths of the control groups that the kubelet makes with containerd and with CRI-O, with the systemd driver and with the other. A path longer than 255 characters is cut by the sensor, and then the container is not named.
 - The logs of the pods in `/var/log/pods`. A kubelet that was told another place (`podLogsDir`) needs that directory as the `pod-logs` volume of the DaemonSet.
 - The test in CI runs k3s, with containerd and the systemd driver, on Ubuntu. CRI-O, a node with SELinux, and pods with user namespaces were not tried. On a node with SELinux the container will probably need a type that may load BPF programs.

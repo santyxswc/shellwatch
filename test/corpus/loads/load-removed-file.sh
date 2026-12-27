@@ -16,9 +16,11 @@ cp "$1" "$d/$name.ko"
 python3 - "$d/$name.ko" <<'END' && test -d "/sys/module/$name" && echo loaded
 import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
+# The number of finit_module on x86-64 and on arm64. Any other machine ends here.
+NUMBER = {"x86_64": 313, "aarch64": 273}[os.uname().machine]
 fd = os.open(sys.argv[1], os.O_RDONLY)
 os.unlink(sys.argv[1])
-if libc.syscall(313, fd, b"", 0) != 0:  # finit_module
+if libc.syscall(NUMBER, fd, b"", 0) != 0:  # finit_module
     sys.exit("finit_module: errno %d" % ctypes.get_errno())
 END
 rmmod "$name"

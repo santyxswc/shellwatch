@@ -66,7 +66,7 @@ Everything on the left can be chosen by an attacker, except the file of exceptio
 
 - Stealing or changing data without a shell and without becoming root.
 - An implant that takes commands and never puts a shell or an interpreter on the network.
-- Machines without BTF, kernels older than 5.15, and anything that is not x86-64.
+- Machines without BTF, kernels older than 5.15, kernels of arm64 older than 6.4, and anything that is not x86-64 or arm64.
 - The other machines. One that is attacked from here is seen only as the other end of a connection.
 
 To report a way of hurting the sensor itself, see [SECURITY.md](../SECURITY.md).

@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file labmodule.go
@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,6 +78,12 @@ const (
 //go:embed src/module.c
 var source []byte
 
+// ErrNotBuiltHere is returned on an architecture that the module is not built
+// for. How a module is compiled without the headers of its kernel is written
+// here for x86-64 alone, and the tests that need the module say that they did
+// not run anywhere else.
+var ErrNotBuiltHere = errors.New("the module of the lab is built only for x86-64")
+
 // ErrNotAThrowawayVM is returned outside the virtual machines of the tests.
 var ErrNotAThrowawayVM = errors.New("this is not a throwaway virtual machine of the tests; what the lab uses to give privileges away is never installed anywhere else")
 
@@ -85,9 +92,14 @@ type Module struct{}
 
 // Load builds the module in dir, loads it and lets every user write to
 // Trigger. It fails with ErrNotAThrowawayVM, and touches nothing, on any
-// machine but the ones that vimto boots for a test and discards afterwards.
+// machine but the ones that vimto boots for a test and discards afterwards,
+// and with ErrNotBuiltHere, touching nothing either, on an architecture that
+// is not x86-64.
 func Load(dir string) (*Module, error) {
 	if err := Throwaway(); err != nil {
+		return nil, err
+	}
+	if err := Buildable(); err != nil {
 		return nil, err
 	}
 	object, err := build(dir, Variant{})
@@ -149,6 +161,15 @@ func Throwaway() error {
 	return nil
 }
 
+// Buildable returns nil on an architecture the module is built for, and
+// ErrNotBuiltHere on any other.
+func Buildable() error {
+	if runtime.GOARCH != "amd64" {
+		return fmt.Errorf("%w, and this machine is %s", ErrNotBuiltHere, runtime.GOARCH)
+	}
+	return nil
+}
+
 // Variant is another build of the module, for the tests that look at how a
 // module gets into the kernel and not at what it does there.
 type Variant struct {
@@ -165,6 +186,9 @@ type Variant struct {
 // touches nothing, outside the throwaway machines of the tests.
 func Build(dir string, v Variant) (string, error) {
 	if err := Throwaway(); err != nil {
+		return "", err
+	}
+	if err := Buildable(); err != nil {
 		return "", err
 	}
 	object, err := build(dir, v)

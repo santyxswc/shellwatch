@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file source_kernel_test.go
@@ -31,8 +31,20 @@ import (
 // and CI targets set it so a misconfigured job cannot pass by skipping.
 const kernelTestsEnv = "SHELLWATCH_KERNEL_TESTS"
 
-// requireKernel skips the test unless it can load programs into the kernel.
+// requireKernel skips the test unless it can load programs into the kernel
+// and the kernel can attach them. A kernel that is too old for that on this
+// architecture is not a failure of every test: TestTheKernelAgreesWithTheFloor
+// is the one that looks at it.
 func requireKernel(t *testing.T) {
+	t.Helper()
+	requireRoot(t)
+	if err := supported(); err != nil {
+		t.Skip(err)
+	}
+}
+
+// requireRoot skips the test unless it runs as root.
+func requireRoot(t *testing.T) {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		return

@@ -112,7 +112,7 @@ El servicio nunca se ejecuta como root. Arranca con cuatro capacidades y renunci
 
 En Kubernetes corre como un [DaemonSet](docs/kubernetes.md), desde una imagen que trae el programa y nada más, y una alerta dice el espacio de nombres, el pod y el contenedor. El pod no es privilegiado. No tiene token para el servidor de la API ni el socket del motor de contenedores: los nombres salen de archivos del nodo. Arranca como root con cinco capacidades, porque Kubernetes no se las da a nadie más, y pasa a ser un usuario propio sin ninguna en cuanto está vigilando. [ADR 0025](docs/adr/0025-a-pod-is-named-from-the-files-of-its-node.md)
 
-Requisitos para ejecutar: Linux en x86-64, kernel 5.15 o superior con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root. `doctor` los comprueba, y con privilegios además carga los programas, sin engancharlos, para demostrar que el verificador de este kernel los acepta:
+Requisitos para ejecutar: Linux en x86-64 con kernel 5.15 o superior, o en arm64 con kernel 6.4 o superior, con BTF (existe `/sys/kernel/btf/vmlinux`), y `CAP_BPF` más `CAP_PERFMON`, o root. `doctor` los comprueba, y con privilegios además carga los programas, sin engancharlos, para demostrar que el verificador de este kernel los acepta:
 
 ```console
 $ sudo bin/shellwatch doctor
@@ -159,6 +159,24 @@ Los programas del kernel se cargan y se ejercitan dentro de máquinas virtuales,
 | 7.3 | 7.3.10 |
 
 Son los kernels estables de kernel.org que publica [cilium/ci-kernels](https://github.com/cilium/ci-kernels), más el kernel del propio runner de CI. Solo se declara soportado lo que esta matriz prueba; los kernels de distribución, con sus propios parches, todavía no están en ella. [ADR 0001](docs/adr/0001-supported-kernels.md)
+
+### arm64
+
+En arm64 el sensor necesita Linux 6.4 o superior, compilado con `CONFIG_DYNAMIC_FTRACE_WITH_DIRECT_CALLS`: los kernels de arm64 más viejos no pueden enganchar un programa a una función del kernel, que es lo que son 31 de sus 49 programas. Por debajo de eso `doctor` y `run` lo dicen y no cargan nada. Los programas del kernel son las mismas fuentes, compiladas una segunda vez contra los tipos de un kernel de arm64. [ADR 0029](docs/adr/0029-arm64-from-the-first-kernel-that-attaches-to-a-function.md)
+
+Las máquinas virtuales de la matriz de arriba son de x86-64. Los runners de arm64 de GitHub no tienen KVM, así que en arm64 cada pull request prueba el kernel del runner, y dos kernels más viejos emulados en un runner de x86-64 con una parte de las pruebas. Esto es lo que se midió antes de que corriera el primero de esos trabajos, el 27 dic 2026, en una máquina x86-64 que emulaba el kernel con QEMU y sin KVM:
+
+| Qué | Dónde | Resultado |
+| --- | --- | --- |
+| El sensor se niega a arrancar, y el kernel rechaza el enganche por sí mismo | arm64 6.1, emulado | 1 prueba, pasó, en 12 s |
+| Las pruebas de lo que se captura, de los descriptores de un proceso y de una shell retransmitida | arm64 6.6, emulado | 31 de 31 pasaron, en unos 5 minutos |
+| Las pruebas de contenedores sobre overlay, de los ayudantes del kernel, de un sensor sin sus privilegios y de las dos copias de un gancho | arm64 6.6, emulado | 7 pasaron, 2 fallaron |
+| Todas las pruebas del kernel | arm64 6.12, emulado | 85 pasaron, 10 no corrieron por faltarles lo que necesitan, 12 fallaron, y la corrida se cortó a los 24 minutos con unas 45 pruebas sin empezar |
+| Las mismas pruebas tras el cambio, en x86-64 | x86-64 6.12, con KVM | 156 pasaron, 3 no corrieron |
+
+Las 12 que fallaron, y una de las dos en 6.6, fallaron por una razón que no es arm64: los archivos de un invitado emulado son del usuario que lo arrancó y no de root, y las pruebas de excepciones y de programas set-user-ID toman eso, con razón, por un sistema que controla otro. La otra en 6.6, una prueba de muchos procesos a la vez, se quedó sin tiempo bajo emulación. Ninguna está entre las pruebas que corren los trabajos emulados.
+
+Compilado para arm64 y todavía sin correr en ningún sitio: el programa de una versión, su archivo, sus paquetes Debian y RPM y su imagen de contenedor. Sin compilar para arm64: el módulo de kernel del laboratorio, así que las escaladas y las pruebas que cargan un módulo nunca corrieron allí. Sin probar: el corpus de ataques, el servicio bajo systemd, Kubernetes y la comparación con otras herramientas, de los que los dos primeros tienen un trabajo en el runner de arm64.
 
 ## Contra qué se probó
 
@@ -256,7 +274,7 @@ Cada detección tiene [una ficha](docs/detections/README.md) con lo que mira, lo
 - En Kubernetes el espacio de nombres, el nombre de un pod y el nombre de un contenedor se leen de los directorios donde el kubelet guarda los registros. Root en el nodo puede inventarlos, y también un pod que pueda escribir en `/var/log` del nodo. Una shell en el primer instante de un contenedor puede salir con su pod y sin el nombre del contenedor. Se probó con k3s y containerd en un nodo, y con nada más. [docs/kubernetes.md](docs/kubernetes.md#the-alerts)
 - Un proceso al que mueven a otro grupo de control y que después no ejecuta nada conserva su grupo anterior en la tabla.
 - Hay que ejecutarlo en el espacio de nombres de pid del host: los identificadores de proceso son los del espacio inicial, y las rutas de los procesos que ya estaban corriendo se leen de `/proc`.
-- Solo x86-64, y el kernel debe exponer BTF.
+- Solo x86-64 y arm64, y el kernel debe exponer BTF. En arm64 el kernel debe ser 6.4 o superior y estar compilado con `CONFIG_DYNAMIC_FTRACE_WITH_DIRECT_CALLS`, las máquinas virtuales de las pruebas no son de arm64, y lo que regala privilegios en el laboratorio no se compila allí, así que las escaladas nunca se corrieron en él. [Lo que se midió en arm64](#arm64)
 - Un atacante que ya es root puede detener el sensor o desenganchar sus programas. Es un sensor, no una garantía.
 
 ## Desarrollo
@@ -264,6 +282,7 @@ Cada detección tiene [una ficha](docs/detections/README.md) con lo que mira, lo
 ```console
 $ make test                  # pruebas unitarias, sin privilegios
 $ make test-vm KERNEL=6.12   # carga y ejercita los programas del kernel en una VM
+$ make test-vm-arm64 KERNEL=6.6   # una parte de ellas en un kernel de arm64 emulado
 $ make lab KERNEL=6.12       # corre el corpus de ataques, las escaladas, las cargas y las ediciones contra el sensor en una VM
 $ make generate              # reconstruye el objeto del kernel tras tocar bpf/
 $ make lint

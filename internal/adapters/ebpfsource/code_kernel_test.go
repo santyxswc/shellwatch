@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file code_kernel_test.go
@@ -90,7 +90,9 @@ func useCode(act, path string) {
 	case actForkLoad:
 		fd := open()
 		// The child shares nothing with the Go runtime: it only makes calls.
-		pid, _, errno := unix.RawSyscall(unix.SYS_FORK, 0, 0, 0)
+		// A clone that shares nothing is a fork, and unlike fork it is a
+		// system call of every architecture.
+		pid, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(unix.SIGCHLD), 0, 0, 0, 0, 0)
 		if pid == 0 && errno == 0 {
 			_, _, errno = unix.RawSyscall6(unix.SYS_MMAP, 0, 4096, unix.PROT_READ|unix.PROT_EXEC, unix.MAP_PRIVATE, uintptr(fd), 0)
 			unix.RawSyscall(unix.SYS_EXIT_GROUP, uintptr(errno), 0, 0)

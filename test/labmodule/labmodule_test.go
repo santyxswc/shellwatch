@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 /*
  * @file labmodule_test.go
@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -36,12 +37,47 @@ func TestTheModuleIsRefusedOutsideAThrowawayMachine(t *testing.T) {
 	}
 }
 
+func TestTheModuleIsBuiltOnlyForOneArchitecture(t *testing.T) {
+	err := Buildable()
+	if runtime.GOARCH == "amd64" {
+		if err != nil {
+			t.Fatalf("Buildable = %v on x86-64, want nil", err)
+		}
+		return
+	}
+	if !errors.Is(err, ErrNotBuiltHere) || !strings.Contains(err.Error(), runtime.GOARCH) {
+		t.Fatalf("Buildable = %v, want %v and the name of this architecture", err, ErrNotBuiltHere)
+	}
+	// What follows is seen only where the other refusal does not come first.
+	if err := Throwaway(); err != nil {
+		return
+	}
+	dir := t.TempDir()
+	m, err := Load(dir)
+	if m != nil || !errors.Is(err, ErrNotBuiltHere) {
+		t.Fatalf("Load = %v, %v; want %v", m, err, ErrNotBuiltHere)
+	}
+	if object, err := Build(dir, Variant{}); object != "" || !errors.Is(err, ErrNotBuiltHere) {
+		t.Fatalf("Build = %q, %v; want %v", object, err, ErrNotBuiltHere)
+	}
+	left, err := os.ReadDir(dir)
+	if err != nil || len(left) != 0 {
+		t.Errorf("%v was left behind (%v), want nothing: it must refuse before it builds", left, err)
+	}
+	if _, err := os.Stat(Trigger); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the module is in the kernel (%v), want it not to be", err)
+	}
+}
+
 func TestEachActGivesWhatItSays(t *testing.T) {
 	if err := Throwaway(); err != nil {
 		if os.Getenv(kernelTestsEnv) != "" && os.Geteuid() == 0 {
 			t.Skipf("only in a virtual machine of the tests: %v", err)
 		}
 		t.Skip("needs a virtual machine; run `make test-vm`")
+	}
+	if err := Buildable(); err != nil {
+		t.Skip(err)
 	}
 	m, err := Load(t.TempDir())
 	if err != nil {
