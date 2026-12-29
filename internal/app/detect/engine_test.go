@@ -498,6 +498,9 @@ func TestEventsWithoutAProcessOrAPayloadAreIgnored(t *testing.T) {
 // ignorant is a process table that knows nothing.
 type ignorant struct{}
 
+// Get finds nothing.
+func (ignorant) Get(domain.ProcKey) (proctable.Entry, bool) { return proctable.Entry{}, false }
+
 // Lineage returns nothing.
 func (ignorant) Lineage(domain.ProcKey) []proctable.Entry { return nil }
 

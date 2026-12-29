@@ -14,10 +14,14 @@ import (
 	"github.com/santyxswc/shellwatch/internal/domain"
 )
 
-// Processes is what the engine asks about a process: the process itself, then
-// the one that created it, and so on. It must already know the event that is
-// being checked.
+// Processes is what the engine asks about a process. It must already know the
+// event that is being checked.
 type Processes interface {
+	// Get returns the process, when it is known. It is the first of what
+	// Lineage returns, for the price of one process.
+	Get(key domain.ProcKey) (proctable.Entry, bool)
+	// Lineage returns the process itself, then the one that created it, and
+	// so on.
 	Lineage(key domain.ProcKey) []proctable.Entry
 }
 
@@ -337,14 +341,15 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 	if p.Key.IsZero() {
 		return nil
 	}
-	line := e.procs.Lineage(p.Key)
-	if program == "" && len(line) > 0 {
+	if program == "" {
 		// A process that starts no program here still runs the one it was
 		// last seen to start, with the arguments it was given then.
-		if program = whatRuns(line[0].ExeName, line[0].Filename); program == "" {
-			program = line[0].ExePath
+		if self, known := e.procs.Get(p.Key); known {
+			if program = whatRuns(self.ExeName, self.Filename); program == "" {
+				program = self.ExePath
+			}
+			args = self.Args
 		}
-		args = line[0].Args
 	}
 	if program == "" {
 		program = p.Comm
@@ -364,6 +369,9 @@ func (e *Engine) check(ev domain.Event, p *domain.Process, program string, args 
 	if !ok {
 		return nil
 	}
+	// Where the process comes from is asked only now. Nearly every event ends
+	// above, and the answer is a copy of every process of the line.
+	line := e.procs.Lineage(p.Key)
 	if _, excepted := e.except.match(f.rule, p, line); excepted {
 		e.stats.Excepted++
 		return nil
