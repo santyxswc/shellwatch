@@ -10,7 +10,6 @@
 package ebpfsource
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -124,12 +123,19 @@ func (c bootClock) event(kind domain.Kind, bootNs uint64) domain.Event {
 }
 
 // read fills rec, a generated wire struct, from the start of raw.
+//
+// The bytes are copied as they are. The generated structs have the layout of
+// the C ones, with every byte of padding named, and both architectures that
+// this is built for are little-endian, as the kernel side is. Reading field by
+// field gave the same and took most of the time of the decoder: an exec record
+// has more than eight hundred characters, and each was a field.
 func read[T any](raw []byte, rec *T) error {
 	size := int(unsafe.Sizeof(*rec))
 	if len(raw) < size {
 		return errShortRecord
 	}
-	return binary.Read(bytes.NewReader(raw[:size]), binary.LittleEndian, rec)
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(rec)), size), raw) //nolint:gosec // the bytes of a struct of numbers, and no more than its size
+	return nil
 }
 
 // decode parses one ring record. The bytes come from the kernel programs of
@@ -507,14 +513,8 @@ func argv(area []int8, used uint32) []string {
 	if n == 0 {
 		return nil
 	}
-	raw := toBytes(area[:n])
-	raw = bytes.TrimSuffix(raw, []byte{0})
-	parts := bytes.Split(raw, []byte{0})
-	args := make([]string, len(parts))
-	for i, p := range parts {
-		args[i] = string(p)
-	}
-	return args
+	// One copy of the area, which the arguments are pieces of.
+	return strings.Split(strings.TrimSuffix(string(toBytes(area[:n])), "\x00"), "\x00")
 }
 
 // cString returns the bytes of a C string up to its terminator, or all of them
@@ -527,11 +527,8 @@ func cString(chars []int8) string {
 	return string(toBytes(chars[:n]))
 }
 
-// toBytes reinterprets C chars as bytes.
+// toBytes reinterprets C chars as bytes. The result is the same memory, and is
+// good for as long as chars is.
 func toBytes(chars []int8) []byte {
-	out := make([]byte, len(chars))
-	for i, c := range chars {
-		out[i] = byte(c) //nolint:gosec // reinterpreting a C char, not a numeric conversion
-	}
-	return out
+	return unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(chars))), len(chars)) //nolint:gosec // a C char is a byte, and the length is the same
 }

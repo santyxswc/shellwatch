@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -927,6 +928,56 @@ func TestEveryWireKindIsMapped(t *testing.T) {
 		if _, ok := wireKinds[wire]; !ok {
 			t.Errorf("wire kind %d has no domain kind", wire)
 		}
+	}
+}
+
+// sameAsFieldByField checks that read fills a record of type T with what
+// reading it one field after another gives, from bytes that mean nothing.
+func sameAsFieldByField[T any](t *testing.T, fill *rand.ChaCha8) {
+	t.Helper()
+	var got, want T
+	size := int(unsafe.Sizeof(want))
+	if fields := binary.Size(&want); fields != size {
+		t.Errorf("%T: its fields take %d bytes and the record %d: there is padding with no name", want, fields, size)
+		return
+	}
+	// More bytes than the record, as when a bigger one is in the ring.
+	raw := make([]byte, size+8)
+	_, _ = fill.Read(raw)
+	if err := read(raw, &got); err != nil {
+		t.Errorf("%T: %v", want, err)
+		return
+	}
+	if err := binary.Read(bytes.NewReader(raw[:size]), binary.LittleEndian, &want); err != nil {
+		t.Fatalf("%T: read field by field: %v", want, err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%T: read gave\n%+v\nand field by field\n%+v", want, got, want)
+	}
+	if err := read(raw[:size-1], &got); !errors.Is(err, errShortRecord) {
+		t.Errorf("%T: one byte short: error = %v, want errShortRecord", want, err)
+	}
+}
+
+// TestReadIsTheSameAsFieldByField checks, for every record that the kernel
+// side writes, that taking its bytes as they are gives what reading each field
+// in little-endian order gives. That holds while no record has padding that the
+// generated struct does not name, and on the architectures this is built for.
+func TestReadIsTheSameAsFieldByField(t *testing.T) {
+	fill := rand.NewChaCha8([32]byte{1})
+	for range 8 {
+		sameAsFieldByField[shellwatchSwExecEvent](t, fill)
+		sameAsFieldByField[shellwatchSwForkEvent](t, fill)
+		sameAsFieldByField[shellwatchSwExitEvent](t, fill)
+		sameAsFieldByField[shellwatchSwCgroupEvent](t, fill)
+		sameAsFieldByField[shellwatchSwCredsEvent](t, fill)
+		sameAsFieldByField[shellwatchSwCodeEvent](t, fill)
+		sameAsFieldByField[shellwatchSwRefusedEvent](t, fill)
+		sameAsFieldByField[shellwatchSwModuleEvent](t, fill)
+		sameAsFieldByField[shellwatchSwBpfEvent](t, fill)
+		sameAsFieldByField[shellwatchSwAccountEvent](t, fill)
+		sameAsFieldByField[shellwatchSwSnapshotRecord](t, fill)
+		sameAsFieldByField[shellwatchSwHolding](t, fill)
 	}
 }
 
